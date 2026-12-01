@@ -11,6 +11,7 @@
 - Protocol and guard docs (`docs/PROTOCOL.md`, `docs/GUARD.md`).
 - Phase 2 scaffold for the local service (`service/`): TypeScript package on Node 22+, `@armoriq/sdk` 0.8.24, `UPSTREAM.md` record of copied code and its drift check.
 - Phase 2 local service (`service/`): signed socket protocol, Hermes tool vocabulary, decision core with segmented shell policy, v1 policy source and v2 workspace bundle, MCP server gate, folder rules, fail-closed rules, intent plans and trust tools, holds with workspace approval requests, audit outbox and spool drain, banner and `/armor status`, Node bundle with a wrapper; ArmorClaude parity fixture and e2e tests against the real service.
+- Desktop status-bar item (`armorhermes/desktop/plugin.js`) fed by `armorhermes/dashboard/plugin_api.py`.
 
 ### Changed
 

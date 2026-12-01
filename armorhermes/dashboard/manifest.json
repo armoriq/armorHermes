@@ -1,0 +1,9 @@
+{
+  "name": "armorhermes",
+  "label": "ArmorIQ",
+  "description": "ArmorIQ policy status for Hermes",
+  "icon": "Shield",
+  "version": "0.1.0",
+  "tab": { "path": "/armorhermes", "hidden": true },
+  "api": "plugin_api.py"
+}

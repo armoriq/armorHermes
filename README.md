@@ -113,6 +113,10 @@ Command output goes to you, never to the model.
 
 If Hermes defers plugin tools behind Tool Search, the plan directive tells the model to find them with `tool_search`.
 
+### Desktop status bar
+
+In the Hermes desktop app, ArmorHermes adds a status-bar item: `ArmorIQ: Block`, `ArmorIQ: Quiet (monitor)`, `ArmorIQ: Show in chat (monitor)`, `ArmorIQ: Monitor (signed out)`, or a warning when the service is not running. Hover or click it for the full `/armor status`. Desktop plugins have their own switch: turn ArmorHermes on in **Capabilities → Plugins**. The item reads `/api/plugins/armorhermes/status`, served by `armorhermes/dashboard/plugin_api.py`.
+
 ### Without the service
 
 | State | Calls that change things | Reads |
