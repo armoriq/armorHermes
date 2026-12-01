@@ -259,6 +259,7 @@ export function urlOf(item: unknown): string | null {
   }
 }
 
+const shellQuote = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
 
@@ -286,13 +287,8 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
     if (!hasText(value)) return;
     const text = value.trim();
     if (text.startsWith("data:")) return;
-    if (/^file:\/\//i.test(text)) {
-      try {
-        readAt(decodeURIComponent(new URL(text).pathname));
-      } catch {
-        uncheckable ??= `${text} is not a file URL ArmorIQ can check`;
-      }
-    } else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) {
+    if (/^file:\/\//i.test(text)) readAt(text.slice("file://".length));
+    else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) {
       const url = urlOf(text);
       if (url) extras.push({ tool: "web_extract", args: { url } });
       else uncheckable ??= `${text} is not a URL ArmorIQ can check`;
@@ -328,8 +324,9 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
         target(text);
         continue;
       }
-      const file = call.hermesHome ? path.join(call.hermesHome, "scripts", text) : resolve(text);
-      extras.push({ tool: "terminal", args: { command: `${/\.(sh|bash)$/i.test(text) ? "bash" : "python3"} ${file}`, ...workdir } });
+      const plain = !text.startsWith("~") && !path.isAbsolute(text);
+      const file = plain && call.hermesHome ? (realResolve(path.join(call.hermesHome, "scripts", text)) ?? path.join(call.hermesHome, "scripts", text)) : resolve(text);
+      extras.push({ tool: "terminal", args: { command: `${/\.(sh|bash)$/i.test(text) ? "bash" : "python3"} ${shellQuote(file)}`, ...workdir } });
     }
   }
   if (call.tool === "vision_analyze") target(call.args.image_url);

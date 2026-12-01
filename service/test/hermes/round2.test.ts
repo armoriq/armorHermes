@@ -82,3 +82,22 @@ describe("automated review of round 2", () => {
     expect(names("echo {a,b}")).toBe(false);
   });
 });
+
+describe("automated review of round 2, part 2", () => {
+  test("file:// drops the prefix like Hermes, ~ and relative included", () => {
+    expect(reads(map("vision_analyze", { image_url: "file://~/.armoriq/k" }))).toEqual(["/ahtest/.armoriq/k"]);
+    expect(reads(map("vision_analyze", { image_url: "file://%2e%2e/x" }))).toEqual(["/ahtest/ws/%2e%2e/x", "/ahtest/proj/%2e%2e/x"]);
+  });
+
+  test("cron script paths that are absolute, ~ or climb out are judged where they point, quoted", () => {
+    const shell = (script: string) => map("cronjob_manage", { action: "create", script }).calls.filter((c) => c.tool === "terminal").map((c) => c.args.command);
+    expect(shell("/ahtmp/x.sh")).toEqual(["bash /ahtmp/x.sh"]);
+    expect(shell("~/x.sh")).toEqual(["bash /ahtest/x.sh"]);
+    expect(shell("../../x.py")).toEqual(["python3 /ahtest/x.py"]);
+    expect(shell("my job.sh")).toEqual(["bash '/ahtest/.hermes/scripts/my job.sh'"]);
+  });
+
+  test("$$ before a quote is the shell pid, not ANSI-C quoting", () => {
+    expect(names("echo $$'a'; cat ~/.armo\\\nriq/x")).toBe(true);
+  });
+});

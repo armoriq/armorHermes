@@ -420,7 +420,9 @@ function joinContinuations(command: string): string {
       i++;
       continue;
     }
-    if (c === "$" && command[i + 1] === "'" && quote === null) {
+    let dollars = 0;
+    while (command[i - dollars - 1] === "$") dollars++;
+    if (c === "$" && command[i + 1] === "'" && quote === null && dollars % 2 === 0) {
       const end = ansiCEnd(command, i + 2);
       if (end < 0) return command;
       out += command.slice(i, end + 1);
