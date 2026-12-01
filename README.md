@@ -2,32 +2,209 @@
 
 ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-agent.nousresearch.com/docs/).
 
-ArmorHermes checks every tool call Hermes makes against your ArmorIQ policy before the call runs: shell, files, web, browser, MCP tools, sub-agents and `execute_code`. It can allow the call, block it, or ask a person to approve it, and it writes an audit row for each decision.
+ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off.
 
-> **Status:** in design. Nothing is released yet. The plan is in [docs/DESIGN.md](docs/DESIGN.md).
+> **Status: in development, not for production.** Phases 0 and 1 are merged (the Hermes plugin core). The local ArmorIQ service that makes policy decisions comes in phase 2. Until then the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
 
-## How it will work
+## Contents
 
-- A Hermes plugin registers a `pre_tool_call` hook. Hermes runs it before every tool call, in every surface: CLI, TUI, desktop, messaging gateway and cron.
-- The hook asks a local ArmorIQ daemon for a decision over a unix socket. The daemon holds your login, your workspace policy and the intent plan for the session.
-- The agent registers an intent plan first. Calls outside the plan, or against policy, are blocked with a reason the model can read.
-- The plugin protects itself: the agent cannot edit its files, its config or the ArmorIQ credentials, or switch it off.
+- [How it works](#how-it-works)
+- [Features](#features)
+- [Install (developer preview)](#install-developer-preview)
+- [Using it](#using-it)
+- [Data and privacy](#data-and-privacy)
+- [Security model](#security-model)
+- [Development](#development)
+- [Roadmap](#roadmap)
+- [Docs](#docs)
 
-## Planned features
+## How it works
 
-The same features as the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode, ArmorAntigravity):
+```
+Hermes (CLI, TUI, desktop, Telegram/Slack/Discord gateway, cron)
+  │  every tool call
+  ▼
+armorhermes plugin (Python, inside Hermes)
+  ├─ self-protection guard ── blocks secret reads and policy-layer changes, in every mode
+  ├─ gate on pre_tool_call ─┐  one decision per call, enforced at both points
+  ├─ gate on tool execution ┘
+  ├─ /armor command, banner, plan tools
+  └─ events (audit, usage) ── background, never blocks
+  │  unix socket (docs/PROTOCOL.md)
+  ▼
+ArmorIQ local service (phase 2)
+  ├─ workspace policy (org floor + agent policy), intent plan and token
+  ├─ holds → approval requests in the ArmorIQ console
+  └─ audit outbox → ArmorIQ backend
+```
 
-- Workspace modes: Quiet, Show in chat, Block.
-- Org and local policy, intent plans and tokens, holds that become approval requests in the ArmorIQ console.
-- MCP server approval, folder rules for file tools and shell commands.
-- `/armor` commands for policy templates, drafts, profiles and status.
-- Durable audit log. Traces and usage reporting are **opt-in**.
-- One-line install, self-update, and an uninstall that keeps your login.
+- The plugin hooks `pre_tool_call` and the `tool_execution` middleware and enforces the same decision in both, so a call is still checked when Hermes skips one of them.
+- The agent first registers an intent plan with `armoriq_register_intent_plan`. Calls outside the plan, or against policy, are blocked with a reason the model can read.
+- Holds and "require approval" rules block the call and file an approval request in the ArmorIQ console. ArmorHermes never uses Hermes' own approval prompt, because YOLO and unattended modes approve it without asking.
+
+## Features
+
+Built to match the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode, ArmorAntigravity). Status by phase:
+
+| Feature | Status |
+|---|---|
+| Self-protection guard: secrets, Hermes and ArmorIQ settings, plugin files, managed config, Hermes install, tamper commands | ✅ phase 1 |
+| Gate on every tool call, fail-closed in Block mode, reads keep working when the service is not running | ✅ phase 1 |
+| Model tools: register plan, read policy, reanchor, revoke, delegate | ✅ phase 1 (need the service) |
+| `/armor help` and `/armor status` | ✅ phase 1 |
+| Session banner, plan directive, audit and usage events | ✅ phase 1 (sent to the service) |
+| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | phase 2 |
+| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny | phase 3 |
+| Traces and usage reporting (opt-in) | phase 4 |
+| One-line installer, org lock, self-update, uninstall that keeps your login | phase 5 |
+
+## Install (developer preview)
+
+Requirements: Hermes Agent `>= 0.23.5`.
+
+```bash
+hermes plugins install armoriq/armorHermes/armorhermes --enable
+```
+
+Always install the `armorhermes` folder, not the repository root: Hermes scans what it installs, and the repository's docs quote attack commands on purpose (they describe what the guard blocks).
+
+Pin a reviewed commit with `--ref <40-character commit SHA>`. Check the install:
+
+```bash
+hermes plugins doctor armorhermes --ci
+```
+
+Then start a Hermes session and run `/armor status`.
+
+### Lock it on for an organisation
+
+A user or the agent can disable a plugin. To prevent that, an admin pins it in the root-owned managed config, `/etc/hermes/config.yaml`. Pin both lists. A pinned list replaces the user's list, so include every plugin your users need:
+
+```yaml
+plugins:
+  enabled:
+    - armorhermes
+  disabled: []
+```
+
+The phase 5 installer writes this for you with `--org`.
+
+## Using it
+
+### Commands (human only)
+
+| Command | What it does |
+|---|---|
+| `/armor help` | List the commands |
+| `/armor status` | Mode, sign-in, plan, token, policy and service state, plus known Hermes limits |
+| `/armor <policy command>` | Templates, drafts, profiles, MCP approvals (phase 3) |
+
+Command output goes to you, never to the model.
+
+### Model tools
+
+| Tool | Purpose |
+|---|---|
+| `armoriq_register_intent_plan` | Declare the goal and the tool calls the agent intends to make |
+| `armoriq_policy_read` | Read the active policy |
+| `armoriq_trust_reanchor` | Replace the plan with a revised one (checked by policy) |
+| `armoriq_trust_revoke` | Revoke the active intent token |
+| `armoriq_trust_delegate` | Give a sub-agent authority for part of the plan |
+
+If Hermes defers plugin tools behind Tool Search, the plan directive tells the model to find them with `tool_search`.
+
+### Without the service
+
+| State | Calls that change things | Reads |
+|---|---|---|
+| Fresh install, never set up | allowed (monitor) | allowed |
+| Signed out, or workspace in Monitor | allowed | allowed |
+| Installed and in Block mode, service not running | **blocked** | allowed |
+| Service answers with a bad reply or times out | **blocked** | **blocked** |
+
+The self-protection guard blocks in every one of these states.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ARMORHERMES_SOCKET` | `~/.armoriq/armorhermes/daemon.sock` | Where the local service listens. Set by the launcher; the agent cannot change it |
+| `HERMES_MANAGED_DIR` | `/etc/hermes` | Hermes' managed config directory. The override and `/etc/hermes` are both protected |
+
+## Data and privacy
+
+- **Audit rows** (allow, block and hold decisions, with secrets redacted) go to your ArmorIQ workspace when you are signed in. They are the product.
+- **Traces, usage reporting, the usage ping and history backfill are opt-in.** Nothing is sent until you turn it on at sign-in or with `/armor settings telemetry on`, or your admin turns it on for the organisation.
+- Events keep only an allow-list of fields per hook, strings are capped, and API keys, tokens, private keys and passwords are replaced with `[redacted]` before they leave the plugin.
+- When the service is not running, events wait in an owner-only spool file under `~/.armoriq/armorhermes/` (5 MB cap).
+
+## Security model
+
+- The self-protection guard runs before any policy decision, in every mode. What it protects, the commands it blocks on purpose, and its known limits are in [docs/GUARD.md](docs/GUARD.md).
+- The guard is defence in depth, not a sandbox. It checks code as text, so code that builds a protected path at run time gets past it; the policy service decides on shell and code capability. For an organisation, the real lock is the managed config above plus normal file permissions. For untrusted work, run Hermes with a Docker or SSH terminal backend.
+- Hermes limits that no plugin can close:
+  - Tools another plugin runs with `ctx.dispatch_tool` skip all hooks.
+  - Another plugin's `pre_tool_call` `modify` can change arguments after ArmorIQ decided.
+  - Hermes started with `--safe-mode`, or with the plugin disabled, loads no plugin. Only the managed config prevents that.
+  - The Codex app-server runtime runs its own shell and patch tools without plugin hooks.
+
+Report security issues privately to the ArmorIQ team, not in a public issue.
+
+## Development
+
+```bash
+uv venv .venv -p 3.14
+uv pip install --python .venv/bin/python pytest==9.1.1 ruff
+.venv/bin/python -m pytest            # unit tests, no network
+.venv/bin/ruff check armorhermes tests
+```
+
+End-to-end tests run real Hermes with a scripted model and a stub service. They need a local Hermes checkout (default `~/.hermes/hermes-agent`, or set `HERMES_AGENT_DIR`):
+
+```bash
+.venv/bin/python -m pytest -m e2e
+```
+
+Check the plugin the way Hermes and its catalog do:
+
+```bash
+hermes plugins doctor ./armorhermes --ci
+```
+
+```bash
+hermes plugins validate ./armorhermes
+```
+
+| Path | What |
+|---|---|
+| `armorhermes/` | The Hermes plugin (`plugin.yaml`, `register(ctx)` in `__init__.py`) |
+| `armorhermes/guard.py`, `programs.py`, `shell_syntax.py` | Self-protection guard |
+| `armorhermes/gate.py`, `client.py`, `posture.py` | Decision gate, service client, fallback when the service is not running |
+| `armorhermes/agent_tools.py`, `commands.py`, `notices.py`, `observe.py` | Model tools, `/armor`, banner and directive, events |
+| `tests/` | Unit tests; `tests/integration/` drives real Hermes |
+| `spike/` | Phase 0 recorder and real Hermes hook payloads |
+
+Pull requests target `dev`, stay under 1,000 changed lines, and need signed commits and one approval.
+
+## Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
+| 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
+| 2 | Local ArmorIQ service with a Hermes adapter: policy, plan and token, holds, MCP gate, folder rules, audit outbox | next |
+| 3 | Full `/armor` policy commands | planned |
+| 4 | Traces, usage and cost reporting (opt-in) | planned |
+| 5 | Installer, org lock, self-update, product registration | planned |
+| 6 | Hardening: latency budget, CI on macOS and Linux, docs | planned |
 
 ## Docs
 
-- [docs/DESIGN.md](docs/DESIGN.md) — architecture, feature list and delivery plan.
-- [docs/HERMES_PLUGIN_GUIDE.md](docs/HERMES_PLUGIN_GUIDE.md) — how a Hermes plugin is built, tested, packaged and listed.
+- [docs/DESIGN.md](docs/DESIGN.md): architecture, full feature list and delivery plan
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): plugin ↔ service protocol
+- [docs/GUARD.md](docs/GUARD.md): self-protection rules, intended blocks and limits
+- [docs/HERMES_PLUGIN_GUIDE.md](docs/HERMES_PLUGIN_GUIDE.md): how Hermes plugins are built, tested and listed
+- [spike/FINDINGS.md](spike/FINDINGS.md): what real Hermes runs showed in phase 0
 
 ## License
 
