@@ -69,5 +69,11 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/types.ts` | `src/intent/types.ts (the types backend.ts uses)` | 5f2d0606837473f180d991d87e0492366f9825cd |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/test/backend.test.ts` | `test/intent/backend.test.ts` | 60e34d49ae0bf16b8458dbf684c46af892061030 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/own-tools.ts` | `src/hermes/intent.ts (register, revision, revoke rules and wording)` | f57f7e2c95dcdfa3d2c8ccb301d383586378e83a |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/backend-audit.ts` | `src/evidence/backend-audit.ts` | 66cc2c3dd1434e6203b7efbd43ae7973d549192f |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/pumps/audit.ts` | `src/evidence/audit-pump.ts` | 011d75777baaafba9c982f285b74b50b744b099f |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 06f63edab28d229e1ed5a6731f59d7beb7a61dc3 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/audit.test.ts` | `test/evidence/audit.test.ts (attribution test left out)` | c49f12d6618cf403e304c93ec34211b4ffa3be4d |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/support.ts` | `test/evidence/support.ts` | eea17594efac4ff2438bf216e65c319c1653e407 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
