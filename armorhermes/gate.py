@@ -24,6 +24,7 @@ CACHE_TTL_SECONDS = 10.0
 CACHE_MAX_ENTRIES = 2048
 PROCESS_BUFFER_CHARS = 4096
 PROCESS_SESSIONS_MAX = 256
+STDIN_ACTIONS = ("write", "submit")
 PROCESSES_PER_SESSION_MAX = 64
 
 DEFAULT_DENY = "ArmorIQ blocked this call by policy."
@@ -150,17 +151,20 @@ class Gate:
 
     def _process_input(self, tool_name: str, args: dict, ids: dict) -> PendingInput | str | None:
         data = args.get("data")
-        if tool_name != "process_manage" or not isinstance(data, str):
+        action = args.get("action")
+        if tool_name != "process_manage" or not isinstance(data, str) or action not in STDIN_ACTIONS:
             return None
-        process = str(args.get("session_id", ""))
+        process = _process_key(args.get("session_id"))
+        text = data + "\n" if action == "submit" else data
         with self._lock:
             session = self._buffers.pop(ids["session_id"], OrderedDict())
             self._buffers[ids["session_id"]] = session
             while len(self._buffers) > PROCESS_SESSIONS_MAX:
                 self._buffers.popitem(last=False)
+            process = next((k for k in session if process and k and (k.startswith(process) or process.startswith(k))), process)
             if process not in session and len(session) >= PROCESSES_PER_SESSION_MAX:
                 return TOO_MANY_PROCESSES
-            combined = session.get(process, "") + data
+            combined = session.get(process, "") + text
         unfinished = combined.rsplit("\n", 1)[-1]
         if len(unfinished) > PROCESS_BUFFER_CHARS:
             return TOO_LONG_INPUT
@@ -219,3 +223,7 @@ class Gate:
 def _cache_key(tool_name: str, args: dict, ids: dict, cwd: Path) -> str:
     digest = hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     return "\x1f".join((ids["session_id"], ids["tool_call_id"], tool_name, digest, str(cwd)))
+
+
+def _process_key(value: object) -> str:
+    return str(value or "").strip().removeprefix("proc_")

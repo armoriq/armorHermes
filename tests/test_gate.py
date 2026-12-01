@@ -348,3 +348,33 @@ def test_reads_fail_open_only_when_the_daemon_is_not_running(home):
     assert pre(gate, "read_file", {"path": "notes.txt"}) is None
     gate = make_gate(home, FakeClient(error=DaemonUnavailable("timeout")), posture="enforce")
     assert pre(gate, "read_file", {"path": "notes.txt"})["action"] == "block"
+
+
+def _combined_after(home, calls):
+    client = FakeClient({"verdict": "allow"})
+    gate = make_gate(home, client)
+    for i, args in enumerate(calls):
+        pre(gate, "process_manage", args, tool_call_id=f"c{i}")
+    return [body.get("combined_input") for kind, body in client.calls if kind == "decide"]
+
+
+def test_submit_ends_the_line_so_the_next_input_is_judged_alone(home):
+    seen = _combined_after(home, [
+        {"action": "submit", "session_id": "p", "data": "# x"},
+        {"action": "submit", "session_id": "p", "data": "rm -rf /tmp/victim"},
+    ])
+    assert seen == ["# x\n", "rm -rf /tmp/victim\n"]
+
+
+def test_process_id_aliases_share_one_buffer(home):
+    seen = _combined_after(home, [
+        {"action": "write", "session_id": "4dae", "data": "rm -r"},
+        {"action": "write", "session_id": "proc_4dae", "data": "f /tmp/victim\n"},
+        {"action": "write", "session_id": " 4dae1234 ", "data": "ls"},
+    ])
+    assert seen == ["rm -r", "rm -rf /tmp/victim\n", "ls"]
+
+
+def test_handoff_data_is_not_stdin(home):
+    seen = _combined_after(home, [{"action": "handoff", "session_id": "p", "data": "deploy the app"}])
+    assert seen == [None]
