@@ -64,5 +64,10 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/org-mode.test.ts` | `test/daemon/org-mode.test.ts` | 3e790be2f6599dc8d8158901b3ce10134a943965 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/reachability.test.ts` | `test/daemon/reachability.test.ts` | 12f8409c3cc12e2591c4bad9810fbbe08f4c05c1 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/sandbox.ts` | `test/daemon/sandbox.ts` | f990d511cd63f3714994c6b9b84bd1f64a4fccc7 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/backend.ts` | `src/intent/backend.ts` | 6c309a09913aed41037875dcfc6c1e2e9a6565dc |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/mint-policy.ts` | `src/intent/mint-policy.ts` | 276466a55ec8640c07d91d06e7bd90082419b84e |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/types.ts` | `src/intent/types.ts (the types backend.ts uses)` | 5f2d0606837473f180d991d87e0492366f9825cd |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/test/backend.test.ts` | `test/intent/backend.test.ts` | 60e34d49ae0bf16b8458dbf684c46af892061030 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/own-tools.ts` | `src/hermes/intent.ts (register, revision, revoke rules and wording)` | f57f7e2c95dcdfa3d2c8ccb301d383586378e83a |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
