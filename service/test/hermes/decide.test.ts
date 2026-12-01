@@ -287,3 +287,14 @@ describe("plan step cursor (phase 2 review)", () => {
     expect(steps).toEqual([["c1", 0]]);
   });
 });
+
+describe("the workspace boundary does not move with cd (phase 2 review)", () => {
+  test("a relative write from a cwd outside the declared workspace is outside", async () => {
+    const bundle = bundleOf("      Bash: allow\n", "  files:\n    allowOutsideWorkspace: false\n");
+    const d = decider({ mode: "monitor", bundle });
+    const moved = await d.decide(request("write_file", { path: "a.ts", content: "x" }, { cwd: `${HOME}/other`, workspace: WS }));
+    expect(moved.verdict).toBe("deny");
+    const inside = await d.decide(request("write_file", { path: "a.ts", content: "x" }, { cwd: `${WS}/src`, workspace: WS }));
+    expect(inside.verdict).toBe("allow");
+  });
+});

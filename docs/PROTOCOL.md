@@ -21,7 +21,7 @@ A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>
 
 | `kind` | Sent when | Body | Reply |
 |---|---|---|---|
-| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (the session working directory), session context (`surface`, `in_child`, `fork_origin`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
+| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (live working directory), session context (`surface`, `in_child`, `fork_origin`, `workspace`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
 | `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
 | `policy_read` | Model calls `armoriq_policy_read` | `args` (`id` optional), `ids` | `ok`, `text` |
 | `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
@@ -37,7 +37,7 @@ A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>
 
 `capability` is one of `shell`, `write`, `read`, `web`, `mcp`, `other`.
 
-`cwd` is absolute. The service resolves relative paths in `args` against it, so folder rules and the `~/.armoriq` protection see the real target. `combined_input` is the text a `process_manage` call would complete on the process's stdin: earlier unfinished input plus `args.data`. The service judges it as a shell command.
+`cwd` is absolute: the terminal's live per-task directory (moved by `cd`), or the session workspace when there is none. The service resolves relative paths in `args` against it, so folder rules and the `~/.armoriq` protection see the real target. `workspace` is the session's declared workspace (`ctx.session_cwd()`); folder rules (`withinWorkspace`) are checked against it, never against `cwd`, so a `cd` cannot move the boundary. `combined_input` is the text a `process_manage` call would complete on the process's stdin: earlier unfinished input plus `args.data`. The service judges it as a shell command.
 
 Exempt (decided by the plugin, never sent): `armoriq_register_intent_plan` and `armoriq_policy_read` in toolset `armoriq`, and coordination tools (`todo_list`, `clarify`, `tool_search`, `tool_describe`). Every other tool, including other `armoriq_*` tools, is sent.
 

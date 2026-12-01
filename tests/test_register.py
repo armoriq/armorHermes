@@ -239,3 +239,22 @@ def test_session_cwd_prefers_the_live_terminal_directory(monkeypatch, tmp_path):
     assert _session_cwd(Ctx(), "task-2") == tmp_path / "workspace"
     monkeypatch.setitem(sys.modules, "tools.terminal_tool", None)
     assert _session_cwd(Ctx(), "task-1") == tmp_path / "workspace"
+
+
+def test_decide_context_carries_the_declared_workspace_apart_from_the_live_cwd(tmp_path):
+    from armorhermes.runtime import _session_context
+
+    class Ctx:
+        def session_cwd(self):
+            return str(tmp_path / "workspace")
+
+        def session_surface(self):
+            return "cli"
+
+        def in_delegated_child(self):
+            return False
+
+        def fork_origin(self):
+            return None
+
+    assert _session_context(Ctx())["workspace"] == str(tmp_path / "workspace")

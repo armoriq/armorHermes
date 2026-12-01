@@ -225,6 +225,7 @@ def _session_context(ctx: Any) -> dict:
         ("surface", ctx.session_surface),
         ("in_child", ctx.in_delegated_child),
         ("fork_origin", ctx.fork_origin),
+        ("workspace", ctx.session_cwd),
     ):
         try:
             context[key] = read()

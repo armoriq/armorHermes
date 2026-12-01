@@ -1,5 +1,5 @@
 import path from "node:path";
-import { expandHome, parseShell } from "../adapter/shell.ts";
+import { expandHome, hasBraceList, parseShell } from "../adapter/shell.ts";
 import type { V2Call } from "../adapter/policy-v2.ts";
 import type { Capability, ToolCall } from "../core/types.ts";
 import { HERMES_VOCABULARY } from "./tools.ts";
@@ -9,6 +9,7 @@ export interface V2CallOptions {
   readonly toolset: string;
   readonly home: string;
   readonly workspace: string | null;
+  readonly cwd?: string;
   readonly userEmail?: string | undefined;
   readonly at: number;
 }
@@ -45,6 +46,9 @@ function fileReadings(file: string, home: string, workspace: string | null): Rec
 
 const UNKNOWN_OPERAND = (word: string): Record<string, unknown> => ({ path: word, withinWorkspace: false });
 
+const names = (value: string): boolean => value.includes("/") || /^[.~]/.test(value) || /[$`]/.test(value);
+const expandedByShell = (word: string): boolean => /[$`*?[]/.test(word) || hasBraceList(word) || /^~[^/]/.test(word);
+
 // The path an argument names: the word itself, the value of key=value or --opt=value, or the value
 // glued to a short option (-C/etc, -o/x). Null for options and URLs that name no path.
 function operandOf(word: string): string | null {
@@ -52,11 +56,11 @@ function operandOf(word: string): string | null {
   const eq = word.indexOf("=");
   if (eq > 0 && /^-{0,2}[A-Za-z][\w-]*$/.test(word.slice(0, eq))) {
     const value = word.slice(eq + 1);
-    return value.includes("/") || /[$`]/.test(value) ? value : null;
+    return names(value) ? value : null;
   }
   if (word.startsWith("-")) {
     const glued = /^-[A-Za-z](.+)$/.exec(word)?.[1];
-    return glued !== undefined && (glued.includes("/") || /[$`]/.test(glued)) ? glued : null;
+    return glued !== undefined && names(glued) ? glued : null;
   }
   return word;
 }
@@ -70,7 +74,7 @@ function shellFileFacts(command: string, cwd: string | null, home: string, works
     for (const raw of [...segment.argv.slice(1), ...segment.redirects]) {
       const word = operandOf(raw);
       if (word === null) continue;
-      if (/[$`*?[]/.test(word)) {
+      if (expandedByShell(word)) {
         if (workspace !== null) unknown.push(UNKNOWN_OPERAND(raw));
         continue;
       }
@@ -123,7 +127,7 @@ export function v2CallOf(call: ToolCall, options: V2CallOptions): V2Call {
     args: call.args,
     capabilities,
     derived,
-    fileOperands: command !== undefined ? shellFileFacts(command, text("workdir") ?? workspace, home, workspace) : readings.slice(1),
+    fileOperands: command !== undefined ? shellFileFacts(command, text("workdir") ?? options.cwd ?? workspace, home, workspace) : readings.slice(1),
     ...(options.userEmail ? { userEmail: options.userEmail } : {}),
     at: options.at,
   };

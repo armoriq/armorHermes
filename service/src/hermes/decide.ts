@@ -48,6 +48,7 @@ export interface DecideRequest {
   readonly args: Readonly<Record<string, unknown>>;
   readonly ids: Ids;
   readonly cwd: string;
+  readonly workspace: string;
   readonly combinedInput: string | null;
 }
 
@@ -128,7 +129,8 @@ export function parseDecideRequest(raw: unknown): DecideRequest | string {
     tool_call_id: str(ids.tool_call_id),
   };
   const combinedInput = typeof raw.combined_input === "string" ? raw.combined_input : null;
-  return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, combinedInput };
+  const workspace = typeof raw.workspace === "string" && path.isAbsolute(raw.workspace) ? raw.workspace : cwd;
+  return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, workspace, combinedInput };
 }
 
 export function denyMessage(decision: HermesDecision): string | null {
@@ -227,7 +229,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     let worst: Judged | null = null;
     for (const call of mapped.calls) {
       const local = judgeLocal(call, req.toolset, capability, mode, now, server);
-      const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability: capabilityFor(call), toolset: call === mapped.calls[0] ? req.toolset : "", home, workspace: req.cwd, userEmail: options.userEmail(), at: now }));
+      const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability: capabilityFor(call), toolset: call === mapped.calls[0] ? req.toolset : "", home, workspace: req.workspace, cwd: req.cwd, userEmail: options.userEmail(), at: now }));
       const judged = combine(local, v2, log);
       if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;
       if (judged.decision.kind === "deny") break;

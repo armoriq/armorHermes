@@ -86,3 +86,15 @@ describe("operand forms that point outside (phase 2 review)", () => {
     expect(verdict(v2("terminal", { command }))).toBe("allow");
   });
 });
+
+describe("shell operands from the live cwd, and expanded forms (phase 2 review)", () => {
+  test("a relative operand resolves against the live cwd, the boundary stays the workspace", () => {
+    const mapped = toCoreCalls({ tool: "terminal", toolset: "", args: { command: "rm passwd" }, cwd: "/ahtest/etc", combinedInput: null }, { home, sessionId: "s" as SessionID, callId: "c" });
+    const call = v2CallOf(mapped.calls[0]!, { capability: "shell", toolset: "", home, workspace: WS, cwd: "/ahtest/etc", at: 0 });
+    expect(verdict(call)).toBe("block");
+  });
+
+  test.each([["cp a {/etc,b}/x"], ["cp a ~root/x"], ["cp a ~+/../x"], ["dd if=a of=../x"], ["tar -C.. -xf a.tar"], ["make DESTDIR=~/x"]])("%s is outside", (command) => {
+    expect(verdict(v2("terminal", { command }))).toBe("block");
+  });
+});
