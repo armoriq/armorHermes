@@ -1,4 +1,5 @@
-import { linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 // Node has no flock(2): a dead owner's lock is taken over after a liveness check.
@@ -15,18 +16,25 @@ function alive(pid: number): boolean {
   }
 }
 
+function read(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export function acquireInstanceLock(file: string): InstanceLock | null {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const mine = `${process.pid}\n`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${process.pid}\n`, { mode: 0o600 });
+    writeFileSync(tmp, mine, { mode: 0o600 });
     try {
       linkSync(tmp, file);
       return {
         release: () => {
-          try {
-            unlinkSync(file);
-          } catch {}
+          if (read(file) === mine) breakLock(file);
         },
       };
     } catch (error) {
@@ -36,14 +44,33 @@ export function acquireInstanceLock(file: string): InstanceLock | null {
         unlinkSync(tmp);
       } catch {}
     }
-    let owner = Number.NaN;
-    try {
-      owner = Number.parseInt(readFileSync(file, "utf8").trim(), 10);
-    } catch {}
+    const seen = read(file);
+    if (seen === null) continue;
+    const owner = Number.parseInt(seen.trim(), 10);
     if (Number.isInteger(owner) && owner > 1 && alive(owner)) return null;
-    breakLock(file);
+    if (!takeOver(file, seen)) return null;
   }
   return null;
+}
+
+// Moves the lock aside and keeps it gone only if it still holds what was judged stale, so two
+// starters that both saw a dead owner cannot remove each other's fresh lock.
+export function takeOver(file: string, seen: string): boolean {
+  const aside = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
+  try {
+    renameSync(file, aside);
+  } catch {
+    return read(file) === null;
+  }
+  if (read(aside) === seen) {
+    breakLock(aside);
+    return true;
+  }
+  try {
+    linkSync(aside, file);
+  } catch {}
+  breakLock(aside);
+  return false;
 }
 
 export function breakLock(file: string): void {

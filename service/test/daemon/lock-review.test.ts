@@ -28,6 +28,8 @@ describe("instance lock (phase 2 review)", () => {
     const { mkdirSync } = await import("node:fs");
     mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     writeFileSync(paths.lock, `${process.ppid}\n`);
+    const old = new Date(Date.now() - 120_000);
+    (await import("node:fs")).utimesSync(paths.lock, old, old);
     const server = await startServer({ paths, handlers: {}, log: memoryLog(), version: "x" });
     await server.stop();
   });

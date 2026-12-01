@@ -95,6 +95,7 @@ export interface HermesDeciderOptions {
   readonly onDecision?: (record: DecisionRecord) => void;
   readonly resolveHold?: HoldResolver;
   readonly onStep?: (conversationId: SessionID, stepIndex: number) => void;
+  readonly budgetMs?: number;
 }
 
 type Judged = { readonly decision: HermesDecision; readonly attribution: PolicyAttribution };
@@ -104,6 +105,20 @@ const ALLOW: HermesDecision = { kind: "allow", stepIndex: null, paramMismatch: f
 const RANK: Record<HermesDecision["kind"], number> = { allow: 0, ask: 1, hold: 2, deny: 3 };
 const ALWAYS_ENFORCED = new Set(["builtin_protected", "own_tool_shadowed", "uncheckable", "malformed_request"]);
 const OWN_TOOLSET = "armoriq";
+export const DECIDE_BUDGET_MS = 8_000;
+// /iap/sdk/enforce, /delegation/my-role and /delegation/request at 2.5 s each.
+const HOLD_BUDGET_MS = 7_600;
+const OUT_OF_TIME = "the ArmorIQ check did not finish in time; only read calls run until it does";
+
+async function within<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((resolve) => (timer = setTimeout(() => resolve(fallback), Math.max(0, ms))));
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 const NONE: ReadonlySet<string> = new Set();
 const PROBE_TOOL = "mcp__armoriq_unnamed_probe_server__armoriq_unnamed_probe_tool";
 const ORIGIN_SOURCE: Record<PolicyOrigin, PolicySourceKind> = { backend: "v1_org", file: "local", default: "default", fail_closed: "local" };
@@ -240,10 +255,13 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     return worst!;
   };
 
-  const settleHold = async (req: DecideRequest, capability: Capability, judged: Judged): Promise<Judged> => {
+  const settleHold = async (req: DecideRequest, capability: Capability, judged: Judged, remainingMs: number): Promise<Judged> => {
     const { decision, attribution } = judged;
     const resolve = options.resolveHold;
     if (!resolve || decision.kind !== "hold" || attribution.source !== "v2") return judged;
+    if (remainingMs < HOLD_BUDGET_MS) {
+      return { decision: { ...decision, reason: `${decision.reason}; the approval check was skipped because the check ran out of time, retry` }, attribution };
+    }
     if (!attribution.v2 && decision.ruleId !== "v2:mcp_server.review_required") return judged;
     const server = req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : null;
     const folded = HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "";
@@ -265,6 +283,8 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
 
   return async (raw) => {
     const now = options.now();
+    const deadline = Date.now() + (options.budgetMs ?? DECIDE_BUDGET_MS);
+    const remaining = () => deadline - Date.now();
     const parsed = parseDecideRequest(raw);
     if (typeof parsed === "string") return { verdict: "deny", message: `ArmorIQ blocked this call [malformed_request]: ${parsed}` };
     const capability = capabilityOf(parsed.tool, parsed.toolset);
@@ -272,7 +292,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     const org = options.orgMonitor();
     let judged: Judged;
     try {
-      const failClosed = capability === "read" ? null : await options.failClosed();
+      const failClosed = capability === "read" ? null : await within(Promise.resolve(options.failClosed()), remaining(), OUT_OF_TIME);
       judged = failClosed
         ? { decision: { kind: "deny", code: "fail_closed", reason: failClosed, ruleId: null }, attribution: BUILTIN("builtin:fail_closed") }
         : judgeAll(parsed, capability, mode, now);
@@ -280,7 +300,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
       log.error("decision failed", { tool: parsed.tool, error: String(error) });
       judged = { decision: { kind: "deny", code: "internal_error", reason: `ArmorIQ could not check this call: ${String(error)}`, ruleId: null }, attribution: BUILTIN("builtin:internal_error") };
     }
-    if (org?.monitor !== true) judged = await settleHold(parsed, capability, judged);
+    if (org?.monitor !== true) judged = await settleHold(parsed, capability, judged, remaining());
     const { decision } = judged;
     const alwaysEnforced = decision.kind === "deny" && ALWAYS_ENFORCED.has(decision.code);
     const monitoring = org?.monitor === true && !alwaysEnforced;

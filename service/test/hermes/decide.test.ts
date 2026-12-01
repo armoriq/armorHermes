@@ -55,6 +55,7 @@ function decider(setup: Setup = {}) {
     onDecision: (r) => records.push(r),
     ...(setup.resolveHold ? { resolveHold: setup.resolveHold } : {}),
     ...(setup.onStep ? { onStep: setup.onStep } : {}),
+    ...(setup.budgetMs ? { budgetMs: setup.budgetMs } : {}),
   });
   return { decide, records };
 }
@@ -307,5 +308,26 @@ describe("ids (phase 2 review)", () => {
     expect(v).toEqual({ verdict: "allow" });
     const none = await decider({ mode: "monitor" }).decide({ ...request("terminal", { command: "ls" }), ids: {} });
     expect(none).toEqual({ verdict: "allow" });
+  });
+});
+
+describe("time budget (phase 2 review, round 2)", () => {
+  test("a fail-closed check that hangs is cut off inside the budget: changes denied, reads run", async () => {
+    const d = decider({ mode: "monitor", budgetMs: 60, failClosed: () => new Promise<string | null>(() => {}) });
+    const started = Date.now();
+    const change = await d.decide(request("write_file", { path: "a.ts", content: "x" }));
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(change.verdict === "deny" && change.message).toContain("did not finish in time");
+    expect(await d.decide(request("read_file", { path: "a.ts" }))).toEqual({ verdict: "allow" });
+    expect(d.records[0]).toMatchObject({ status: "blocked" });
+  });
+
+  test("a hold is not sent to the backend when its requests cannot finish in the budget", async () => {
+    let called = false;
+    const bundle = bundleOf("      Bash: hold\n", "  approvalDefaults: {approvers: 1, roles: [admin]}\n");
+    const d = decider({ mode: "monitor", budgetMs: 1000, bundle, resolveHold: async () => ((called = true), { kind: "allow", stepIndex: null, paramMismatch: false }) });
+    const v = await d.decide(request("terminal", { command: "ls" }));
+    expect(called).toBe(false);
+    expect(v.verdict === "deny" && v.message).toContain("[approval_required]");
   });
 });

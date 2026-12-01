@@ -1,10 +1,10 @@
 import { createHmac } from "node:crypto";
-import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import type { Log } from "../core/types.ts";
 import type { Paths } from "../paths.ts";
-import { acquireInstanceLock, breakLock } from "./lock.ts";
+import { acquireInstanceLock, takeOver } from "./lock.ts";
 import { ensurePrivateDir, loadOrCreateKey, writeInstallMarker } from "./state.ts";
 
 export const PROTOCOL_VERSION = 1;
@@ -95,6 +95,23 @@ function listen(socketPath: string, onConnection: (socket: Socket) => void): Pro
 }
 
 const PROBE_MS = 1_000;
+const YOUNG_LOCK_MS = 15_000;
+
+function lockAge(file: string): number {
+  try {
+    return Date.now() - statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function readLock(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 function answers(socketPath: string): Promise<boolean> {
   if (!existsSync(socketPath)) return Promise.resolve(false);
@@ -115,10 +132,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   ensurePrivateDir(paths.stateDir);
   ensurePrivateDir(path.dirname(paths.socket));
   let lock = acquireInstanceLock(paths.lock);
-  if (!lock && !(await answers(paths.socket))) {
+  if (!lock && lockAge(paths.lock) > YOUNG_LOCK_MS && !(await answers(paths.socket))) {
+    const seen = readLock(paths.lock);
     log.warn("the instance lock names a live process but no service answers; taking the lock over", { lock: paths.lock });
-    breakLock(paths.lock);
-    lock = acquireInstanceLock(paths.lock);
+    if (seen !== null && takeOver(paths.lock, seen)) lock = acquireInstanceLock(paths.lock);
   }
   if (!lock) throw new AlreadyRunning(`another ArmorHermes service holds ${paths.lock}`);
   let server: Server;

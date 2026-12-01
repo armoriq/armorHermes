@@ -27,7 +27,7 @@ import { AGENT_ID } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
 
 const ORG_MODE_WAIT_MS = 3_000;
-const DECIDE_BUDGET_MS = 8_500;
+const DECIDE_BUDGET_MS = 9_500;
 const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeout]: the ArmorIQ check did not finish in time; try again." };
 const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
