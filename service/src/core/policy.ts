@@ -330,7 +330,8 @@ function bashFields(f: Fields): NonNullable<Fields["bash"]> {
   if (f.bash) return f.bash;
   const raw = firstArg(f, f.tools.args.command).trim();
   const withoutEnv = raw.replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=[^\s]+\s+)*/, "");
-  const program = (/^\S*/.exec(withoutEnv)?.[0] ?? "").replace(/^["'`]+|["'`]+$/g, "");
+  const written = (/^\S*/.exec(withoutEnv)?.[0] ?? "").replace(/^["'`\\]+|["'`]+$/g, "");
+  const program = (written.split("/").pop() ?? written).toLowerCase();
   f.bash = {
     raw,
     program,

@@ -193,7 +193,8 @@ export function realResolve(start: string): string | null {
     try {
       isLink = lstatSync(next).isSymbolicLink();
     } catch {
-      return path.join(next, ...parts);
+      resolved = next;
+      continue;
     }
     if (!isLink) {
       resolved = onDisk(next);
@@ -303,6 +304,9 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   };
   if (hasText(args.path)) args.path = resolve(args.path);
   if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
+  if (call.tool === "search_files" && hasText(call.args.path) && /[,\s]/.test(call.args.path.trim())) {
+    for (const part of call.args.path.split(/[,\s]+/).filter(Boolean)) extras.push({ tool: "search_files", args: { ...rest, path: resolve(part) } });
+  }
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {
     delete args.command;

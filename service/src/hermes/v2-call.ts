@@ -2,7 +2,7 @@ import path from "node:path";
 import { expandHome, hasBraceList, parseShell } from "../adapter/shell.ts";
 import type { V2Call } from "../adapter/policy-v2.ts";
 import type { Capability, ToolCall } from "../core/types.ts";
-import { HERMES_VOCABULARY } from "./tools.ts";
+import { HERMES_VOCABULARY, realResolve } from "./tools.ts";
 
 export interface V2CallOptions {
   readonly capability: Capability;
@@ -59,8 +59,8 @@ function operandOf(word: string): string | null {
     return names(value) ? value : null;
   }
   if (word.startsWith("-")) {
-    const glued = /^-[A-Za-z](.+)$/.exec(word)?.[1];
-    return glued !== undefined && names(glued) ? glued : null;
+    const at = word.slice(1).search(/[/.~$`]/);
+    return at > 0 && /^-[A-Za-z]+$/.test(word.slice(0, at + 1)) ? word.slice(at + 1) : null;
   }
   return word;
 }
@@ -71,16 +71,21 @@ function shellFileFacts(command: string, cwd: string | null, home: string, works
   const files = new Set<string>();
   const unknown: Record<string, unknown>[] = [];
   for (const segment of parsed.segments) {
-    for (const raw of [...segment.argv.slice(1), ...segment.redirects]) {
-      const word = operandOf(raw);
+    let options = true;
+    for (const raw of [...segment.argv.slice(1), ...segment.redirects, ...segment.inputs]) {
+      if (options && raw === "--") {
+        options = false;
+        continue;
+      }
+      const word = options ? operandOf(raw) : raw;
       if (word === null) continue;
       if (expandedByShell(word)) {
         if (workspace !== null) unknown.push(UNKNOWN_OPERAND(raw));
         continue;
       }
       const expanded = expandHome(word, home);
-      if (path.isAbsolute(expanded)) files.add(path.normalize(expanded));
-      else if (segment.cwd) files.add(path.resolve(segment.cwd, expanded));
+      if (path.isAbsolute(expanded)) files.add(realResolve(expanded) ?? path.normalize(expanded));
+      else if (segment.cwd) files.add(realResolve(`${segment.cwd}/${expanded}`) ?? path.resolve(segment.cwd, expanded));
       else if (workspace !== null) unknown.push(UNKNOWN_OPERAND(word));
     }
   }

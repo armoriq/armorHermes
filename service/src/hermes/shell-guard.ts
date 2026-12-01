@@ -66,18 +66,41 @@ function reaches(word: string, dir: string): boolean {
   return dirParts.every((part, i) => componentRegex(parts[i] ?? "").test(part));
 }
 
+// A word whose path is only partly known (a variable, substitution or backtick) reaches the
+// directory when its known start leads there: `~/$D/x`, `.arm$X/x` from home.
+function dynamicReaches(word: string, cwd: string | null, dir: string): boolean {
+  const cut = word.search(/[$`]/);
+  if (cut < 0) return false;
+  const prefix = word.slice(0, cut);
+  if (!prefix.includes("/") && prefix === "") return false;
+  const absolute = path.isAbsolute(prefix) ? prefix : cwd ? `${cwd}/${prefix}` : null;
+  return absolute !== null && dir.toLowerCase().startsWith(absolute.toLowerCase());
+}
+
+function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): boolean {
+  if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word))) return true;
+  const home = expandHome(word, ctx.home);
+  if (dynamicReaches(home, cwd, ctx.dir)) return true;
+  const expansions = expandBraces(home);
+  if (expansions.length >= MAX_BRACE_WORDS) return true;
+  for (const expanded of expansions) {
+    const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : cwd ? path.join(cwd, expanded) : null;
+    if (absolute !== null && reaches(absolute, ctx.dir)) return true;
+  }
+  return false;
+}
+
 export function shellNamesDir(command: string, ctx: ShellGuardContext): boolean {
   const parsed = parseShell(command, { cwd: ctx.cwd, home: ctx.home });
-  if (!parsed.ok) return false;
+  if (!parsed.ok) {
+    // Bash still runs the lines before one it cannot parse, so each line is checked on its own.
+    const lines = command.split("\n");
+    if (lines.length > 1) return lines.some((line) => shellNamesDir(line, ctx));
+    return command.split(/\s+/).some((token) => wordReaches(token.replace(/["'`<>|;&()]/g, ""), ctx.cwd, ctx));
+  }
   for (const segment of parsed.segments) {
-    for (const word of [...segment.argv, ...segment.redirects]) {
-      if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word))) return true;
-      const expansions = expandBraces(expandHome(word, ctx.home));
-      if (expansions.length >= MAX_BRACE_WORDS) return true;
-      for (const expanded of expansions) {
-        const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : segment.cwd ? path.join(segment.cwd, expanded) : null;
-        if (absolute !== null && reaches(absolute, ctx.dir)) return true;
-      }
+    for (const word of [...segment.argv, ...segment.redirects, ...segment.inputs]) {
+      if (wordReaches(word, segment.cwd, ctx)) return true;
     }
   }
   return false;
