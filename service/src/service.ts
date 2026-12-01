@@ -13,7 +13,7 @@ import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
-import { startServer, type Handler, type RunningServer } from "./daemon/server.ts";
+import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
 import { createHermesAudit } from "./hermes/audit.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
@@ -27,6 +27,8 @@ import { AGENT_ID } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
 
 const ORG_MODE_WAIT_MS = 3_000;
+const DECIDE_BUDGET_MS = 8_500;
+const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeout]: the ArmorIQ check did not finish in time; try again." };
 const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
 const OWN_MCP_SERVER = "armoriq";
@@ -97,7 +99,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     if (auth.failClosed()?.code === "org_mode_unknown") await withinMs(policy.refresh(), ORG_MODE_WAIT_MS);
     if (auth.uploadLogin() && bundle.current() === null) await withinMs(firstBundlePull, ORG_MODE_WAIT_MS);
     const state = auth.state();
-    if (state.kind === "local_only") void reachability.check(state.login);
+    if (state.kind === "local_only") void reachability.check(state.login).catch(() => undefined);
     return failClosedRules();
   };
   const signedPlan = (conversationId: string) => {
@@ -122,6 +124,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     log,
     now: Date.now,
     onDecision: (record) => audit.onDecision(record),
+    onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
     resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
   });
 
@@ -162,7 +165,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
 
   const handlers: Record<string, Handler> = {
-    decide: async (body) => decide(body),
+    decide: (body) => answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT),
     ...intent,
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {
@@ -176,10 +179,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
   };
 
+  const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));
   const syncOrg = () => {
-    void policy.refresh();
-    firstBundlePull = bundle.refresh();
-    void mcpGate.sync();
+    void quietly(policy.refresh(), "policy refresh");
+    firstBundlePull = quietly(bundle.refresh(), "bundle refresh");
+    void quietly(mcpGate.sync(), "MCP registry sync");
   };
   const publish = () => publishPosture(paths, auth, log);
   let server: RunningServer;
@@ -199,7 +203,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
   const drain = () => void drainSpool(paths.spool, (event) => audit.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
-  const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void mcpGate.sync(), MCP_SYNC_EVERY_MS)];
+  const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS)];
   for (const t of timers) t.unref?.();
   syncOrg();
   drain();

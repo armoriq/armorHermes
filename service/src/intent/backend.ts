@@ -3,7 +3,7 @@ import { AGENT_ID, type CallResult, type DelegateRequest, type Delegation, type 
 
 export const TOKEN_VALIDITY_SECONDS = 3600;
 export const PLAN_SOURCE = "hermes-registered";
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = 4000;
 const ATTEMPTS = 2;
 const KEPT_TOKENS = 512;
 

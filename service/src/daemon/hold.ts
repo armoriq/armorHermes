@@ -4,6 +4,7 @@ import type { HeldCall, HermesDecision, HoldResolver } from "../hermes/decide.ts
 import { createHash, randomUUID } from "node:crypto";
 
 const MAX_FILED = 1024;
+const REQUEST_TIMEOUT_MS = 2_500;
 
 export interface SignedPlan {
   readonly planId: string;
@@ -44,9 +45,19 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
   });
 
   const request = (access: BackendAccess, method: "GET" | "POST", path: string, body?: unknown, headers?: Record<string, string>) =>
-    backendRequest(access, { method, path, ...(body === undefined ? {} : { body }), ...(headers ? { headers } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    backendRequest(access, { method, path, ...(body === undefined ? {} : { body }), ...(headers ? { headers } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), timeoutMs: REQUEST_TIMEOUT_MS });
 
-  async function file(access: BackendAccess, plan: SignedPlan, scope: Scope, shape: string, reason: string): Promise<{ id: string } | { error: string }> {
+  const filing = new Map<string, Promise<{ id: string } | { error: string }>>();
+
+  function file(access: BackendAccess, plan: SignedPlan, scope: Scope, shape: string, reason: string): Promise<{ id: string } | { error: string }> {
+    const pending = filing.get(shape);
+    if (pending) return pending;
+    const work = fileOnce(access, plan, scope, shape, reason).finally(() => filing.delete(shape));
+    filing.set(shape, work);
+    return work;
+  }
+
+  async function fileOnce(access: BackendAccess, plan: SignedPlan, scope: Scope, shape: string, reason: string): Promise<{ id: string } | { error: string }> {
     const known = filed.get(shape);
     if (known) return { id: known };
     const email = access.login.email;

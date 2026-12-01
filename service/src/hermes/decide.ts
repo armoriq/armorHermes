@@ -92,6 +92,7 @@ export interface HermesDeciderOptions {
   readonly now: () => number;
   readonly onDecision?: (record: DecisionRecord) => void;
   readonly resolveHold?: HoldResolver;
+  readonly onStep?: (conversationId: SessionID, stepIndex: number) => void;
 }
 
 type Judged = { readonly decision: HermesDecision; readonly attribution: PolicyAttribution };
@@ -282,6 +283,13 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
       options.onDecision?.({ at: now, ids: parsed.ids, tool: parsed.tool, capability, args: parsed.args, decision, status: monitoring ? "allowed" : statusOf(decision), attribution: judged.attribution, orgMonitor: monitoring });
     } catch (error) {
       log.error("decision observer failed", { error: String(error) });
+    }
+    if (decision.kind === "allow" && decision.stepIndex !== null && org?.monitor !== true) {
+      try {
+        options.onStep?.(parsed.ids.conversation_id as SessionID, decision.stepIndex);
+      } catch (error) {
+        log.error("step cursor update failed", { error: String(error) });
+      }
     }
     const message = denyMessage(decision);
     if (message === null) return { verdict: "allow" };

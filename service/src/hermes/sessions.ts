@@ -10,6 +10,7 @@ export interface SessionStore {
   clearPlan(id: SessionID): void;
   revisionsIn(id: SessionID, turn: string): number;
   noteRevision(id: SessionID, turn: string): void;
+  advance(id: SessionID, stepIndex: number): void;
 }
 
 const fresh = (id: SessionID): Session => ({ id, parentId: null, mode: "enforce", plan: null, token: null, stepCursor: 0, revisionsThisMessage: 0, currentMessageId: null });
@@ -31,6 +32,10 @@ export function createSessionStore(): SessionStore {
     setToken: (id, token) => put({ ...get(id), token }),
     clearPlan: (id) => put({ ...get(id), plan: null, token: null, stepCursor: 0 }),
     revisionsIn: (id, turn) => (get(id).currentMessageId === turn ? get(id).revisionsThisMessage : 0),
+    advance(id, stepIndex) {
+      const session = get(id);
+      if (session.plan && stepIndex + 1 > session.stepCursor) put({ ...session, stepCursor: stepIndex + 1 });
+    },
     noteRevision(id, turn) {
       const session = get(id);
       put({ ...session, currentMessageId: turn, revisionsThisMessage: session.currentMessageId === turn ? session.revisionsThisMessage + 1 : 1 });

@@ -125,3 +125,15 @@ test("a policy hold is released only by an approved delegation (phase 2 review)"
   reason = "approved_delegation_conversation";
   expect(await resolve(held())).toMatchObject({ kind: "allow" });
 });
+
+test("two identical held calls at once file one request (phase 2 review)", async () => {
+  let filed = 0;
+  const { resolve } = setup({
+    "/iap/sdk/enforce": stillHeld,
+    "/delegation/my-role": role,
+    "/delegation/request": () => [201, { delegationId: `req-${++filed}` }],
+  });
+  const [a, b] = await Promise.all([resolve(held()), resolve(held())]);
+  expect(filed).toBe(1);
+  expect([a, b].every((d) => d.kind === "hold" && d.reason.includes("req-1"))).toBe(true);
+});

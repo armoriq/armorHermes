@@ -56,6 +56,7 @@ export function parseServerList(data: unknown): { name: string; status: McpServe
 export function createMcpGate(options: McpGateOptions): McpGate {
   const { log } = options;
   const statuses = new Map<string, McpServerStatus>(options.initial ?? []);
+  let fromOrg = new Set<string>();
   const set = (server: string, status: McpServerStatus) => {
     if (statuses.get(server) === status) return;
     statuses.set(server, status);
@@ -111,6 +112,9 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       const servers = parseServerList(res.data);
       // A local deny is the user's own call; the org list never overrides it.
       for (const s of servers) if (statuses.get(s.name) !== "denied") set(s.name, s.status);
+      const listed = new Set(servers.map((s) => s.name));
+      for (const name of fromOrg) if (!listed.has(name) && statuses.get(name) === "approved") set(name, "pending");
+      fromOrg = listed;
       return { kind: "synced", route, servers: servers.length };
     },
   };

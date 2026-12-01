@@ -54,6 +54,7 @@ function decider(setup: Setup = {}) {
     now: () => 1_800_000_000_000,
     onDecision: (r) => records.push(r),
     ...(setup.resolveHold ? { resolveHold: setup.resolveHold } : {}),
+    ...(setup.onStep ? { onStep: setup.onStep } : {}),
   });
   return { decide, records };
 }
@@ -274,5 +275,15 @@ describe("indirect targets are judged as what they do (phase 2 review)", () => {
   test("an image path in ~/.armoriq is denied", async () => {
     const v = await decider({ mode: "monitor" }).decide(request("vision_analyze", { image_url: "~/.armoriq/credentials.json", question: "q" }));
     expect(v.verdict).toBe("deny");
+  });
+});
+
+describe("plan step cursor (phase 2 review)", () => {
+  test("an allowed planned call reports its step so the cursor moves on", async () => {
+    const steps: [string, number][] = [];
+    const planned: Session = { ...session("c1", "enforce"), plan: { id: "p", hash: "h", goal: "g", steps: [{ action: "Bash", tool: "terminal" }, { action: "Bash", tool: "terminal" }], revision: 1, registeredInMessage: "u" }, token: { status: "active", jwt: "j", expiresAt: 1_900_000_000_000, deniedTools: new Set(), heldTools: new Set() } };
+    const d = decider({ sessions: () => ({ session: planned, root: planned }), onStep: (id, index) => steps.push([id, index]) });
+    expect(await d.decide(request("terminal", { command: "ls" }))).toEqual({ verdict: "allow" });
+    expect(steps).toEqual([["c1", 0]]);
   });
 });

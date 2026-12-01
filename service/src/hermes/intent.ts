@@ -152,10 +152,12 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
       const ids = idsOf(body);
       const args = isRecord(body.args) ? body.args : {};
       if (!ids) return fail("Revoke rejected: the call carried no session id.");
+      if (registering.has(ids.conversation)) return fail("A plan registration is in progress for this conversation. Revoke after it finishes.");
       const plan = sessions.pair(ids.conversation).root.plan;
       if (!plan) return fail("No registered plan to revoke.");
       if (!str(args.reason).trim()) return fail('Revoke rejected: pass a "reason".');
       const login = deps.login();
+      if (plan.id && !login) return fail("Revoke failed: ArmorIQ is not signed in, so the plan cannot be revoked at the backend. It is still in effect; sign in with `armoriq login --product armorhermes` and try again.");
       if (login && plan.id) {
         const r = await backend.revoke(login, plan.id, str(args.reason));
         if (!r.ok) return fail(`Revoke failed: ArmorIQ did not confirm it (${r.reason}). The plan is still in effect.`);

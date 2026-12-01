@@ -205,3 +205,24 @@ describe("a registered plan reaches the decider", () => {
     expect(drift.verdict === "deny" && drift.message).toContain("[intent_drift]");
   });
 });
+
+describe("revoke review fixes (phase 2 review)", () => {
+  test("a minted plan cannot be revoked while signed out, and stays in effect", async () => {
+    const sessions = createSessionStore();
+    await setup({ sessions }).handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    const out = await setup({ sessions, login: () => null }).handlers.trust_revoke({ args: { reason: "x" }, ids: ids() });
+    expect(out.ok).toBe(false);
+    expect(sessions.pair("c1" as SessionID).root.plan?.id).toBe("plan-1");
+  });
+
+  test("revoke waits for a registration in progress instead of being undone by it", async () => {
+    let release: () => void = () => {};
+    const { b } = backend(() => ({ ok: true, value: { planId: "plan-x", token: { status: "active", jwt: "j", expiresAt: NOW + 1000, deniedTools: new Set(), heldTools: new Set() } } }));
+    const gated: IntentBackend = { ...b, mint: async (...a) => (await new Promise<void>((r) => (release = r)), b.mint(...a)) };
+    const s = setup({ backend: gated });
+    const registering = s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    expect((await s.handlers.trust_revoke({ args: { reason: "x" }, ids: ids() })).ok).toBe(false);
+    release();
+    await registering;
+  });
+});
