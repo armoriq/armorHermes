@@ -62,6 +62,18 @@ export interface DecisionRecord {
   readonly orgMonitor: boolean;
 }
 
+export interface HeldCall {
+  readonly conversationId: string;
+  readonly tool: string;
+  readonly mcp: { readonly server: string; readonly tool: string } | null;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly policyName: string;
+  readonly ruleId: string | null;
+  readonly reason: string;
+}
+
+export type HoldResolver = (held: HeldCall) => Promise<HermesDecision>;
+
 export type OrgMonitor = { readonly monitor: boolean; readonly notices: boolean } | null;
 export type SessionPair = { readonly session: Session; readonly root: Session };
 
@@ -78,6 +90,7 @@ export interface HermesDeciderOptions {
   readonly log: Log;
   readonly now: () => number;
   readonly onDecision?: (record: DecisionRecord) => void;
+  readonly resolveHold?: HoldResolver;
 }
 
 type Judged = { readonly decision: HermesDecision; readonly attribution: PolicyAttribution };
@@ -211,6 +224,29 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     return worst!;
   };
 
+  const settleHold = async (req: DecideRequest, capability: Capability, judged: Judged): Promise<Judged> => {
+    const { decision, attribution } = judged;
+    const resolve = options.resolveHold;
+    if (!resolve || decision.kind !== "hold" || attribution.source !== "v2") return judged;
+    if (!attribution.v2 && decision.ruleId !== "v2:mcp_server.review_required") return judged;
+    const server = req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : null;
+    const folded = HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "";
+    const held: HeldCall = {
+      conversationId: req.ids.conversation_id,
+      tool: req.tool,
+      mcp: capability === "mcp" && server !== null ? { server, tool: req.tool.slice(`mcp__${folded}__`.length) } : null,
+      args: req.args,
+      policyName: attribution.v2?.policyName ?? "MCP server review",
+      ruleId: decision.ruleId,
+      reason: decision.reason,
+    };
+    const settled = await resolve(held).catch((error: unknown): HermesDecision => {
+      log.error("hold resolution failed", { tool: req.tool, error: String(error) });
+      return { ...decision, reason: `${decision.reason}; the approval request could not be filed: ${String(error)}` };
+    });
+    return { decision: settled, attribution };
+  };
+
   return async (raw) => {
     const now = options.now();
     const parsed = parseDecideRequest(raw);
@@ -228,6 +264,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
       log.error("decision failed", { tool: parsed.tool, error: String(error) });
       judged = { decision: { kind: "deny", code: "internal_error", reason: `ArmorIQ could not check this call: ${String(error)}`, ruleId: null }, attribution: BUILTIN("builtin:internal_error") };
     }
+    if (org?.monitor !== true) judged = await settleHold(parsed, capability, judged);
     const { decision } = judged;
     const alwaysEnforced = decision.kind === "deny" && ALWAYS_ENFORCED.has(decision.code);
     const monitoring = org?.monitor === true && !alwaysEnforced;

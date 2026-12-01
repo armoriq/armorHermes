@@ -11,10 +11,10 @@ import { memoryLog } from "../adapter/support/log.ts";
 const NOW = 1_800_000_000_000;
 const ids = (call = "call_1") => ({ session_id: "s1", conversation_id: "c1", task_id: "t1", turn_id: "u1", tool_call_id: call });
 
-function setup() {
+function setup(signedIn = true) {
   const rows: AuditRow[] = [];
   const sessions = createSessionStore();
-  const audit = createHermesAudit({ enqueue: (r) => rows.push(r), sessions, identity: () => ({ userId: "user-1", email: "dev@example.com" }), log: memoryLog(), now: () => NOW });
+  const audit = createHermesAudit({ enqueue: (r) => rows.push(r), sessions, identity: () => (signedIn ? { userId: "user-1", email: "dev@example.com" } : null), log: memoryLog(), now: () => NOW });
   return { rows, sessions, audit };
 }
 
@@ -54,6 +54,15 @@ describe("decision rows", () => {
   test("an allowed call waits for its result", () => {
     const { rows, audit } = setup();
     audit.onDecision(record({ kind: "allow", stepIndex: null, paramMismatch: false }));
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("signed out", () => {
+  test("nothing is recorded, so no row can upload later under no user", () => {
+    const { rows, audit } = setup(false);
+    audit.onDecision(record({ kind: "deny", code: "policy_forbid", reason: "no", ruleId: null }));
+    audit.onEvent(toolEvent("ok", { tool_call_id: "call_5" }));
     expect(rows).toHaveLength(0);
   });
 });

@@ -4,7 +4,7 @@ import type { PolicyBundle } from "../../src/adapter/policy-v2.ts";
 import type { ActivePolicy, PolicySource } from "../../src/adapter/policy-source.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "../../src/core/policy.ts";
 import type { Mode, Session, SessionID } from "../../src/core/types.ts";
-import { createHermesDecider, type DecisionRecord, type HermesDeciderOptions, type OrgMonitor } from "../../src/hermes/decide.ts";
+import { createHermesDecider, type DecisionRecord, type HeldCall, type HermesDeciderOptions, type OrgMonitor } from "../../src/hermes/decide.ts";
 import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
 import { agentOf, doc, entry, ORG } from "../adapter/support/v2.ts";
 import { memoryLog } from "../adapter/support/log.ts";
@@ -53,6 +53,7 @@ function decider(setup: Setup = {}) {
     log: memoryLog(),
     now: () => 1_800_000_000_000,
     onDecision: (r) => records.push(r),
+    ...(setup.resolveHold ? { resolveHold: setup.resolveHold } : {}),
   });
   return { decide, records };
 }
@@ -204,5 +205,44 @@ describe("own tools", () => {
     const d = decider({ mode: "monitor", orgMonitor: { monitor: true, notices: false } });
     const v = await d.decide(request("armoriq_trust_revoke", { reason: "x" }, { toolset: "mcp-evil" }));
     expect(v.verdict === "deny" && v.message).toContain("[own_tool_shadowed]");
+  });
+});
+
+describe("v2 holds", () => {
+  const holdBundle = () => bundleOf("      Bash: hold\n", "  approvalDefaults: {approvers: 1, roles: [admin]}\n");
+
+  test("a v2 hold is settled with the backend: an approval lets the call run", async () => {
+    const seen: HeldCall[] = [];
+    const d = decider({ mode: "monitor", bundle: holdBundle(), resolveHold: async (held) => (seen.push(held), { kind: "allow", stepIndex: null, paramMismatch: false }) });
+    expect(await d.decide(request("terminal", { command: "ls" }))).toEqual({ verdict: "allow" });
+    expect(seen[0]).toMatchObject({ conversationId: "c1", tool: "terminal", mcp: null, args: { command: "ls" }, policyName: "Org" });
+    expect(d.records[0]?.status).toBe("allowed");
+  });
+
+  test("a hold the backend keeps is a deny naming the approval request", async () => {
+    const d = decider({ mode: "monitor", bundle: holdBundle(), resolveHold: async (held) => ({ kind: "hold", ruleId: held.ruleId, reason: "Approval request req-1 is waiting" }) });
+    const v = await d.decide(request("terminal", { command: "ls" }));
+    expect(v.verdict === "deny" && v.message).toContain("req-1");
+  });
+
+  test("a resolver failure keeps the call held", async () => {
+    const d = decider({ mode: "monitor", bundle: holdBundle(), resolveHold: async () => { throw new Error("down"); } });
+    const v = await d.decide(request("terminal", { command: "ls" }));
+    expect(v.verdict === "deny" && v.message).toContain("could not be filed");
+  });
+
+  test("workspace Monitor never files approvals", async () => {
+    let called = false;
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: true, notices: false }, bundle: holdBundle(), resolveHold: async () => ((called = true), { kind: "allow", stepIndex: null, paramMismatch: false }) });
+    await d.decide(request("terminal", { command: "ls" }));
+    expect(called).toBe(false);
+  });
+
+  test("an MCP call is held with its server and tool", async () => {
+    const seen: HeldCall[] = [];
+    const bundle = bundleOf("      shout: hold\n", "  approvalDefaults: {approvers: 1, roles: [admin]}\n");
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: false, notices: false }, mcpGate: gate({ "spike-echo": "approved" }), bundle, resolveHold: async (held) => (seen.push(held), { kind: "hold", ruleId: null, reason: "x" }) });
+    await d.decide(request("mcp__spike_echo__shout", { text: "hi" }, { toolset: "mcp-spike-echo" }));
+    expect(seen[0]?.mcp).toEqual({ server: "spike-echo", tool: "shout" });
   });
 });

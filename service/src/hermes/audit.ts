@@ -40,13 +40,14 @@ export function createHermesAudit(deps: AuditDeps): HermesAudit {
   const callKey = (conversation: string, callId: string) => `${conversation}\n${callId}`;
 
   function row(input: { conversation: SessionID; callId: string; tool: string; args: Readonly<Record<string, unknown>>; status: AuditStatus; decision: Decision | null; output: string | null; error: string | null; durationMs: number | null; capability: Capability; orgMonitor: boolean }): void {
-    const { session, root } = deps.sessions.pair(input.conversation);
     const who = deps.identity();
+    if (!who) return;
+    const { session, root } = deps.sessions.pair(input.conversation);
     const call: ToolCall = { sessionId: input.conversation, callId: input.callId, tool: input.tool, args: input.args };
     try {
       deps.enqueue(
         toAuditRow(
-          { call, session, root, status: input.status, decision: input.decision, output: input.output, error: input.error, durationMs: input.durationMs, at: deps.now(), userId: who?.userId, userEmail: who?.email, capability: input.capability, orgMonitor: input.orgMonitor },
+          { call, session, root, status: input.status, decision: input.decision, output: input.output, error: input.error, durationMs: input.durationMs, at: deps.now(), userId: who.userId || undefined, userEmail: who.email || undefined, capability: input.capability, orgMonitor: input.orgMonitor },
           HERMES,
         ),
       );

@@ -75,5 +75,9 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 06f63edab28d229e1ed5a6731f59d7beb7a61dc3 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/audit.test.ts` | `test/evidence/audit.test.ts (attribution test left out)` | c49f12d6618cf403e304c93ec34211b4ffa3be4d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/support.ts` | `test/evidence/support.ts` | eea17594efac4ff2438bf216e65c319c1653e407 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/hold.ts` | `src/daemon/hold.ts` | 5da11e736e6ccdeb57f6e8ad7039586e20b41530 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/hold.test.ts` | `test/daemon/hold.test.ts (cases adapted to Hermes calls)` | b4e5da0767d9043dcdc2a555933973e9f1cd802c |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/log.ts` | `src/daemon/log.ts` | af497dba1888a2fe64bebc4a0d7db3e7fd7a773d |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/armoriq.ts` | `src/service.ts (composition: access, org-mode wait, reachability recovery, signed plans)` | 602267512de05bfaf7583228051fb6bfd4ac08a5 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
