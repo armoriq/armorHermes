@@ -61,9 +61,9 @@ Hermes has the best plugin seam of any harness we support:
 | A callback that raises or times out (default 30 s) = block | `plugins_dispatch.py:303-322` | Client timeout well under 30 s |
 | The dispatcher's caller swallows dispatcher errors | `model_tools.py:822-823`, `agent/tool_executor.py:670-683` | Second check in `tool_execution` middleware |
 | Safe mode skips **all** hooks | `plugins_dispatch.py:285-288` | Lock off with managed scope |
-| `approve` is auto-approved by `--yolo`, `/yolo`, `approvals.mode: off`, `hermes -z`, unattended/cron `approve` modes | `tools/approval.py:398-404`; `user-guide/security.md:36-52` | Ask needs extra rules (§6.1) |
-| "Always" on an approval writes `plugin_rule:<rule_key>` to `command_allowlist` in config.yaml and auto-approves in every later session | `tools/approval.py:504-519, 573-597, 1384-1390` | `rule_key` must be unique per call |
-| Other plugins' `modify` merges after our callback sees the args | `plugins.py:1236-1243` | Re-check the final args at execution |
+| `approve` is auto-approved by `--yolo`, `/yolo`, `approvals.mode: off`, `hermes -z`, unattended/cron `approve` modes | `tools/approval.py:398-404`; `user-guide/security.md:36-52` | Ask maps to block (§6.1) |
+| "Always" on an approval writes `plugin_rule:<rule_key>` to `command_allowlist` in config.yaml and auto-approves in every later session | `tools/approval.py:504-519, 573-597, 1384-1390` | ArmorHermes never returns `approve` (§6.1) |
+| Other plugins' `modify` merges after our callback sees the args; on the main path `tool_execution` middleware runs **before** `pre_tool_call` | `plugins.py:1236-1243`; phase 0 F2 | Cannot re-check another plugin's rewrite. Enforce one cached decision in both `pre_tool_call` and middleware |
 | Plugin tool handlers receive `session_id`, `conversation_id`, `task_id` if named | `tools/registry.py:1076-1112` | Plan tool registers directly |
 | `ctx.register_tool` refuses a name that exists; MCP collisions are skipped (first owner wins) | `plugins_context.py:300-303`; `tools/mcp_tool_registration.py:374-385` | Shadowing of our tools is blocked by Hermes; we still verify the toolset |
 | MCP tools are `mcp__<server>__<tool>` in toolset `mcp-<server>`; long names get a hash suffix | `tools/mcp_tool_schema.py:163-176`; `tools/registry.py:1153` | Resolve the server via the toolset, not the name |
@@ -84,7 +84,7 @@ Hermes process (Python)                           armoriq daemon (Node, long-liv
 ┌─────────────────────────────────┐  unix socket  ┌──────────────────────────────────────┐
 │ armorhermes plugin              │ ────────────► │ protocol → hermes adapter             │
 │  pre_tool_call    (gate)        │  JSON lines   │   tool map, payload, MCP gate          │
-│  tool_execution   (re-check)    │ ◄──────────── │ core: decide, builtin rules, intent    │
+│  tool_execution   (2nd gate)    │ ◄──────────── │ core: decide, builtin rules, intent    │
 │  plan + trust tools             │               │ policy commands (ported from Claude)   │
 │  /armor command, ask_choice     │               │ @armoriq/sdk: creds v2, bundle, token, │
 │  post_message (banner, notices) │               │   telemetry                            │
@@ -135,7 +135,7 @@ Distribution: a **directory plugin from git**, `hermes plugins install armoriq/a
 | Install-time security scan. A **dangerous** verdict cannot be forced, and on update it disables the plugin. Runtime code that contains hostile-looking strings (`rm -rf /`, credential paths, agent-config edits) scores dangerous. README `curl … \| sh` one-liners keep full severity | `user-guide/features/plugins.md:836-885`; `hermes_cli/plugins_install_scan.py` | Keep the full shell-guard pattern tables in the **daemon**, outside the plugin tree. The Python prefilter checks paths by prefix, not literal command strings. The README links to the installer page and has no `curl \| sh`. CI runs the scanner on every PR and fails on caution or dangerous |
 | `hermes plugins validate` fails if a registered tool or hook is missing from `provides_tools` / `provides_hooks` | build guide §9 | CI gate |
 | `pre_tool_call` `block` with no message is silently ignored (= allow) | `hermes_cli/plugins.py:1249-1251` | Every block carries a non-empty message; a unit test asserts it |
-| `ctx.dispatch_tool` calls `registry.dispatch` directly, so `pre_tool_call` does **not** fire for tools that another plugin runs | `hermes_cli/plugins_context.py:531-540` | `tool_execution` middleware is the backstop for this path. Verify in phase 0 that middleware runs on `registry.dispatch`; if not, list it in §7 |
+| `ctx.dispatch_tool` calls `registry.dispatch` directly, so neither `pre_tool_call` nor middleware runs for tools that another plugin runs | `hermes_cli/plugins_context.py:531-540`; phase 0 F6 | Known gap (§7). The org lock pins the plugin list; `/armor status` lists other enabled plugins |
 | A malformed managed-scope file is ignored (fails open) | build guide §11 | `--org` installer validates the YAML after writing, and `/armor status` reports whether the managed lock is active |
 | `post_api_request` does not fire for plugin forks or auxiliary calls | build guide §4.3 | Subscribe to `post_api_request` **and** `post_auxiliary_call` for usage and cost |
 | Catalog rule 12: no auto-approving, no disabling guards; prompts must fail cleanly under cron and gateway | `developer-guide/plugins/catalog-submission.md:~165-174` | Already our design: we only add blocks. `ask_choice` pickers return None under cron; treat that as "no change" |
@@ -161,7 +161,7 @@ Legend for **Source**: C = armorClaude, X = armorCodex, O = armorOpenCode, A = a
 | 401 → `login_required`, 402 → `billing_blocked` (block non-read) | X, O, A (C differs) | Follow the majority. armorClaude's 401 = local-only is the outlier |
 | `account_revoked`, `relogin_required` (403) pauses pumps | O, A | Daemon (shared core) |
 | v2 hold → workspace approval request (`/iap/sdk/enforce` + `/delegation/request`) | ≥3 | Always **block** with the hold message, never a host prompt (OpenCode rule: auto-accept clients would approve it). `/armor status` shows pending holds |
-| `require_approval` (ask) | C, X | `{"action":"approve"}` with `rule_key = armoriq:<rule>:<tool_call_id>:<args hash>`, so "session" and "always" grants never apply to a later call. If the surface auto-approves (YOLO, `approvals.mode: off`, `-z`, cron, unattended), map ask → **block** |
+| `require_approval` (ask) | C, X | **Block** with a clear message and file a workspace approval request, like a hold. Never return `approve`: YOLO, `approvals.mode: off` and unattended turns approve it silently, and no public API detects them (phase 0 F7) |
 | MCP deny-by-default: unknown server → ask once, auto-register with backend; denied server → `mcp_server_denied` | C, X | Server from `registry.get_toolset_for_tool(name)` (`mcp-<server>`). Inventory from `load_config_readonly()["mcp_servers"]` + registry. Call-time gate only: Hermes has no seam to veto server startup |
 | `reviewRequired` MCP tool hold | X, O, A | Daemon (shared core) |
 | Workspace folder policy for file tools **and** shell operands | X, O, A | Hermes adapter extracts paths from `write_file`, `patch`, `read_file`, `search_files`, `terminal`, `process_manage`, and from `execute_code` code bodies (best effort) |
@@ -172,7 +172,7 @@ Legend for **Source**: C = armorClaude, X = armorCodex, O = armorOpenCode, A = a
 | CSRG proofs, remote verify-step | C, A | Daemon (shared core) |
 | Allow-all policy = `intent=capture` (never blocks) | C | Daemon |
 | Read-only fast path | ≥3 | Adapter capability map (§6.9) |
-| Final-args re-check | O (`deepFreeze`) | `tool_execution` middleware: if the args hash differs from the gate's, decide again; on deny return an error result (do not raise) |
+| Second gate | O (`deepFreeze`) | `pre_tool_call` and `tool_execution` middleware call the same `decide()`, cached per call (`session_id` + `tool_call_id`, or an args hash when `tool_call_id` is empty). Whichever runs first asks the daemon; middleware denies with an error result (never raises) (phase 0 F2) |
 | Linear-time regex for user patterns | O, A | Daemon (shared core) |
 
 ### 6.2 Policy management (human-only)
@@ -337,12 +337,12 @@ The map lives in the TS adapter. armorGemini's CHANGELOG 0.3.2 notes it belongs 
 1. Codex app-server runtime tool calls are invisible (blocked by config in org mode).
 2. Raw `subprocess` / `os` calls inside `execute_code` bodies and inner effects of shell scripts are opaque. Recommend docker or ssh terminal backends.
 3. Safe mode, `--ignore-user-config`, safe-worker mode, `hermes plugins disable`, a failed `register()` and `plugins.isolation: host` all drop the plugin. Only managed scope locks these.
-4. `approve` can be auto-approved by YOLO, `-z` and unattended modes (handled in §6.1).
+4. `approve` can be auto-approved by YOLO, `-z` and unattended modes, so ArmorHermes never uses it (§6.1).
 5. No status-line seam in the classic CLI / TUI; classic CLI notices appear at the end of the turn.
 6. No veto of MCP server startup; gating is per call.
 7. TUI side agents (`/background`, `btw`) may run outside parent controls; verify in phase 0.
 8. Hermes-internal auxiliary LLM calls are observe-only.
-9. Tools that another plugin runs through `ctx.dispatch_tool` skip `pre_tool_call`; only the `tool_execution` middleware sees them (to verify in phase 0).
+9. Tools that another plugin runs through `ctx.dispatch_tool` skip both `pre_tool_call` and middleware (phase 0 F6).
 
 ## 8. Delivery plan
 
