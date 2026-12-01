@@ -56,5 +56,13 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/decide.ts (combine, v2Decision, judgeLocal MCP gate)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/lock.ts` | `src/daemon/lock.ts` | 9d5859c66a24b08bbd48af1255fa185a5efacb87 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/auth.ts` | `src/daemon/auth.ts` | e438cc314c22859c3ae3c9afaa8600a030e94ea2 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/org-mode.ts` | `src/daemon/org-mode.ts` | 27d33bb3f6f3f546f050126f5f8a994969a5b679 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/config.ts` | `src/daemon/config.ts` | fef51af99e23d6216127e4c522c4cecc024f4b36 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/reachability.ts` | `src/daemon/reachability.ts` | dfa85b3c06b9334a3bfad0a184f8d82379cb86b3 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/auth.test.ts` | `test/daemon/auth.test.ts` | 5e924ef22e85d5d94719aac7f971280d91cdcae8 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/org-mode.test.ts` | `test/daemon/org-mode.test.ts` | 3e790be2f6599dc8d8158901b3ce10134a943965 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/reachability.test.ts` | `test/daemon/reachability.test.ts` | 12f8409c3cc12e2591c4bad9810fbbe08f4c05c1 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/sandbox.ts` | `test/daemon/sandbox.ts` | f990d511cd63f3714994c6b9b84bd1f64a4fccc7 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.

@@ -73,7 +73,7 @@ export interface HermesDeciderOptions {
   readonly home: string;
   readonly mode: () => Mode;
   readonly orgMonitor: () => OrgMonitor;
-  readonly failClosed: () => string | null;
+  readonly failClosed: () => string | null | Promise<string | null>;
   readonly userEmail: () => string | undefined;
   readonly log: Log;
   readonly now: () => number;
@@ -220,7 +220,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     const org = options.orgMonitor();
     let judged: Judged;
     try {
-      const failClosed = capability === "read" ? null : options.failClosed();
+      const failClosed = capability === "read" ? null : await options.failClosed();
       judged = failClosed
         ? { decision: { kind: "deny", code: "fail_closed", reason: failClosed, ruleId: null }, attribution: BUILTIN("builtin:fail_closed") }
         : judgeAll(parsed, capability, mode, now);
