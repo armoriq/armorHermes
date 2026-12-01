@@ -165,6 +165,14 @@ End-to-end tests run real Hermes with a scripted model and a stub service. They 
 .venv/bin/python -m pytest -m e2e
 ```
 
+The local service (`service/`, TypeScript) needs [bun](https://bun.sh) to build and test, and Node 22+ to run:
+
+```bash
+cd service && bun install
+bun run test                 # unit tests under a temporary HOME, no network
+bun run typecheck
+```
+
 Check the plugin the way Hermes and its catalog do:
 
 ```bash
@@ -181,6 +189,7 @@ hermes plugins validate ./armorhermes
 | `armorhermes/guard.py`, `programs.py`, `shell_syntax.py` | Self-protection guard |
 | `armorhermes/gate.py`, `client.py`, `posture.py` | Decision gate, service client, fallback when the service is not running |
 | `armorhermes/agent_tools.py`, `commands.py`, `notices.py`, `observe.py` | Model tools, `/armor`, banner and directive, events |
+| `service/` | The local ArmorHermes service; `service/UPSTREAM.md` lists code copied from other ArmorIQ plugins |
 | `tests/` | Unit tests; `tests/integration/` drives real Hermes |
 | `spike/` | Phase 0 recorder and real Hermes hook payloads |
 
@@ -192,7 +201,7 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 |---|---|---|
 | 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
 | 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
-| 2 | Local ArmorIQ service with a Hermes adapter: policy, plan and token, holds, MCP gate, folder rules, audit outbox | next |
+| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | in progress |
 | 3 | Full `/armor` policy commands | planned |
 | 4 | Traces, usage and cost reporting (opt-in) | planned |
 | 5 | Installer, org lock, self-update, product registration | planned |
