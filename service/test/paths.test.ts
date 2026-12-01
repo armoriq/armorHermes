@@ -11,6 +11,7 @@ describe("resolvePaths", () => {
       posture: "/home/dev/.armoriq/armorhermes/posture.json",
       install: "/home/dev/.armoriq/armorhermes/install.json",
       spool: "/home/dev/.armoriq/armorhermes/spool/events.jsonl",
+      lock: "/home/dev/.armoriq/armorhermes/daemon.lock",
     });
   });
 

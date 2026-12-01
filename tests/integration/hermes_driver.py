@@ -51,7 +51,7 @@ class StubDaemon:
                 data += chunk
             request = json.loads(data)
             self.requests.append(request)
-            reply = {"v": 1, "id": request["id"], **self.reply(request)}
+            reply = {"v": 1, "id": request["id"], "body": json.dumps(self.reply(request))}
             conn.sendall((json.dumps(reply) + "\n").encode())
 
     def reply(self, request: dict) -> dict:

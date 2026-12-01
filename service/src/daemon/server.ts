@@ -1,0 +1,159 @@
+import { createHmac } from "node:crypto";
+import { chmodSync, unlinkSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
+import path from "node:path";
+import type { Log } from "../core/types.ts";
+import type { Paths } from "../paths.ts";
+import { acquireInstanceLock } from "./lock.ts";
+import { ensurePrivateDir, loadOrCreateKey, writeInstallMarker } from "./state.ts";
+
+export const PROTOCOL_VERSION = 1;
+const MAX_REQUEST_BYTES = 1 << 20;
+const MAX_BIND_PATH_BYTES = 100;
+const REQUEST_ID = /^[0-9a-f]{1,64}$/;
+const SHUTDOWN_BUDGET_MS = 5_000;
+
+export type Handler = (body: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>;
+export type Handlers = Readonly<Partial<Record<string, Handler>>>;
+
+export interface ServerOptions {
+  readonly paths: Paths;
+  readonly handlers: Handlers;
+  readonly log: Log;
+  readonly version: string;
+}
+
+export interface RunningServer {
+  readonly key: Buffer;
+  stop(): Promise<void>;
+}
+
+export class AlreadyRunning extends Error {}
+
+type Parsed = { id: string; kind: string; body: Readonly<Record<string, unknown>> };
+
+function parseRequest(line: string): Parsed | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const body = raw as Record<string, unknown>;
+  if (body.v !== PROTOCOL_VERSION || typeof body.id !== "string" || !REQUEST_ID.test(body.id) || typeof body.kind !== "string") return null;
+  return { id: body.id, kind: body.kind, body };
+}
+
+export function signReply(key: Buffer, id: string, reply: Record<string, unknown>): string {
+  const body = JSON.stringify(reply);
+  const mac = createHmac("sha256", key).update(`${id}\n${body}`).digest("hex");
+  return `${JSON.stringify({ v: PROTOCOL_VERSION, id, body, mac })}\n`;
+}
+
+function removeQuietly(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch {}
+}
+
+function listen(socketPath: string, onConnection: (socket: Socket) => void): Promise<Server> {
+  removeQuietly(socketPath);
+  return new Promise((resolve, reject) => {
+    const server = createServer(onConnection);
+    server.once("error", reject);
+    const ready = () => {
+      try {
+        chmodSync(socketPath, 0o600);
+        resolve(server);
+      } catch (error) {
+        server.close();
+        reject(error);
+      }
+    };
+    if (Buffer.byteLength(socketPath) <= MAX_BIND_PATH_BYTES) return void server.listen(socketPath, ready);
+    const cwd = process.cwd();
+    process.chdir(path.dirname(socketPath));
+    try {
+      server.listen(path.basename(socketPath), ready);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+}
+
+export async function startServer(options: ServerOptions): Promise<RunningServer> {
+  const { paths, handlers, log } = options;
+  ensurePrivateDir(paths.stateDir);
+  ensurePrivateDir(path.dirname(paths.socket));
+  const lock = acquireInstanceLock(paths.lock);
+  if (!lock) throw new AlreadyRunning(`another ArmorHermes service holds ${paths.lock}`);
+  let server: Server;
+  let key: Buffer;
+  try {
+    key = loadOrCreateKey(paths);
+    writeInstallMarker(paths, options.version);
+    server = await listen(paths.socket, (socket) => serve(socket));
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
+  const inflight = new Set<Promise<void>>();
+  const connections = new Set<Socket>();
+
+  async function answer(request: Parsed): Promise<string> {
+    const handler = handlers[request.kind];
+    if (!handler) return signReply(key, request.id, { error: "unknown request kind" });
+    try {
+      return signReply(key, request.id, await handler(request.body));
+    } catch (error) {
+      log.error("request failed", { kind: request.kind, error: String(error) });
+      return signReply(key, request.id, { error: "the service could not answer" });
+    }
+  }
+
+  function serve(socket: Socket): void {
+    connections.add(socket);
+    socket.on("close", () => connections.delete(socket));
+    socket.on("error", () => socket.destroy());
+    socket.setEncoding("utf8");
+    let buffer = "";
+    let taken = false;
+    socket.on("data", (chunk: string) => {
+      if (taken) return;
+      buffer += chunk;
+      if (Buffer.byteLength(buffer) > MAX_REQUEST_BYTES) return void socket.destroy();
+      const nl = buffer.indexOf("\n");
+      if (nl < 0) return;
+      taken = true;
+      const request = parseRequest(buffer.slice(0, nl));
+      if (!request) {
+        log.warn("rejected a malformed request");
+        return void socket.end();
+      }
+      const done = answer(request).then((line) => {
+        if (!socket.destroyed) socket.end(line);
+      });
+      inflight.add(done);
+      void done.finally(() => inflight.delete(done));
+    });
+  }
+
+  log.info("ArmorHermes service started", { pid: process.pid, socket: paths.socket });
+  let stopping: Promise<void> | null = null;
+  return {
+    key,
+    stop: () =>
+      (stopping ??= (async () => {
+        const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([Promise.allSettled([...inflight]), new Promise((resolve) => (timer = setTimeout(resolve, SHUTDOWN_BUDGET_MS)))]);
+        clearTimeout(timer);
+        for (const socket of connections) socket.destroy();
+        await closed;
+        removeQuietly(paths.socket);
+        lock.release();
+        log.info("ArmorHermes service stopped");
+      })()),
+  };
+}

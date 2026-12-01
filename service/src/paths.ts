@@ -10,6 +10,7 @@ export interface Paths {
   readonly posture: string;
   readonly install: string;
   readonly spool: string;
+  readonly lock: string;
 }
 
 // Must match Settings.from_env in armorhermes/runtime.py.
@@ -22,5 +23,6 @@ export function resolvePaths(env: Env): Paths {
     posture: path.join(stateDir, "posture.json"),
     install: path.join(stateDir, "install.json"),
     spool: path.join(stateDir, "spool", "events.jsonl"),
+    lock: path.join(stateDir, "daemon.lock"),
   };
 }

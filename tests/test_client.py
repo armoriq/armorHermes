@@ -1,4 +1,7 @@
+import hashlib
+import hmac
 import json
+import os
 import socket
 import threading
 
@@ -46,8 +49,27 @@ def sock_path(tmp_path_factory):
     return tmp_path_factory.mktemp("s") / "d.sock"
 
 
+KEY = "ab" * 32
+
+
+def envelope(request_id, body, key=None, mac=None):
+    text = json.dumps(body)
+    frame = {"v": 1, "id": request_id, "body": text}
+    if key is not None:
+        frame["mac"] = hmac.new(bytes.fromhex(key), f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
+    if mac is not None:
+        frame["mac"] = mac
+    return (json.dumps(frame) + "\n").encode()
+
+
 def echo_reply(request):
-    return (json.dumps({"v": 1, "id": request["id"], "verdict": "allow"}) + "\n").encode()
+    return envelope(request["id"], {"verdict": "allow"})
+
+
+def write_key(path, text=KEY, mode=0o600):
+    path.write_text(text)
+    os.chmod(path, mode)
+    return path
 
 
 def test_request_round_trip(sock_path):
@@ -79,8 +101,11 @@ def test_silent_daemon_times_out(sock_path):
     "raw",
     [
         b"not json\n",
-        b'{"v": 1, "id": "someone-else", "verdict": "allow"}\n',
-        b'{"v": 2, "id": "ID", "verdict": "allow"}\n',
+        b'{"v": 1, "id": "someone-else", "body": "{}"}\n',
+        b'{"v": 2, "id": "ID", "body": "{}"}\n',
+        b'{"v": 1, "id": "ID", "verdict": "allow"}\n',
+        b'{"v": 1, "id": "ID", "body": "[1]"}\n',
+        b'{"v": 1, "id": "ID", "body": "not json"}\n',
         b'["v", 1]\n',
         b"",
     ],
@@ -173,3 +198,50 @@ def test_oversized_request_is_refused(sock_path):
             Client(sock_path).request("decide", {"args": {"data": "x" * (2 << 20)}})
     finally:
         daemon.close()
+
+
+def ask(sock_path, reply, key_path):
+    daemon = StubDaemon(sock_path, reply)
+    try:
+        return Client(sock_path, reply_timeout=0.5, key_path=key_path).request("decide", {})
+    finally:
+        daemon.close()
+
+
+def test_signed_reply_is_accepted(sock_path, tmp_path):
+    key = write_key(tmp_path / "daemon.key")
+    assert ask(sock_path, lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), key) == {"verdict": "allow"}
+
+
+def test_unsigned_reply_is_accepted_only_while_there_is_no_key(sock_path, tmp_path):
+    assert ask(sock_path, echo_reply, tmp_path / "daemon.key") == {"verdict": "allow"}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        lambda r: envelope(r["id"], {"verdict": "allow"}),
+        lambda r: envelope(r["id"], {"verdict": "allow"}, mac="00" * 32),
+        lambda r: envelope(r["id"], {"verdict": "allow"}, key="cd" * 32),
+        lambda r: envelope(r["id"], {"verdict": "allow"}, mac=json.loads(envelope("other-request", {"verdict": "allow"}, key=KEY))["mac"]),
+    ],
+)
+def test_once_the_key_exists_unsigned_or_wrongly_signed_replies_are_refused(sock_path, tmp_path, reply):
+    key = write_key(tmp_path / "daemon.key")
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, reply, key)
+
+
+@pytest.mark.parametrize("text,mode", [(KEY, 0o644), ("short", 0o600), ("zz" * 32, 0o600)])
+def test_a_key_other_users_can_read_or_a_bad_key_is_refused(sock_path, tmp_path, text, mode):
+    key = write_key(tmp_path / "daemon.key", text, mode)
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), key)
+
+
+def test_a_symlinked_key_is_refused(sock_path, tmp_path):
+    real = write_key(tmp_path / "real.key")
+    link = tmp_path / "daemon.key"
+    link.symlink_to(real)
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), link)

@@ -57,6 +57,7 @@ def env(tmp_path):
 def test_settings_defaults(tmp_path):
     settings = Settings.from_env({"HOME": str(tmp_path)}, plugin_dir=PLUGIN_DIR)
     assert settings.socket_path == tmp_path / ".armoriq/armorhermes/daemon.sock"
+    assert settings.key_path == tmp_path / ".armoriq/armorhermes/daemon.key"
     assert settings.posture_path == tmp_path / ".armoriq/armorhermes/posture.json"
     assert settings.spool_path == tmp_path / ".armoriq/armorhermes/spool/events.jsonl"
     assert settings.hermes_home == tmp_path / ".hermes"

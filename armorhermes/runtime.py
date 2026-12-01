@@ -51,6 +51,10 @@ class Settings:
         return self.state_dir / "posture.json"
 
     @property
+    def key_path(self) -> Path:
+        return self.state_dir / "daemon.key"
+
+    @property
     def spool_path(self) -> Path:
         return self.state_dir / "spool" / "events.jsonl"
 
@@ -66,7 +70,7 @@ class Settings:
 
 
 def wire(ctx: Any, settings: Settings) -> None:
-    client = Client(settings.socket_path)
+    client = Client(settings.socket_path, key_path=settings.key_path)
 
     def posture() -> str:
         return load_posture(settings.posture_path)

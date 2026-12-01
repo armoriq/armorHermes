@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import socket
@@ -16,6 +18,7 @@ MAX_REPLY_BYTES = 1 << 20
 MAX_REQUEST_BYTES = 1 << 20
 DARWIN_SOL_LOCAL = 0
 DARWIN_LOCAL_PEERCRED = 0x001
+KEY_HEX_CHARS = 64
 
 
 class DaemonUnavailable(Exception):
@@ -31,6 +34,7 @@ class Client:
     socket_path: Path
     connect_timeout: float = 1.5
     reply_timeout: float = 10.0
+    key_path: Path | None = None
 
     def request(self, kind: str, body: dict) -> dict:
         request_id = uuid.uuid4().hex
@@ -53,9 +57,50 @@ class Client:
             raise DaemonNotRunning(str(exc) or type(exc).__name__) from exc
         except (OSError, ValueError, TypeError) as exc:
             raise DaemonUnavailable(str(exc) or type(exc).__name__) from exc
+        return self._open(reply, request_id)
+
+    def _open(self, reply: object, request_id: str) -> dict:
         if not isinstance(reply, dict) or reply.get("v") != PROTOCOL_VERSION or reply.get("id") != request_id:
             raise DaemonUnavailable("unexpected reply")
-        return reply
+        text = reply.get("body")
+        if not isinstance(text, str):
+            raise DaemonUnavailable("reply has no body")
+        try:
+            key = _read_key(self.key_path) if self.key_path is not None else None
+        except OSError as exc:
+            raise DaemonUnavailable(f"reply key unusable ({exc})") from exc
+        if key is not None:
+            mac = reply.get("mac")
+            expected = hmac.new(key, f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
+            if not isinstance(mac, str) or not hmac.compare_digest(mac, expected):
+                raise DaemonUnavailable("reply is not signed by the service")
+        try:
+            body = json.loads(text)
+        except ValueError as exc:
+            raise DaemonUnavailable("reply body is not JSON") from exc
+        if not isinstance(body, dict):
+            raise DaemonUnavailable("reply body is not an object")
+        return body
+
+
+def _read_key(path: Path) -> bytes | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise OSError("key must be a private file owned by this user")
+        text = os.read(fd, KEY_HEX_CHARS + 2).decode("ascii", "replace").strip()
+    finally:
+        os.close(fd)
+    if len(text) != KEY_HEX_CHARS:
+        raise OSError("key has the wrong length")
+    try:
+        return bytes.fromhex(text)
+    except ValueError as exc:
+        raise OSError("key is not hex") from exc
 
 
 def _check_socket(path: Path) -> None:

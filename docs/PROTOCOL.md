@@ -9,11 +9,13 @@ Socket: `~/.armoriq/armorhermes/daemon.sock` (override with `ARMORHERMES_SOCKET`
 - The socket must be a socket owned by the current user, in a directory owned by the current user that no other user can write. Otherwise the plugin treats the daemon as unavailable.
 - Where the OS supports it (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS), the peer must run as the current user.
 - Connect timeout 1.5 s. The whole reply must arrive within 10 s (a total deadline, not per read). Replies over 1 MiB are refused.
-- Phase 2 adds a reply MAC: the daemon signs each reply with a key in `~/.armoriq/armorhermes/daemon.key` (mode 0600) and the plugin refuses unsigned replies once that key exists.
+- Reply MAC: the service keeps a 32-byte key, hex-encoded, in `~/.armoriq/armorhermes/daemon.key` (a regular file owned by the user, mode 0600, never a symlink). It signs each reply, and the plugin refuses an unsigned or wrongly signed reply once the key exists. A key that other users can read makes the service unavailable to the plugin; the service replaces it at its next start.
 
 ## Envelope
 
-Every request has `v` (always `1`), `id` (random hex) and `kind`. The plugin sets these three last, so a body field cannot replace them. A reply must carry the same `v` and `id`; anything else counts as "daemon unavailable".
+Every request has `v` (always `1`), `id` (random hex, at most 64 characters) and `kind`. The plugin sets these three last, so a body field cannot replace them. The service answers a request it cannot parse by closing the connection.
+
+A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>, "mac": <hex>}`, where `mac` is HMAC-SHA256 with the key over the UTF-8 bytes of `id + "\n" + body`. Signing the exact `body` text means neither side re-serializes JSON, and including `id` ties a reply to its request. A reply with another `v` or `id`, no `body`, a `body` that is not a JSON object, or a bad `mac` counts as "daemon unavailable". The reply fields in the tables below are the fields of `body`. A request of an unknown kind, or one the service fails to answer, gets `{"error": "..."}`.
 
 ## Requests
 
