@@ -204,6 +204,11 @@ function hasCondition(conditions: Condition[], field: string, op: string): boole
 
 function normalizeStatementGroup(statement: Json, idx: number, native: ReadonlySet<string>): Statement[] {
   const normalized = normalizeStatement(statement, idx);
+  if (normalized.action.type === "bash_program") {
+    const programs = actionValue(normalized.action).map((v) => v.trim().toLowerCase());
+    const conditions = programs.includes("*") ? normalized.conditions : [...normalized.conditions, { field: "bash.program", op: "in", value: programs }];
+    return [{ ...normalized, action: { type: "tool", eq: "Bash" }, conditions }];
+  }
   if (normalized.action.type !== "tool") return [normalized];
   const values = actionValue(normalized.action);
   const bashPrograms = values.filter((v) => isLegacyBashProgramTool(v, native)).map(normalizeToolName);
@@ -345,7 +350,7 @@ function networkHost(f: Fields): string {
   if (f.host === null) {
     const url = firstArg(f, f.tools.args.url) || (/https?:\/\/[^\s'"]+/.exec(firstArg(f, f.tools.args.command))?.[0] ?? "");
     try {
-      f.host = url ? new URL(url).host : "";
+      f.host = url ? new URL(url).hostname.toLowerCase().replace(/\.$/, "") : "";
     } catch {
       f.host = "";
     }
@@ -433,14 +438,21 @@ function compileCondition(condition: Condition, where: string, tools: ToolVocabu
   return negated ? (f) => !test(fieldValue(field, f)) : (f) => test(fieldValue(field, f));
 }
 
-function selectorNames(selector: Selector, tools: ToolVocabulary): { any: boolean; names: Set<string> } {
+function selectorNames(selector: Selector, tools: ToolVocabulary): { any: boolean; names: Set<string>; servers: Set<string> | null } {
   const values = actionValue(selector);
+  if (selector.type === "mcp_server") {
+    const servers = new Set(values.flatMap((v) => tools.mcpServerNames(v.trim()).map((n) => n.toLowerCase())));
+    return { any: false, names: new Set(), servers: values.includes("*") ? new Set(["*"]) : servers };
+  }
   const names = new Set<string>();
   for (const value of values) for (const name of tools.policyNames(value)) names.add(name);
-  return { any: values.includes("*"), names };
+  return { any: values.includes("*"), names, servers: null };
 }
 
-type Rule = { statement: Statement; any: boolean; names: Set<string>; conditions: Predicate[] };
+const servesFrom = (servers: Set<string>, tool: string, tools: ToolVocabulary): boolean =>
+  tools.mcpServerCandidates(tool).some((c) => c !== "" && (servers.has("*") || servers.has(c.toLowerCase())));
+
+type Rule = { statement: Statement; any: boolean; names: Set<string>; servers: Set<string> | null; conditions: Predicate[] };
 type Verdict = ReturnType<CompiledPolicy["evaluate"]>;
 
 const MAX_CANDIDATE_CACHE = 1024;
@@ -451,7 +463,7 @@ function buildEvaluator(ir: PolicyIr, rules: Rule[], tools: ToolVocabulary): Com
   const forTool = (name: string): Rule[] => {
     let list = candidates.get(name);
     if (!list) {
-      list = rules.filter((r) => r.any || r.names.has(name));
+      list = rules.filter((r) => r.any || r.names.has(name) || (r.servers !== null && servesFrom(r.servers, name, tools)));
       if (candidates.size >= MAX_CANDIDATE_CACHE) candidates.clear();
       candidates.set(name, list);
     }
