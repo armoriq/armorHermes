@@ -159,7 +159,7 @@ uv pip install --python .venv/bin/python pytest==9.1.1 ruff
 .venv/bin/ruff check armorhermes tests
 ```
 
-End-to-end tests run real Hermes with a scripted model and a stub service. They need a local Hermes checkout (default `~/.hermes/hermes-agent`, or set `HERMES_AGENT_DIR`):
+End-to-end tests run real Hermes with a scripted model, against the real service and a stub service. They need a local Hermes checkout (default `~/.hermes/hermes-agent`, or set `HERMES_AGENT_DIR`):
 
 ```bash
 .venv/bin/python -m pytest -m e2e
@@ -171,7 +171,12 @@ The local service (`service/`, TypeScript) needs [bun](https://bun.sh) to build 
 cd service && bun install
 bun run test                 # unit tests under a temporary HOME, no network
 bun run typecheck
+bun run build                # dist/armorhermes-service (shell wrapper) + dist/armorhermes-service.js (Node bundle)
 ```
+
+Run the service by hand with `service/dist/armorhermes-service` (it needs Node 22+; set `ARMORHERMES_NODE` to use another Node). It listens on `~/.armoriq/armorhermes/daemon.sock`, logs to `~/.armoriq/armorhermes/logs/service.log` and stops on SIGTERM. A local v1 policy can go in `~/.armoriq/armorhermes/policy.json`. The installer and the background service registration come in phase 5.
+
+The end-to-end tests build the service and run real Hermes against it, and against a stub service for the plugin's own plumbing.
 
 Check the plugin the way Hermes and its catalog do:
 

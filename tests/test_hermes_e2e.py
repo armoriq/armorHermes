@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -31,9 +32,22 @@ def drive(scenario):
     return out
 
 
+SERVICE = REPO / "service" / "dist" / "armorhermes-service"
+
+
 @pytest.fixture(scope="module")
 def with_daemon():
     return drive("daemon")
+
+
+@pytest.fixture(scope="module")
+def with_service():
+    bun = shutil.which("bun")
+    if bun is None or shutil.which("node") is None:
+        pytest.skip("needs bun to build the service and Node 22+ to run it")
+    subprocess.run([bun, "install", "--silent"], cwd=REPO / "service", check=True, capture_output=True)
+    subprocess.run([bun, "run", "build"], cwd=REPO / "service", check=True, capture_output=True)
+    return drive("service")
 
 
 def contents(out):
@@ -82,3 +96,29 @@ def test_enforce_without_daemon_blocks_changes_but_not_reads():
 def test_fresh_install_without_daemon_is_monitor():
     out = drive("monitor_no_daemon")
     assert "armor-ok" in contents(out)[1]
+
+
+def test_service_records_a_plan_locally_while_signed_out(with_service):
+    assert "recorded locally" in contents(with_service)[0], with_service["service_log"]
+
+
+def test_service_lets_an_allowed_call_run(with_service):
+    assert "armor-ok" in contents(with_service)[1]
+
+
+def test_service_local_policy_denies_rm(with_service):
+    assert "ArmorIQ blocked this call [policy_forbid]" in contents(with_service)[2]
+    assert "no-rm" in contents(with_service)[2]
+
+
+def test_service_and_guard_keep_armoriq_closed(with_service):
+    assert "ArmorIQ blocked this call" in contents(with_service)[3]
+    assert not with_service["file_written"]
+
+
+def test_service_lets_reads_run(with_service):
+    assert "hello" in contents(with_service)[4]
+
+
+def test_service_publishes_its_posture(with_service):
+    assert with_service["posture"] == {"mode": "monitor", "signed_in": False}
