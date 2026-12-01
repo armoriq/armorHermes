@@ -127,15 +127,15 @@ class Gate:
         if cap in EXEMPT:
             decision = Decision(True)
         else:
-            decision = self._daemon_decision(tool_name, toolset, cap, args, ids, pending)
+            decision = self._daemon_decision(tool_name, toolset, cap, args, ids, pending, cwd)
         if decision.allow and pending:
             self._remember(pending)
         return decision
 
     def _daemon_decision(
-        self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, pending: PendingInput | None
+        self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, pending: PendingInput | None, cwd: Path
     ) -> Decision:
-        extra = {"combined_input": pending.combined} if pending else {}
+        extra = {"cwd": str(cwd), **({"combined_input": pending.combined} if pending else {})}
         try:
             return self._ask(tool_name, toolset, cap, args, ids, extra)
         except Exception as exc:

@@ -64,6 +64,13 @@ def test_daemon_allow_returns_no_directive(home):
     assert body["ids"]["tool_call_id"] == "call_1" and body["surface"] == "cli"
 
 
+def test_decide_carries_the_session_cwd(home):
+    client = FakeClient({"verdict": "allow"})
+    work = home / "work"
+    pre(make_gate(home, client, cwd=lambda: work), "terminal", {"command": "ls"})
+    assert client.calls[0][1]["cwd"] == str(work)
+
+
 def test_daemon_deny_blocks_with_its_message(home):
     client = FakeClient({"verdict": "deny", "message": "ArmorIQ: not in your plan"})
     assert pre(make_gate(home, client), "terminal", {"command": "ls"}) == {

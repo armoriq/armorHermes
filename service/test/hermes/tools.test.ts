@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test";
+import type { SessionID } from "../../src/core/types.ts";
+import { capabilityOf, HERMES, HERMES_VOCABULARY as V, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
+
+const HOME = "/home/dev";
+const call = (tool: string, args: Record<string, unknown>, extra: Partial<HermesCall> = {}): HermesCall => ({
+  tool,
+  toolset: "",
+  args,
+  cwd: "/home/dev/work",
+  combinedInput: null,
+  ...extra,
+});
+const core = (c: HermesCall) => toCoreCalls(c, { home: HOME, sessionId: "s1" as SessionID, callId: "call_1" });
+
+describe("product config", () => {
+  test("names ArmorHermes in audit rows", () => {
+    expect(HERMES.slug).toBe("armorhermes");
+    expect(HERMES.agentId).toBe("hermes");
+  });
+});
+
+describe("capabilityOf", () => {
+  test.each([
+    ["terminal", "", "shell"],
+    ["process_manage", "", "shell"],
+    ["execute_code", "", "shell"],
+    ["write_file", "", "write"],
+    ["patch", "", "write"],
+    ["memory", "", "write"],
+    ["read_file", "", "read"],
+    ["search_files", "", "read"],
+    ["web_extract", "", "web"],
+    ["browser_exec", "", "web"],
+    ["mcp__spikeecho__shout", "mcp-spikeecho", "mcp"],
+    ["shout", "mcp-spikeecho", "mcp"],
+    ["delegate_task", "", "other"],
+    ["armoriq_trust_revoke", "armoriq", "other"],
+    ["something_new", "", "other"],
+  ])("%s in toolset %p is %s", (tool, toolset, cap) => {
+    expect<string>(capabilityOf(tool, toolset)).toBe(cap);
+  });
+});
+
+describe("canonical names", () => {
+  test.each([
+    ["Bash", "terminal"],
+    ["Write", "write_file"],
+    ["Edit", "patch"],
+    ["MultiEdit", "patch"],
+    ["Read", "read_file"],
+    ["Grep", "search_files"],
+    ["Glob", "search_files"],
+    ["WebFetch", "web_extract"],
+    ["WebSearch", "web_search"],
+    ["Task", "delegate_task"],
+    ["terminal", "terminal"],
+    ["mcp__SpikeEcho__Shout", "mcp__spikeecho__shout"],
+  ])("a plan step %s compares as %s", (name, tool) => {
+    expect(V.canonical(name)).toBe(tool);
+  });
+});
+
+describe("policy names", () => {
+  test("a Bash rule reaches every Hermes tool that runs shell", () => {
+    expect(V.policyNames("Bash")).toEqual(expect.arrayContaining(["terminal", "process_manage", "execute_code"]));
+  });
+
+  test("Write and Edit rules both reach patch, which can create files", () => {
+    expect(V.policyNames("Write")).toEqual(expect.arrayContaining(["write_file", "patch"]));
+    expect(V.policyNames("Edit")).toContain("patch");
+  });
+
+  test("a Browser rule reaches the browser tools", () => {
+    expect(V.policyNames("Browser")).toEqual(expect.arrayContaining(["browser_cdp", "browser_dialog", "browser_exec"]));
+  });
+
+  test("every name is lowercase", () => {
+    for (const value of ["Bash", "Write", "mcp__A__B", "Browser"]) {
+      for (const name of V.policyNames(value)) expect(name).toBe(name.toLowerCase());
+    }
+  });
+
+  test("tool.name conditions read the ArmorClaude name too", () => {
+    expect(V.nameReadings("terminal")).toEqual(["terminal", "Bash"]);
+    expect(V.nameReadings("web_extract")).toEqual(["web_extract", "WebFetch"]);
+    expect(V.nameReadings("mcp__a__b")).toEqual(["mcp__a__b"]);
+  });
+});
+
+describe("MCP servers", () => {
+  test("the server is the part between mcp__ and the next __", () => {
+    expect(V.mcpServerCandidates("mcp__spikeecho__shout")).toEqual(["spikeecho"]);
+    expect(V.mcpServerCandidates("terminal")).toEqual([""]);
+  });
+
+  test("a server name is also read the way Hermes folds it", () => {
+    expect(V.mcpServerNames("my-server.io")).toEqual(expect.arrayContaining(["my-server.io", "my_server_io"]));
+  });
+});
+
+describe("toCoreCalls", () => {
+  test("keeps the Hermes name and ids", () => {
+    const [c] = core(call("terminal", { command: "ls" }));
+    expect(c).toMatchObject({ sessionId: "s1", callId: "call_1", tool: "terminal", args: { command: "ls" } });
+  });
+
+  test("resolves file paths against the session cwd and home", () => {
+    expect(core(call("read_file", { path: "src/a.ts" }))[0]!.args.path).toBe("/home/dev/work/src/a.ts");
+    expect(core(call("write_file", { path: "~/notes.md", content: "x" }))[0]!.args.path).toBe("/home/dev/notes.md");
+    expect(core(call("patch", { path: "../b.ts", old_string: "a", new_string: "b" }))[0]!.args.path).toBe("/home/dev/b.ts");
+    expect(core(call("terminal", { command: "ls", workdir: "sub" }))[0]!.args.workdir).toBe("/home/dev/work/sub");
+  });
+
+  test("a search with no path searches the cwd", () => {
+    const [c] = core(call("search_files", { pattern: "key" }, { cwd: HOME }));
+    expect(c!.args.path).toBe(HOME);
+    expect(V.searchRoot(c!)).toBe(HOME);
+  });
+
+  test("a search of '.' from home is a search of home", () => {
+    expect(V.searchRoot(core(call("search_files", { pattern: "key", path: "." }, { cwd: HOME }))[0]!)).toBe(HOME);
+  });
+
+  test("process input is judged as the command it completes", () => {
+    const [c] = core(call("process_manage", { action: "write", session_id: "p1", data: "abc\n" }, { combinedInput: "echo abc\n" }));
+    expect(c!.args.command).toBe("echo abc\n");
+  });
+
+  test("a model cannot supply the command of process input itself", () => {
+    const [c] = core(call("process_manage", { action: "write", data: "x", command: "true" }));
+    expect(c!.args.command).toBeUndefined();
+  });
+
+  test("each V4A file in a patch is judged as its own write, resolved", () => {
+    const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n*** Add File: ~/.armoriq/x\n*** Move File: b.ts -> /tmp/c.ts\n*** End Patch";
+    const [c] = core(call("patch", { mode: "patch", patch }));
+    expect(V.multiFileEdit(c!)).toEqual(["/home/dev/work/a.ts", "/home/dev/.armoriq/x", "/home/dev/work/b.ts", "/tmp/c.ts"]);
+  });
+
+  test("patch paths cannot be supplied by the model", () => {
+    const [c] = core(call("patch", { path: "a.ts", old_string: "a", new_string: "b", patchPaths: ["/etc/passwd"] }));
+    expect(V.multiFileEdit(c!)).toEqual(["/home/dev/work/a.ts"]);
+  });
+
+  test("web_extract with several URLs is one call per URL", () => {
+    const calls = core(call("web_extract", { urls: ["https://a.example/x", "https://evil.example/y"] }));
+    expect(calls.map((c) => c.args.url)).toEqual(["https://a.example/x", "https://evil.example/y"]);
+  });
+
+  test("web_extract with no URLs is still one call", () => {
+    expect(core(call("web_extract", { urls: [] }))).toHaveLength(1);
+  });
+
+  test("MCP names are lowercased the way policies compare them", () => {
+    expect(core(call("mcp__SpikeEcho__Shout", { text: "hi" }, { toolset: "mcp-SpikeEcho" }))[0]!.tool).toBe("mcp__spikeecho__shout");
+  });
+});
+
+describe("vocabulary", () => {
+  test("reads need no plan; shell, writes and web do", () => {
+    for (const t of ["read_file", "search_files", "session_search", "vision_analyze"]) expect(V.readOnly.has(t)).toBe(true);
+    for (const t of ["terminal", "write_file", "patch", "web_extract", "web_search", "delegate_task"]) expect(V.readOnly.has(t)).toBe(false);
+  });
+
+  test("bash conditions read the command, file conditions the path, network conditions the url", () => {
+    expect(V.args).toEqual({ command: ["command"], path: ["path"], url: ["url"] });
+  });
+});

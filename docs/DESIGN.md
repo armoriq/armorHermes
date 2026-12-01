@@ -328,7 +328,12 @@ This differs from armorClaude, armorCodex and armorOpenCode, which turn traces a
 | toolset `mcp-<server>` | `mcp__<server>__<tool>` | mcp |
 | toolset `armoriq` | own tools | exempt |
 
-The map lives in the TS adapter. armorGemini's CHANGELOG 0.3.2 notes it belongs on the backend long-term.
+The map lives in `service/src/hermes/tools.ts`. armorGemini's CHANGELOG 0.3.2 notes it belongs on the backend long-term. Rules for how the service reads a call:
+
+- Relative paths and `~` in `path` and `workdir` are resolved against the session `cwd` the plugin sends; `search_files` with no path searches the `cwd`.
+- A `Write` rule also reaches `patch`, because a V4A patch can add files. Each file a patch touches is judged as its own write.
+- `web_extract` with several URLs is judged once per URL; the strictest verdict wins.
+- `process_manage` input is judged as the shell command it completes (`combined_input`), never a `command` the model supplies.
 
 ### 6.10 Testing and CI
 
