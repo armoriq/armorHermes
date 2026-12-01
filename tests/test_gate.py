@@ -410,9 +410,6 @@ def test_submit_with_no_data_still_ends_the_line(home):
     assert seen == ["rm -r", "rm -r\n", "ls"]
 
 
-def test_actions_match_exactly_like_hermes(home):
-    seen = _combined_after(home, [{"action": "Write", "session_id": "p", "data": "rm -r"}, {"action": "write", "session_id": "p", "data": "ls"}])
-    assert seen == [None, "ls"]
 
 
 def test_short_ids_do_not_alias(home):
@@ -421,3 +418,10 @@ def test_short_ids_do_not_alias(home):
         {"action": "write", "session_id": "abc", "data": "ls"},
     ])
     assert seen == ["rm -r", "ls"]
+
+
+def test_an_unknown_process_action_is_blocked(home):
+    client = FakeClient({"verdict": "allow"})
+    gate = make_gate(home, client)
+    assert pre(gate, "process_manage", {"action": "Write", "session_id": "p", "data": "rm -r"}, tool_call_id="a")["action"] == "block"
+    assert pre(gate, "process_manage", {"action": "poll", "session_id": "p"}, tool_call_id="b") is None

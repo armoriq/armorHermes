@@ -11,6 +11,8 @@ import { v2CallOf } from "../../src/hermes/v2-call.ts";
 import { agentOf, doc, entry, ORG } from "../adapter/support/v2.ts";
 
 const DIR = "/ahp/dev/.armoriq";
+const WS = "/Users/dev/ws";
+const insideOnly = () => agentOf([entry("Stay inside", "org", "active", doc("inside", ORG, "      terminal: allow\n", "allow", "  files:\n    allowOutsideWorkspace: false\n"))]);
 const names = (command: string) => shellNamesDir(command, { cwd: "/ahp/dev/ws", home: "/ahp/dev", dir: DIR });
 const map = (tool: string, args: Record<string, unknown>, cwd = "/ahtest/ws") => toCoreCalls({ tool, toolset: "", args, cwd, workspace: cwd, combinedInput: null }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
 
@@ -51,7 +53,6 @@ describe("security re-review (phase 2 review, round 2)", () => {
     expect(c!.args.path).toBe(path.join(root, "target", "authorized_keys"));
   });
 
-  const WS = "/Users/dev/ws";
   const inside = agentOf([entry("Stay inside", "org", "active", doc("inside", ORG, "      terminal: allow\n", "allow", "  files:\n    allowOutsideWorkspace: false\n"))]);
   const verdict = (command: string) => {
     const m = toCoreCalls({ tool: "terminal", toolset: "", args: { command }, cwd: WS, workspace: WS, combinedInput: null }, { home: "/Users/dev", sessionId: "s" as SessionID, callId: "c" });
@@ -60,5 +61,30 @@ describe("security re-review (phase 2 review, round 2)", () => {
 
   test.each([["cat < /etc/passwd"], ["tar -xzC/etc a.tgz"], ["tar -cf../../out.tar ."], ["rm -- -/../../etc/x"]])("%s is outside the workspace", (command) => {
     expect(verdict(command)).toBe("block");
+  });
+});
+
+describe("automated review of round 2, part 3", () => {
+  test("<> opens the file for writing too", () => {
+    const m = toCoreCalls({ tool: "terminal", toolset: "", args: { command: "cat <> /etc/x" }, cwd: WS, workspace: WS, combinedInput: null }, { home: "/Users/dev", sessionId: "s" as SessionID, callId: "c" });
+    const call = v2CallOf(m.calls[0]!, { capability: "shell", toolset: "", home: "/Users/dev", workspace: WS, cwd: WS, at: 0 });
+    expect(decideV2(insideOnly(), call).enforced?.verdict).toBe("block");
+  });
+
+  test("a permit on a bare program name does not cover the same name run from another path", () => {
+    const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "deny" }, statements: [{ id: "p", effect: "permit", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "ls" }] }] }, HERMES_VOCABULARY);
+    if (!c.ok) throw new Error(c.error);
+    const effect = (command: string) => c.policy.evaluate({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command } }).effect;
+    expect(effect("ls -la")).toBe("permit");
+    expect(effect("/tmp/evil/ls")).toBe("forbid");
+  });
+
+  test("a dynamic word's known start is normalized before comparing", () => {
+    expect(names("cat ~/./$D/c")).toBe(true);
+    expect(names("cat ~/x/../$D/c")).toBe(true);
+  });
+
+  test("an escaped $ does not shift the $' parity", () => {
+    expect(names("echo \\$$'\\''; cat ~/.armo\\\nriq/x")).toBe(true);
   });
 });

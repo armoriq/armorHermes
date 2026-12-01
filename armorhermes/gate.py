@@ -25,6 +25,8 @@ CACHE_MAX_ENTRIES = 2048
 PROCESS_BUFFER_CHARS = 4096
 PROCESS_SESSIONS_MAX = 256
 STDIN_ACTIONS = ("write", "submit")
+OTHER_ACTIONS = ("list", "poll", "log", "wait", "kill", "close", "handoff")
+UNKNOWN_ACTION = "ArmorIQ blocked this call: unknown process_manage action."
 MIN_PREFIX_CHARS = 4
 NO_CALL_ID = "ArmorIQ blocked this call: process input with no tool call id cannot be checked."
 AMBIGUOUS_PROCESS = "ArmorIQ blocked this call: the process id matches more than one process with pending input; use the full id."
@@ -154,8 +156,10 @@ class Gate:
 
     def _process_input(self, tool_name: str, args: dict, ids: dict) -> PendingInput | str | None:
         action = args.get("action")
-        if tool_name != "process_manage" or action not in STDIN_ACTIONS:
+        if tool_name != "process_manage" or action in OTHER_ACTIONS:
             return None
+        if action not in STDIN_ACTIONS:
+            return UNKNOWN_ACTION
         if not ids["tool_call_id"]:
             return NO_CALL_ID
         raw = args.get("data")

@@ -73,8 +73,10 @@ function dynamicReaches(word: string, cwd: string | null, dir: string): boolean 
   if (cut < 0) return false;
   const prefix = word.slice(0, cut);
   if (!prefix.includes("/") && prefix === "") return false;
-  const absolute = path.isAbsolute(prefix) ? prefix : cwd ? `${cwd}/${prefix}` : null;
-  return absolute !== null && dir.toLowerCase().startsWith(absolute.toLowerCase());
+  const joined = path.isAbsolute(prefix) ? prefix : cwd ? `${cwd}/${prefix}` : null;
+  if (joined === null) return false;
+  const absolute = path.normalize(joined);
+  return dir.toLowerCase().startsWith(absolute.toLowerCase());
 }
 
 function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): boolean {

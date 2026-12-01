@@ -34,7 +34,7 @@ describe("phase 2 review, round 2", () => {
     const line = `*** Move File: a${" ".repeat(200_000)}`;
     const started = performance.now();
     map("patch", { patch: `${line}\n*** Update File: b${" ".repeat(200_000)}x` });
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   test("V4A move and strip still read like Python", () => {

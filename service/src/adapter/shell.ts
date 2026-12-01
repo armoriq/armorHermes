@@ -298,7 +298,7 @@ function simpleCommands(tokens: readonly Token[]): Simple[] {
       if (!/&(\d|-)/.test(token.op) && next?.kind === "word") {
         i++;
         if (/^\d*<>?$/.test(token.op)) current.inputs.push(next.word);
-        else if (token.op.includes(">")) current.redirects.push(next.word);
+        if (token.op.includes(">")) current.redirects.push(next.word);
       }
     }
   }
@@ -404,14 +404,18 @@ function envSplitString(argv: readonly string[]): string | null {
 function joinContinuations(command: string): string {
   let out = "";
   let quote: "'" | '"' | null = null;
+  let dollars = 0;
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
+    const run = c === "$" ? dollars : 0;
+    dollars = c === "$" ? dollars + 1 : 0;
     if (quote === "'") {
       if (c === "'") quote = null;
       out += c;
       continue;
     }
     if (c === "\\") {
+      dollars = 0;
       if (command[i + 1] === "\n") {
         i++;
         continue;
@@ -420,9 +424,7 @@ function joinContinuations(command: string): string {
       i++;
       continue;
     }
-    let dollars = 0;
-    while (command[i - dollars - 1] === "$") dollars++;
-    if (c === "$" && command[i + 1] === "'" && quote === null && dollars % 2 === 0) {
+    if (c === "$" && command[i + 1] === "'" && quote === null && run % 2 === 0) {
       const end = ansiCEnd(command, i + 2);
       if (end < 0) return command;
       out += command.slice(i, end + 1);

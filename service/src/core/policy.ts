@@ -308,7 +308,7 @@ export function canonicalPolicyHash(ir: PolicyIr): string {
 type Fields = {
   call: ToolCall;
   tools: ToolVocabulary;
-  bash: { raw: string; program: string; hasWriteRedirection: boolean } | null;
+  bash: { raw: string; program: string; written: string; hasWriteRedirection: boolean } | null;
   filePath: string | null;
   host: string | null;
 };
@@ -335,7 +335,8 @@ function bashFields(f: Fields): NonNullable<Fields["bash"]> {
   f.bash = {
     raw,
     program,
-    hasWriteRedirection: /(^|[^<])>{1,2}|\btee\b|\bsed\s+-i\b|\btruncate\b|\bdd\b/.test(raw),
+    written: written.toLowerCase(),
+    hasWriteRedirection: /(^|[^<])>{1,2}|<>|\btee\b|\bsed\s+-i\b|\btruncate\b|\bdd\b/.test(raw),
   };
   return f.bash;
 }
@@ -363,6 +364,8 @@ function fieldValue(field: string, f: Fields): unknown {
   switch (field) {
     case "bash.program":
       return bashFields(f).program;
+    case "bash.program.written":
+      return bashFields(f).written;
     case "bash.raw":
       return bashFields(f).raw;
     case "bash.hasWriteRedirection":
@@ -421,14 +424,18 @@ function expectedNames(field: string, value: Json, tools: ToolVocabulary): Json 
   return widen(value);
 }
 
-function compileCondition(condition: Condition, where: string, tools: ToolVocabulary): Predicate | string {
-  const { field, op } = condition;
+// bash.program is the program's base name (so a forbid on rm reaches /bin/rm), except where that
+// reading would widen what a statement allows: a permit's positive test, or a forbid's negated one,
+// reads the program as written (so a permit on ls does not cover /tmp/evil/ls).
+function compileCondition(condition: Condition, where: string, tools: ToolVocabulary, effect: PolicyEffect = "forbid"): Predicate | string {
+  const { op } = condition;
   const negated = op === "not_in" || op === "not_matches";
+  const field = condition.field === "bash.program" && (effect === "permit") !== negated ? "bash.program.written" : condition.field;
   const many = multiValued(field);
   let value = condition.value;
   if (many && (op === "eq" || op === "in" || op === "not_in")) {
     value = expectedNames(field, value, tools);
-    if (op === "eq") return compileCondition({ field, op: "in", value }, where, tools);
+    if (op === "eq") return compileCondition({ field, op: "in", value }, where, tools, effect);
   }
   const test = testPredicate(op, value, where);
   if (typeof test === "string") return test;
@@ -562,7 +569,7 @@ export function compilePolicy(raw: unknown, tools: ToolVocabulary): CompileResul
   for (const statement of ir.statements) {
     const conditions: Predicate[] = [];
     for (const [idx, condition] of statement.conditions.entries()) {
-      const compiled = compileCondition(condition, `statement ${statement.id} condition ${idx}`, tools);
+      const compiled = compileCondition(condition, `statement ${statement.id} condition ${idx}`, tools, statement.effect);
       if (typeof compiled === "string") return { ok: false, error: compiled };
       conditions.push(compiled);
     }
