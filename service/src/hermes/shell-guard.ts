@@ -3,6 +3,7 @@ import { expandHome, parseShell } from "../adapter/shell.ts";
 
 const GLOB = /[*?[]/;
 const MAX_BRACE_WORDS = 64;
+const NEVER = /(?!)/;
 
 export interface ShellGuardContext {
   readonly cwd: string;
@@ -39,7 +40,11 @@ function componentRegex(glob: string): RegExp {
       }
     } else source += c.replace(/[.+^${}()|\\]/g, "\\$&");
   }
-  return new RegExp(`^${source}$`, "i");
+  try {
+    return new RegExp(`^${source}$`, "i");
+  } catch {
+    return NEVER;
+  }
 }
 
 function reaches(word: string, dir: string): boolean {
@@ -57,6 +62,7 @@ export function shellNamesDir(command: string, ctx: ShellGuardContext): boolean 
   if (!parsed.ok) return false;
   for (const segment of parsed.segments) {
     for (const word of [...segment.argv, ...segment.redirects]) {
+      if (word.includes("{") && /armoriq/i.test(word)) return true;
       for (const expanded of expandBraces(expandHome(word, ctx.home))) {
         const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : segment.cwd ? path.join(segment.cwd, expanded) : null;
         if (absolute !== null && reaches(absolute, ctx.dir)) return true;

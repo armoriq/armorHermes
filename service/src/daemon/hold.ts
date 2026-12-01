@@ -89,7 +89,18 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
     return { id };
   }
 
-  return async (held) => {
+  const resolving = new Map<string, Promise<HermesDecision>>();
+
+  return (held) => {
+    const key = JSON.stringify([held.conversationId, held.tool, held.mcp, held.args, held.ruleId]);
+    const pending = resolving.get(key);
+    if (pending) return pending;
+    const work = resolveOnce(held).finally(() => resolving.delete(key));
+    resolving.set(key, work);
+    return work;
+  };
+
+  async function resolveOnce(held: HeldCall): Promise<HermesDecision> {
     const access = opts.access();
     if (!access) return hold(held, "signed out", "Sign in to ArmorIQ to request an approval");
     const plan = opts.plan(held.conversationId);
@@ -123,5 +134,5 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
     if ("error" in outcome) return hold(held, reason, `The approval request could not be filed (${outcome.error}); retry later`);
     log.info("approval requested for a held call", { tool: held.tool, delegationId: outcome.id });
     return hold(held, reason, `Approval request ${outcome.id} is waiting for another member; retry after it is approved`);
-  };
+  }
 }

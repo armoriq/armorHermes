@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { McpGate } from "../adapter/mcp-gate.ts";
 import type { PolicyOrigin, PolicySource } from "../adapter/policy-source.ts";
@@ -123,9 +124,10 @@ export function parseDecideRequest(raw: unknown): DecideRequest | string {
   if (!isRecord(ids)) return "the request has no ids";
   const workspace = raw.workspace;
   if (typeof workspace !== "string" || !path.isAbsolute(workspace)) return "the request has no absolute workspace";
+  const fallback = str(ids.session_id) || str(ids.conversation_id) || str(ids.task_id) || `unknown-${randomUUID()}`;
   const parsedIds: Ids = {
-    session_id: str(ids.session_id) || str(ids.conversation_id) || str(ids.task_id) || "unknown-session",
-    conversation_id: str(ids.conversation_id) || str(ids.session_id) || str(ids.task_id) || "unknown-session",
+    session_id: str(ids.session_id) || fallback,
+    conversation_id: str(ids.conversation_id) || fallback,
     task_id: str(ids.task_id),
     turn_id: str(ids.turn_id),
     tool_call_id: str(ids.tool_call_id),

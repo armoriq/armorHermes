@@ -137,3 +137,12 @@ test("two identical held calls at once file one request (phase 2 review)", async
   expect(filed).toBe(1);
   expect([a, b].every((d) => d.kind === "hold" && d.reason.includes("req-1"))).toBe(true);
 });
+
+test("two identical held calls at once share one approval check (phase 2 review, round 2)", async () => {
+  let checks = 0;
+  const { resolve } = setup({ "/iap/sdk/enforce": () => (checks++, [200, { allowed: true, enforcementAction: "allow", reason: "approved_delegation" }]) });
+  const [a, b] = await Promise.all([resolve(held()), resolve(held())]);
+  expect(checks).toBe(1);
+  expect(a.kind).toBe("allow");
+  expect(b.kind).toBe("allow");
+});

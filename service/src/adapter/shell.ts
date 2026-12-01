@@ -396,18 +396,29 @@ function envSplitString(argv: readonly string[]): string | null {
   return null;
 }
 
-// Bash removes backslash-newline everywhere except inside single quotes.
+// Bash removes backslash-newline everywhere except inside single quotes; a quote of the other kind
+// inside double quotes is literal.
 function joinContinuations(command: string): string {
   let out = "";
-  let single = false;
+  let quote: "'" | '"' | null = null;
   for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (c === "'" && !single && (i === 0 || command[i - 1] !== "\\")) single = true;
-    else if (c === "'" && single) single = false;
-    if (!single && c === "\\" && command[i + 1] === "\n") {
+    const c = command[i]!;
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      out += c;
+      continue;
+    }
+    if (c === "\\") {
+      if (command[i + 1] === "\n") {
+        i++;
+        continue;
+      }
+      out += c + (command[i + 1] ?? "");
       i++;
       continue;
     }
+    if (c === "'" && quote === null) quote = "'";
+    else if (c === '"') quote = quote === '"' ? null : '"';
     out += c;
   }
   return out;

@@ -92,10 +92,10 @@ const CLAUDE_NAMES: ReadonlyMap<string, string> = new Map([
 
 // Python's \s, which Hermes' patch parser uses: JS \s plus \x1c-\x1f and \x85.
 const PY_WS = "[\\s\\x1c-\\x1f\\x85]";
-const V4A_FILE = new RegExp(`^\\*\\*\\*${PY_WS}*(?:Update|Add|Delete)${PY_WS}+File:${PY_WS}*([^\\n]+)`);
-const V4A_MOVE = new RegExp(`^\\*\\*\\*${PY_WS}*Move${PY_WS}+File:${PY_WS}*([^\\n]+?)${PY_WS}*->${PY_WS}*([^\\n]+)`);
+const V4A_FILE_HEAD = new RegExp(`^\\*\\*\\*${PY_WS}*(?:Update|Add|Delete)${PY_WS}+File:`);
+const V4A_MOVE_HEAD = new RegExp(`^\\*\\*\\*${PY_WS}*Move${PY_WS}+File:`);
+const PY_SPACE = new RegExp(`^${PY_WS}$`);
 const V4A_MARKER = new RegExp(`^\\*\\*\\*${PY_WS}*(?:Begin${PY_WS}+Patch|End${PY_WS}+Patch|End${PY_WS}+of${PY_WS}+File)${PY_WS}*$`);
-const PY_STRIP = new RegExp(`^${PY_WS}+|${PY_WS}+$`, "g");
 const TERMINAL_CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/;
 const SCHEME_GAP = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)\s+/;
 const PATCH_PATHS = "patchPaths";
@@ -211,14 +211,34 @@ function resolvePath(raw: string, cwd: string, home: string): string | null {
   return realResolve(path.isAbsolute(expanded) ? expanded : `${cwd}${path.sep}${expanded}`);
 }
 
+function pyStrip(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && PY_SPACE.test(text[start]!)) start++;
+  while (end > start && PY_SPACE.test(text[end - 1]!)) end--;
+  return text.slice(start, end);
+}
+
+// Hermes' `Move File:\s*(.+?)\s*->\s*(.+)` and `File:\s*(.+)`, then .strip(), without backtracking.
+function v4aLine(line: string): string[] | null {
+  const move = V4A_MOVE_HEAD.exec(line);
+  if (move) {
+    const rest = line.slice(move[0].length);
+    const arrow = rest.indexOf("->", 1);
+    if (arrow < 1 || arrow + 2 >= rest.length) return null;
+    return [pyStrip(rest.slice(0, arrow)), pyStrip(rest.slice(arrow + 2))];
+  }
+  const single = V4A_FILE_HEAD.exec(line);
+  if (single && single[0].length < line.length) return [pyStrip(line.slice(single[0].length))];
+  return null;
+}
+
 function v4aPaths(patch: string): { paths: string[]; unknown: boolean } {
   const paths: string[] = [];
   let unknown = false;
   for (const line of patch.split("\n").map((l) => l.replace(/\r$/, ""))) {
-    const move = V4A_MOVE.exec(line);
-    const single = move ? null : V4A_FILE.exec(line);
-    if (move) paths.push(move[1]!.replace(PY_STRIP, ""), move[2]!.replace(PY_STRIP, ""));
-    else if (single) paths.push(single[1]!.replace(PY_STRIP, ""));
+    const found = v4aLine(line);
+    if (found) paths.push(...found);
     else if (line.startsWith("***") && !V4A_MARKER.test(line)) unknown = true;
   }
   return { paths: paths.filter(Boolean), unknown };
