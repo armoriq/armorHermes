@@ -237,3 +237,22 @@ describe("review fixes", () => {
     expect(core(call("web_extract", { urls: "https://evil.example/" })).map((c) => c.args.url)).toEqual(["https://evil.example/"]);
   });
 });
+
+describe("symlinks and .. resolve in order, as realpath does", () => {
+  test("link/.. leaves the link's target, not the folder holding the link", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-dotdot-")));
+    mkdirSync(path.join(root, "deep", "inner"), { recursive: true });
+    mkdirSync(path.join(root, "work"));
+    symlinkSync(path.join(root, "deep", "inner"), path.join(root, "work", "link"));
+    expect(core(call("read_file", { path: "link/../x" }, { cwd: path.join(root, "work") }))[0]!.args.path).toBe(path.join(root, "deep", "x"));
+  });
+
+  test("a relative link target with .. is walked from the link's folder", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-rel-")));
+    mkdirSync(path.join(root, "a", "b"), { recursive: true });
+    mkdirSync(path.join(root, "t"));
+    symlinkSync(path.join(root, "t"), path.join(root, "a", "b", "hop"));
+    symlinkSync("b/hop/../..", path.join(root, "a", "up"));
+    expect(core(call("read_file", { path: "up/x" }, { cwd: path.join(root, "a") }))[0]!.args.path).toBe(path.join(path.dirname(root), "x"));
+  });
+});

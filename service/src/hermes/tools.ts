@@ -160,12 +160,18 @@ export const HERMES: ProductConfig = {
 
 const MAX_LINKS = 40;
 
-export function realResolve(absolute: string): string | null {
-  const parts = absolute.split(path.sep).filter(Boolean);
+export function realResolve(start: string): string | null {
+  const parts = start.split(path.sep);
   let resolved: string = path.sep;
   let links = 0;
   while (parts.length > 0) {
-    const next = path.join(resolved, parts.shift()!);
+    const part = parts.shift()!;
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      resolved = path.dirname(resolved);
+      continue;
+    }
+    const next = path.join(resolved, part);
     let isLink: boolean;
     try {
       isLink = lstatSync(next).isSymbolicLink();
@@ -177,8 +183,9 @@ export function realResolve(absolute: string): string | null {
       continue;
     }
     if (++links > MAX_LINKS) return null;
-    parts.unshift(...path.resolve(resolved, readlinkSync(next)).split(path.sep).filter(Boolean));
-    resolved = path.sep;
+    const target = readlinkSync(next);
+    if (path.isAbsolute(target)) resolved = path.sep;
+    parts.unshift(...target.split(path.sep));
   }
   return resolved;
 }
@@ -186,7 +193,7 @@ export function realResolve(absolute: string): string | null {
 function resolvePath(raw: string, cwd: string, home: string): string | null {
   if (raw.startsWith("~") && raw !== "~" && !raw.startsWith("~/")) return null;
   const expanded = raw.startsWith("~") ? home + raw.slice(1) : raw;
-  return realResolve(path.resolve(cwd, expanded));
+  return realResolve(path.isAbsolute(expanded) ? expanded : `${cwd}${path.sep}${expanded}`);
 }
 
 function v4aPaths(patch: string): string[] {
@@ -211,7 +218,7 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   };
   const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
   if (hasText(args.path)) args.path = resolve(args.path);
-  if (call.tool === "search_files" && !hasText(call.args.path)) args.path = realResolve(call.cwd) ?? call.cwd;
+  if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {
     delete args.command;
