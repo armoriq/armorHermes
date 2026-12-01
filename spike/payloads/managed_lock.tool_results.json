@@ -1,0 +1,6 @@
+[
+ {
+  "tool_call_id": "call_fake_1",
+  "content": "{\"output\": \"managed\", \"exit_code\": 0, \"error\": null}"
+ }
+]

@@ -1,0 +1,20 @@
+[
+ "browser_exec",
+ "delegate_task",
+ "execute_code",
+ "memory",
+ "patch",
+ "read_file",
+ "search_files",
+ "skill_manage",
+ "skill_view",
+ "skills_list",
+ "terminal",
+ "tool_call",
+ "tool_describe",
+ "tool_search",
+ "vision_analyze",
+ "web_extract",
+ "web_search",
+ "write_file"
+]

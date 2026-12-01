@@ -1,0 +1,6 @@
+[
+ {
+  "tool_call_id": "call_fake_1",
+  "content": "{\"results\": [{\"task_index\": 0, \"status\": \"completed\", \"summary\": \"child done\", \"api_calls\": 2, \"duration_seconds\": 0.13, \"model\": \"fake-model\", \"exit_reason\": \"completed\", \"truncated\": false, \"tokens\": {\"input\": 200, \"output\": 30}, \"tool_trace\": [{\"tool\": \"terminal\", \"args_bytes\": 25, \"input_summary"
+ }
+]

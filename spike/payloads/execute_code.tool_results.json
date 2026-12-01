@@ -1,0 +1,6 @@
+[
+ {
+  "tool_call_id": "call_fake_1",
+  "content": "{\"status\": \"success\", \"output\": \"{'output': 'nested', 'exit_code': 0, 'error': None}\\n\", \"exit_code\": 0, \"tool_calls_made\": 1, \"duration_seconds\": 0.11, \"kernel\": {\"mode\": \"session\", \"reused\": false, \"execution_count\": 1, \"state_reset\": false}, \"stdout_truncated\": false, \"stdout_bytes_captured\": 52,"
+ }
+]
