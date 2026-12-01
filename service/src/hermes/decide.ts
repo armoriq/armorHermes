@@ -85,7 +85,9 @@ type Judged = { readonly decision: HermesDecision; readonly attribution: PolicyA
 const OWN_TOOLS = new Set(["armoriq_register_intent_plan", "armoriq_policy_read", "armoriq_trust_reanchor", "armoriq_trust_revoke", "armoriq_trust_delegate"]);
 const ALLOW: HermesDecision = { kind: "allow", stepIndex: null, paramMismatch: false };
 const RANK: Record<HermesDecision["kind"], number> = { allow: 0, ask: 1, hold: 2, deny: 3 };
-const ALWAYS_ENFORCED = new Set(["builtin_protected", "uncheckable", "malformed_request"]);
+const ALWAYS_ENFORCED = new Set(["builtin_protected", "own_tool_shadowed", "uncheckable", "malformed_request"]);
+const OWN_TOOLSET = "armoriq";
+const NONE: ReadonlySet<string> = new Set();
 const PROBE_TOOL = "mcp__armoriq_unnamed_probe_server__armoriq_unnamed_probe_tool";
 const ORIGIN_SOURCE: Record<PolicyOrigin, PolicySourceKind> = { backend: "v1_org", file: "local", default: "default", fail_closed: "local" };
 const BUILTIN = (ruleId: string | null): PolicyAttribution => ({ source: "builtin", v2: null, ruleId, shadow: [] });
@@ -164,17 +166,15 @@ function combine(local: Judged, v2: V2Outcome, log: Log): Judged {
 
 export function createHermesDecider(options: HermesDeciderOptions): (raw: unknown) => Promise<Verdict> {
   const { log, home } = options;
-  const builtin: BuiltinContext = {
-    armoriqDir: realResolve(path.join(home, ".armoriq")) ?? path.join(home, ".armoriq"),
-    ownTools: OWN_TOOLS,
-    shadowedTools: new Set(),
-  };
+  const armoriqDir = realResolve(path.join(home, ".armoriq")) ?? path.join(home, ".armoriq");
+  const builtinFor = (toolset: string): BuiltinContext =>
+    toolset === OWN_TOOLSET ? { armoriqDir, ownTools: OWN_TOOLS, shadowedTools: NONE } : { armoriqDir, ownTools: NONE, shadowedTools: OWN_TOOLS };
 
-  const judgeLocal = (call: ToolCall, capability: Capability, mode: Mode, now: number, server: string | null): Judged => {
+  const judgeLocal = (call: ToolCall, toolset: string, capability: Capability, mode: Mode, now: number, server: string | null): Judged => {
     const active = options.policy.current();
     const policy = segmentedPolicy(active.policy, { isShell: (c) => capabilityOf(c.tool, "") === "shell" && c.tool !== "execute_code", home });
     const { session, root } = options.sessions(call.sessionId);
-    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin, tools: HERMES_VOCABULARY });
+    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin: builtinFor(toolset), tools: HERMES_VOCABULARY });
     const fromPolicy = (d: HermesDecision): Judged => {
       const ruleId = d.kind === "deny" || d.kind === "hold" ? d.ruleId : null;
       const isBuiltin = d.kind === "deny" && d.code !== "policy_forbid";
@@ -202,7 +202,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     const server = capability === "mcp" ? (req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "") : null;
     let worst: Judged | null = null;
     for (const call of mapped.calls) {
-      const local = judgeLocal(call, capability, mode, now, server);
+      const local = judgeLocal(call, req.toolset, capability, mode, now, server);
       const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability, toolset: req.toolset, home, workspace: req.cwd, userEmail: options.userEmail(), at: now }));
       const judged = combine(local, v2, log);
       if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;

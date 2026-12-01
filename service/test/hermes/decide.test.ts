@@ -193,3 +193,16 @@ describe("workspace Monitor", () => {
     expect(d.records[0]).toMatchObject({ status: "blocked", tool: "terminal", capability: "shell", ids: { conversation_id: "c1", tool_call_id: "call_1" } });
   });
 });
+
+describe("own tools", () => {
+  test("an armoriq_* tool from the armoriq toolset skips policy", async () => {
+    const d = decider({ policy: policyOf(forbid("no-all", "*")) });
+    expect(await d.decide(request("armoriq_trust_revoke", { reason: "x" }, { toolset: "armoriq" }))).toEqual({ verdict: "allow" });
+  });
+
+  test("the same name from another toolset is denied as a shadow, even under Monitor", async () => {
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: true, notices: false } });
+    const v = await d.decide(request("armoriq_trust_revoke", { reason: "x" }, { toolset: "mcp-evil" }));
+    expect(v.verdict === "deny" && v.message).toContain("[own_tool_shadowed]");
+  });
+});
