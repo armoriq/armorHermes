@@ -21,3 +21,7 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/builtin-rules.test.ts` | `test/core/builtin-rules.test.ts` | 6c148aebdbc2e37a873cb58e42496e61cc5fb7ab |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/intent.test.ts` | `test/core/intent.test.ts` | 431f0741147ff2850fcc0081fa86bbce1c5f3fe2 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/products/opencode.ts` | `test/support/opencode.ts` | fb7db282951d36776f3fc2e3072db50d33247060 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/policy.ts` | `src/core/policy.ts` | 65dc1b641edbd9df6d31256b64d4f604fce2fd42 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/policy.test.ts` | `test/core/policy.test.ts` | 731abd84c1b06aa0a8d3971689744ed5207a3df6 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/policy-vocabulary.test.ts` | `test/core/policy-vocabulary.test.ts` | dd3cd4120c21b7cd535f1cc80e9eb4899607dc31 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/support/example-host.ts` | `test/support/example-host.ts` | c163008dc8cf1958bb33beff009182d69a650adc |
