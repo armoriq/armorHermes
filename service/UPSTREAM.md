@@ -54,3 +54,4 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/policy-source.test.ts` | `test/adapter/policy-source.test.ts` | 27238454c2c4a085deaf7562240b21ff7025d186 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/mcp-gate.ts` | `src/adapter/mcp-gate.ts` | 1bbce7f54b3fa3d0e2dbe752e39fe49840af63ff |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/decide.ts (combine, v2Decision, judgeLocal MCP gate)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |

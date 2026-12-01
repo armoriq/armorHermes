@@ -49,6 +49,16 @@ Reply:
 
 Holds and `require_approval` rules are a `deny` whose message tells the model the call is waiting for approval. The plugin never uses the Hermes native approval prompt.
 
+How the service decides, in order:
+
+1. A malformed request (no tool, arguments not an object, no absolute `cwd`, no session id) is denied in every mode.
+2. While the backend forces fail-closed (401, 402, unreachable backend, unknown workspace mode, unloadable bundle), every call that is not a read is denied; reads go on.
+3. A call whose paths cannot be resolved the way Hermes resolves them (`~user`, a symlink loop) is denied in every mode.
+4. Each mapped call (one per `web_extract` URL) is judged by the decision core (`~/.armoriq` protection, v1 policy with every shell segment judged, plan and token), then the MCP server gate, then the v2 workspace bundle; the strictest result wins.
+5. Workspace Monitor (Quiet, Show in chat) answers `allow` and records what Enforce would do; Show in chat adds `notice`. The `~/.armoriq` protection, uncheckable calls and malformed requests stay denied under Monitor.
+
+Deny messages start with `ArmorIQ blocked this call [<code>]: `; holds, `require_approval` rules and unapproved MCP servers start with `ArmorIQ blocked this call until it is approved [approval_required]: `.
+
 The plugin caches one decision per `(session_id, tool_call_id, tool, args, cwd)` for 10 s so `pre_tool_call` and the `tool_execution` middleware share it. Calls with no `tool_call_id` (calls inside `execute_code`) are never cached, and decisions made while the daemon is unavailable are never cached.
 
 ## Events

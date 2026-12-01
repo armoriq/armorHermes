@@ -1,0 +1,246 @@
+import path from "node:path";
+import type { McpGate } from "../adapter/mcp-gate.ts";
+import type { PolicyOrigin, PolicySource } from "../adapter/policy-source.ts";
+import { decideV2, type PolicyBundle, type V2Outcome, type V2Verdict } from "../adapter/policy-v2.ts";
+import { segmentedPolicy } from "../adapter/shell-policy.ts";
+import type { BuiltinContext } from "../core/builtin-rules.ts";
+import { decide } from "../core/decide.ts";
+import type { Capability, Decision, Log, Mode, Session, SessionID, ToolCall } from "../core/types.ts";
+import { capabilityOf, HERMES_VOCABULARY, realResolve, toCoreCalls } from "./tools.ts";
+import { v2CallOf } from "./v2-call.ts";
+
+export type HermesDecision =
+  | Decision
+  | { kind: "deny"; code: "mcp_server_denied" | "uncheckable" | "fail_closed" | "malformed_request"; reason: string; ruleId: string | null }
+  | { kind: "ask"; code: "mcp_server_unapproved"; reason: string; server: string };
+
+export type Verdict = { verdict: "allow"; notice?: string } | { verdict: "deny"; message: string };
+
+export type AuditStatus = "blocked" | "held" | "allowed";
+export type PolicySourceKind = "v2" | "v1_org" | "local" | "default" | "builtin";
+
+export interface V2Ref {
+  readonly policyId: string;
+  readonly policyName: string;
+  readonly policyHash: string | null;
+  readonly rule: string;
+}
+
+export interface PolicyAttribution {
+  readonly source: PolicySourceKind;
+  readonly v2: V2Ref | null;
+  readonly ruleId: string | null;
+  readonly shadow: readonly (V2Ref & { readonly verdict: V2Verdict["verdict"] })[];
+}
+
+export interface Ids {
+  readonly session_id: string;
+  readonly conversation_id: string;
+  readonly task_id: string;
+  readonly turn_id: string;
+  readonly tool_call_id: string;
+}
+
+export interface DecideRequest {
+  readonly tool: string;
+  readonly toolset: string;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly ids: Ids;
+  readonly cwd: string;
+  readonly combinedInput: string | null;
+}
+
+export interface DecisionRecord {
+  readonly at: number;
+  readonly ids: Ids;
+  readonly tool: string;
+  readonly capability: Capability;
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly decision: HermesDecision;
+  readonly status: AuditStatus;
+  readonly attribution: PolicyAttribution;
+  readonly orgMonitor: boolean;
+}
+
+export type OrgMonitor = { readonly monitor: boolean; readonly notices: boolean } | null;
+export type SessionPair = { readonly session: Session; readonly root: Session };
+
+export interface HermesDeciderOptions {
+  readonly policy: PolicySource;
+  readonly bundle: PolicyBundle | null;
+  readonly mcpGate: McpGate;
+  readonly sessions: (conversationId: SessionID) => SessionPair;
+  readonly home: string;
+  readonly mode: () => Mode;
+  readonly orgMonitor: () => OrgMonitor;
+  readonly failClosed: () => string | null;
+  readonly userEmail: () => string | undefined;
+  readonly log: Log;
+  readonly now: () => number;
+  readonly onDecision?: (record: DecisionRecord) => void;
+}
+
+type Judged = { readonly decision: HermesDecision; readonly attribution: PolicyAttribution };
+
+const OWN_TOOLS = new Set(["armoriq_register_intent_plan", "armoriq_policy_read", "armoriq_trust_reanchor", "armoriq_trust_revoke", "armoriq_trust_delegate"]);
+const ALLOW: HermesDecision = { kind: "allow", stepIndex: null, paramMismatch: false };
+const RANK: Record<HermesDecision["kind"], number> = { allow: 0, ask: 1, hold: 2, deny: 3 };
+const ALWAYS_ENFORCED = new Set(["builtin_protected", "uncheckable", "malformed_request"]);
+const PROBE_TOOL = "mcp__armoriq_unnamed_probe_server__armoriq_unnamed_probe_tool";
+const ORIGIN_SOURCE: Record<PolicyOrigin, PolicySourceKind> = { backend: "v1_org", file: "local", default: "default", fail_closed: "local" };
+const BUILTIN = (ruleId: string | null): PolicyAttribution => ({ source: "builtin", v2: null, ruleId, shadow: [] });
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+export function parseDecideRequest(raw: unknown): DecideRequest | string {
+  if (!isRecord(raw)) return "the request is not an object";
+  const { tool, toolset, args, ids, cwd } = raw;
+  if (typeof tool !== "string" || !tool) return "the request names no tool";
+  if (!isRecord(args)) return "the tool arguments are not an object";
+  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return "the request has no absolute working directory";
+  if (!isRecord(ids) || !str(ids.session_id)) return "the request has no session id";
+  const parsedIds: Ids = {
+    session_id: str(ids.session_id),
+    conversation_id: str(ids.conversation_id) || str(ids.session_id),
+    task_id: str(ids.task_id),
+    turn_id: str(ids.turn_id),
+    tool_call_id: str(ids.tool_call_id),
+  };
+  const combinedInput = typeof raw.combined_input === "string" ? raw.combined_input : null;
+  return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, combinedInput };
+}
+
+export function denyMessage(decision: HermesDecision): string | null {
+  switch (decision.kind) {
+    case "allow":
+      return null;
+    case "deny":
+      return `ArmorIQ blocked this call [${decision.code}]: ${decision.reason.replaceAll("Call register_intent_plan", "Call armoriq_register_intent_plan")}`;
+    case "hold":
+    case "ask":
+      return `ArmorIQ blocked this call until it is approved [approval_required]: ${decision.reason}`;
+  }
+}
+
+function statusOf(decision: HermesDecision): AuditStatus {
+  return decision.kind === "allow" ? "allowed" : decision.kind === "deny" ? "blocked" : "held";
+}
+
+function v2Ref(v: V2Verdict): V2Ref | null {
+  return v.policy ? { policyId: v.policy.policyId, policyName: v.policy.name, policyHash: v.policy.policyHash, rule: v.rule } : null;
+}
+
+function v2Decision(v: V2Verdict): HermesDecision {
+  const named = v.policy ? `ArmorIQ policy "${v.policy.name}"` : "ArmorIQ";
+  const ruleId = v.policy ? `v2:${v.policy.policyId}:${v.rule}` : `v2:${v.rule}`;
+  if (v.verdict === "block") {
+    const reason = v.policy ? `${named} blocks this call (rule ${v.rule})` : "this agent is deactivated in the ArmorIQ console";
+    return { kind: "deny", code: "policy_forbid", reason, ruleId };
+  }
+  if (v.verdict === "hold") return { kind: "hold", ruleId, reason: `${named} requires approval for this call (rule ${v.rule})` };
+  return ALLOW;
+}
+
+function combine(local: Judged, v2: V2Outcome, log: Log): Judged {
+  const shadow = v2.shadow.flatMap((s) => {
+    const ref = v2Ref(s);
+    return ref ? [{ ...ref, verdict: s.verdict }] : [];
+  });
+  for (const s of shadow) if (s.verdict !== "allow") log.info("shadow v2 policy would not allow this call", { policy: s.policyName, verdict: s.verdict, rule: s.rule });
+  const enforced = v2.enforced;
+  if (!enforced) return { decision: local.decision, attribution: { ...local.attribution, shadow } };
+  const attribution: PolicyAttribution =
+    enforced.verdict === "allow" && enforced.rule === "tools.default"
+      ? { source: "default", v2: null, ruleId: enforced.rule, shadow }
+      : { source: "v2", v2: v2Ref(enforced), ruleId: null, shadow };
+  const decision = v2Decision(enforced);
+  if (RANK[decision.kind] < RANK[local.decision.kind]) return { decision: local.decision, attribution: { ...local.attribution, shadow } };
+  return { decision: decision.kind === "allow" ? local.decision : decision, attribution };
+}
+
+export function createHermesDecider(options: HermesDeciderOptions): (raw: unknown) => Promise<Verdict> {
+  const { log, home } = options;
+  const builtin: BuiltinContext = {
+    armoriqDir: realResolve(path.join(home, ".armoriq")) ?? path.join(home, ".armoriq"),
+    ownTools: OWN_TOOLS,
+    shadowedTools: new Set(),
+  };
+
+  const judgeLocal = (call: ToolCall, capability: Capability, mode: Mode, now: number, server: string | null): Judged => {
+    const active = options.policy.current();
+    const policy = segmentedPolicy(active.policy, { isShell: (c) => capabilityOf(c.tool, "") === "shell" && c.tool !== "execute_code", home });
+    const { session, root } = options.sessions(call.sessionId);
+    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin, tools: HERMES_VOCABULARY });
+    const fromPolicy = (d: HermesDecision): Judged => {
+      const ruleId = d.kind === "deny" || d.kind === "hold" ? d.ruleId : null;
+      const isBuiltin = d.kind === "deny" && d.code !== "policy_forbid";
+      return { decision: d, attribution: isBuiltin ? BUILTIN(ruleId) : { source: ORIGIN_SOURCE[active.origin], v2: null, ruleId, shadow: [] } };
+    };
+    const enforcing = mode === "enforce" || options.orgMonitor() !== null;
+    if (decision.kind !== "allow" || capability !== "mcp" || server === null || !enforcing) return fromPolicy(decision);
+    const verdict = options.mcpGate.check(server);
+    if (verdict.kind === "approved") return fromPolicy(decision);
+    if (verdict.kind === "denied") {
+      return { decision: { kind: "deny", code: "mcp_server_denied", reason: `MCP server "${server}" is denied on this device`, ruleId: null }, attribution: BUILTIN("builtin:mcp_server_denied") };
+    }
+    const named = policy.evaluate(call);
+    if (named.effect === "permit" && named.ruleId !== null && policy.evaluate({ ...call, tool: PROBE_TOOL }).ruleId !== named.ruleId) return fromPolicy(decision);
+    const reason = `MCP server "${server}" is not approved. Have an admin register "${server}" in the ArmorIQ console.`;
+    return { decision: { kind: "ask", code: "mcp_server_unapproved", server, reason }, attribution: BUILTIN("builtin:mcp_server_unapproved") };
+  };
+
+  const judgeAll = (req: DecideRequest, capability: Capability, mode: Mode, now: number): Judged => {
+    const sessionId = req.ids.conversation_id as SessionID;
+    const mapped = toCoreCalls({ tool: req.tool, toolset: req.toolset, args: req.args, cwd: req.cwd, combinedInput: req.combinedInput }, { home, sessionId, callId: req.ids.tool_call_id || `${sessionId}:${now}` });
+    if (mapped.uncheckable) {
+      return { decision: { kind: "deny", code: "uncheckable", reason: `this call cannot be checked: ${mapped.uncheckable}`, ruleId: null }, attribution: BUILTIN("builtin:uncheckable") };
+    }
+    const server = capability === "mcp" ? (req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "") : null;
+    let worst: Judged | null = null;
+    for (const call of mapped.calls) {
+      const local = judgeLocal(call, capability, mode, now, server);
+      const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability, toolset: req.toolset, home, workspace: req.cwd, userEmail: options.userEmail(), at: now }));
+      const judged = combine(local, v2, log);
+      if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;
+      if (judged.decision.kind === "deny") break;
+    }
+    return worst!;
+  };
+
+  return async (raw) => {
+    const now = options.now();
+    const parsed = parseDecideRequest(raw);
+    if (typeof parsed === "string") return { verdict: "deny", message: `ArmorIQ blocked this call [malformed_request]: ${parsed}` };
+    const capability = capabilityOf(parsed.tool, parsed.toolset);
+    const mode = options.mode();
+    const org = options.orgMonitor();
+    let judged: Judged;
+    try {
+      const failClosed = capability === "read" ? null : options.failClosed();
+      judged = failClosed
+        ? { decision: { kind: "deny", code: "fail_closed", reason: failClosed, ruleId: null }, attribution: BUILTIN("builtin:fail_closed") }
+        : judgeAll(parsed, capability, mode, now);
+    } catch (error) {
+      log.error("decision failed", { tool: parsed.tool, error: String(error) });
+      judged = { decision: { kind: "deny", code: "internal_error", reason: `ArmorIQ could not check this call: ${String(error)}`, ruleId: null }, attribution: BUILTIN("builtin:internal_error") };
+    }
+    const { decision } = judged;
+    const alwaysEnforced = decision.kind === "deny" && ALWAYS_ENFORCED.has(decision.code);
+    const monitoring = org?.monitor === true && !alwaysEnforced;
+    try {
+      options.onDecision?.({ at: now, ids: parsed.ids, tool: parsed.tool, capability, args: parsed.args, decision, status: monitoring ? "allowed" : statusOf(decision), attribution: judged.attribution, orgMonitor: monitoring });
+    } catch (error) {
+      log.error("decision observer failed", { error: String(error) });
+    }
+    const message = denyMessage(decision);
+    if (message === null) return { verdict: "allow" };
+    if (!monitoring) return { verdict: "deny", message };
+    if (!org?.notices) return { verdict: "allow" };
+    const reason = message.replace(/^ArmorIQ blocked this call( until it is approved)? /, "");
+    return { verdict: "allow", notice: `ArmorIQ would block this call in Enforce (${reason}). Monitor let it run.` };
+  };
+}
