@@ -213,7 +213,8 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     if (mapped.uncheckable) {
       return { decision: { kind: "deny", code: "uncheckable", reason: `this call cannot be checked: ${mapped.uncheckable}`, ruleId: null }, attribution: BUILTIN("builtin:uncheckable") };
     }
-    for (const call of capability === "shell" ? mapped.calls : []) {
+    const capabilityFor = (call: ToolCall): Capability => (call === mapped.calls[0] ? capability : capabilityOf(call.tool, ""));
+    for (const call of mapped.calls.filter((c) => capabilityFor(c) === "shell")) {
       const command = call.args.command;
       const cwd = typeof call.args.workdir === "string" ? call.args.workdir : req.cwd;
       if (typeof command === "string" && shellNamesDir(command, { cwd, home, dir: armoriqDir })) {
@@ -225,7 +226,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     let worst: Judged | null = null;
     for (const call of mapped.calls) {
       const local = judgeLocal(call, req.toolset, capability, mode, now, server);
-      const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability, toolset: req.toolset, home, workspace: req.cwd, userEmail: options.userEmail(), at: now }));
+      const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability: capabilityFor(call), toolset: call === mapped.calls[0] ? req.toolset : "", home, workspace: req.cwd, userEmail: options.userEmail(), at: now }));
       const judged = combine(local, v2, log);
       if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;
       if (judged.decision.kind === "deny") break;

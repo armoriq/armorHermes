@@ -22,7 +22,7 @@ from armorhermes.tools import capability
         ("vision_analyze", "read"),
         ("web_search", "web"),
         ("web_extract", "web"),
-        ("browser_exec", "web"),
+        ("browser_exec", "shell"),
         ("browser_cdp", "web"),
         ("delegate_task", "other"),
         ("todo_list", "coordination"),

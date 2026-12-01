@@ -10,6 +10,7 @@ _CAPABILITY = {
     "process_manage": "shell",
     "execute_code": "shell",
     "computer_use": "shell",
+    "browser_exec": "shell",
     "write_file": "write",
     "patch": "write",
     "skill_manage": "write",

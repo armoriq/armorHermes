@@ -1,4 +1,4 @@
-import { lstatSync, readlinkSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { ProductConfig, ToolVocabulary } from "../core/product.ts";
 import type { Capability, SessionID, ToolCall } from "../core/types.ts";
@@ -47,11 +47,11 @@ const CAPABILITY: ReadonlyMap<string, Capability> = new Map([
   ["web_extract", "web"],
   ["browser_cdp", "web"],
   ["browser_dialog", "web"],
-  ["browser_exec", "web"],
+  ["browser_exec", "shell"],
   ["delegate_task", "other"],
 ]);
 
-const SHELL_TOOLS = ["terminal", "process_manage", "execute_code"];
+const SHELL_TOOLS = ["terminal", "process_manage", "execute_code", "browser_exec"];
 const BROWSER_TOOLS = ["browser_cdp", "browser_dialog", "browser_exec"];
 
 const ALIASES: ReadonlyMap<string, string> = new Map([
@@ -90,8 +90,14 @@ const CLAUDE_NAMES: ReadonlyMap<string, string> = new Map([
   ...BROWSER_TOOLS.map((t): [string, string] => [t, "Browser"]),
 ]);
 
-const V4A_FILE = /^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*([^\n]+)/;
-const V4A_MOVE = /^\*\*\*\s*Move\s+File:\s*([^\n]+?)\s*->\s*([^\n]+)/;
+// Python's \s, which Hermes' patch parser uses: JS \s plus \x1c-\x1f and \x85.
+const PY_WS = "[\\s\\x1c-\\x1f\\x85]";
+const V4A_FILE = new RegExp(`^\\*\\*\\*${PY_WS}*(?:Update|Add|Delete)${PY_WS}+File:${PY_WS}*([^\\n]+)`);
+const V4A_MOVE = new RegExp(`^\\*\\*\\*${PY_WS}*Move${PY_WS}+File:${PY_WS}*([^\\n]+?)${PY_WS}*->${PY_WS}*([^\\n]+)`);
+const V4A_MARKER = new RegExp(`^\\*\\*\\*${PY_WS}*(?:Begin${PY_WS}+Patch|End${PY_WS}+Patch|End${PY_WS}+of${PY_WS}+File)${PY_WS}*$`);
+const PY_STRIP = new RegExp(`^${PY_WS}+|${PY_WS}+$`, "g");
+const TERMINAL_CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/;
+const SCHEME_GAP = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)\s+/;
 const PATCH_PATHS = "patchPaths";
 
 export function capabilityOf(tool: string, toolset: string): Capability {
@@ -144,6 +150,7 @@ export const HERMES_VOCABULARY: ToolVocabulary = {
     ["terminal", ["command", "workdir"]],
     ["process_manage", ["command"]],
     ["execute_code", ["code"]],
+    ["browser_exec", ["code"]],
   ]),
   searchRoot: (call) => (call.tool === "search_files" && typeof call.args.path === "string" ? call.args.path : null),
   multiFileEdit: (call) => (call.tool === "patch" ? stringList(call.args[PATCH_PATHS]) : null),
@@ -159,6 +166,14 @@ export const HERMES: ProductConfig = {
 };
 
 const MAX_LINKS = 40;
+
+function onDisk(existing: string): string {
+  try {
+    return realpathSync.native(existing);
+  } catch {
+    return existing;
+  }
+}
 
 export function realResolve(start: string): string | null {
   const parts = start.split(path.sep);
@@ -179,7 +194,7 @@ export function realResolve(start: string): string | null {
       return path.join(next, ...parts);
     }
     if (!isLink) {
-      resolved = next;
+      resolved = onDisk(next);
       continue;
     }
     if (++links > MAX_LINKS) return null;
@@ -196,48 +211,95 @@ function resolvePath(raw: string, cwd: string, home: string): string | null {
   return realResolve(path.isAbsolute(expanded) ? expanded : `${cwd}${path.sep}${expanded}`);
 }
 
-function v4aPaths(patch: string): string[] {
-  const out: string[] = [];
+function v4aPaths(patch: string): { paths: string[]; unknown: boolean } {
+  const paths: string[] = [];
+  let unknown = false;
   for (const line of patch.split("\n").map((l) => l.replace(/\r$/, ""))) {
     const move = V4A_MOVE.exec(line);
     const single = move ? null : V4A_FILE.exec(line);
-    if (move) out.push(move[1]!.trim(), move[2]!.trim());
-    else if (single) out.push(single[1]!.trim());
+    if (move) paths.push(move[1]!.replace(PY_STRIP, ""), move[2]!.replace(PY_STRIP, ""));
+    else if (single) paths.push(single[1]!.replace(PY_STRIP, ""));
+    else if (line.startsWith("***") && !V4A_MARKER.test(line)) unknown = true;
   }
-  return out.filter(Boolean);
+  return { paths: paths.filter(Boolean), unknown };
 }
 
-function hermesArgs(call: HermesCall, home: string): { args: Record<string, unknown>; uncheckable: string | null } {
+export function urlOf(item: unknown): string | null {
+  const value = isRecord(item) ? item.url || item.href : item;
+  if (typeof value !== "string" || !value.trim()) return null;
+  const repaired = value.trim().replace(SCHEME_GAP, "$1");
+  try {
+    const url = new URL(repaired);
+    return url.protocol === "http:" || url.protocol === "https:" ? repaired : null;
+  } catch {
+    return null;
+  }
+}
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
+const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+
+type Extra = { readonly tool: string; readonly args: Record<string, unknown> };
+
+function hermesArgs(call: HermesCall, home: string): { args: Record<string, unknown>; extras: Extra[]; uncheckable: string | null } {
   const { [PATCH_PATHS]: _patchPaths, url: _url, ...rest } = call.args;
   const args: Record<string, unknown> = call.tool === "web_extract" ? rest : { ...rest, ...(_url === undefined ? {} : { url: _url }) };
+  const extras: Extra[] = [];
   let uncheckable: string | null = null;
   const resolve = (raw: string): string => {
     const resolved = resolvePath(raw, call.cwd, home);
     if (resolved === null) uncheckable ??= `${raw} cannot be resolved (another user's home or a symlink loop)`;
     return resolved ?? raw;
   };
-  const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  const target = (value: unknown): void => {
+    if (!hasText(value) || value.startsWith("data:")) return;
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value.trim())) {
+      const url = urlOf(value);
+      if (url) extras.push({ tool: "web_extract", args: { url } });
+      else uncheckable ??= `${value} is not a URL ArmorIQ can check`;
+    } else extras.push({ tool: "read_file", args: { path: resolve(value) } });
+  };
   if (hasText(args.path)) args.path = resolve(args.path);
   if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {
     delete args.command;
     if (call.combinedInput !== null) args.command = call.combinedInput;
+    if (call.combinedInput !== null && TERMINAL_CONTROL.test(call.combinedInput)) uncheckable ??= "process input carries terminal control characters";
   }
   if (call.tool === "patch") {
     const single = typeof args.path === "string" ? [args.path] : [];
-    const v4a = typeof call.args.patch === "string" ? v4aPaths(call.args.patch).map(resolve) : [];
-    args[PATCH_PATHS] = [...single, ...v4a];
+    const v4a = typeof call.args.patch === "string" ? v4aPaths(call.args.patch) : { paths: [], unknown: false };
+    if (v4a.unknown) uncheckable ??= "the patch has a *** line that is not a patch header ArmorIQ can read";
+    args[PATCH_PATHS] = [...single, ...v4a.paths.map(resolve)];
   }
-  return { args, uncheckable };
+  if (call.tool === "cronjob_manage") {
+    const workdir = hasText(call.args.workdir) ? { workdir: resolve(call.args.workdir) } : {};
+    for (const script of [call.args.script, call.args.monitor]) {
+      if (!hasText(script)) continue;
+      if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(script.trim())) target(script);
+      else extras.push({ tool: "terminal", args: { command: `${/\.py$/i.test(script) ? "python3" : "bash"} ${script.trim()}`, ...workdir } });
+    }
+  }
+  if (call.tool === "vision_analyze") target(call.args.image_url);
+  if (call.tool === "video_analyze") target(call.args.video_url);
+  if (call.tool === "delegate_task" && Array.isArray(call.args.images)) for (const image of call.args.images) target(image);
+  return { args, extras, uncheckable };
 }
 
 export function toCoreCalls(call: HermesCall, ctx: CallContext): MappedCall {
   const tool = call.tool.startsWith(MCP_PREFIX) ? call.tool.toLowerCase() : call.tool;
-  const { args, uncheckable } = hermesArgs(call, ctx.home);
-  const base = { sessionId: ctx.sessionId, callId: ctx.callId, tool };
+  const mapped = hermesArgs(call, ctx.home);
+  let uncheckable = mapped.uncheckable;
+  const base = { sessionId: ctx.sessionId, callId: ctx.callId };
   const raw = call.args.urls;
-  const urls = call.tool !== "web_extract" ? [] : Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? [raw] : [];
-  const calls = urls.length > 0 ? urls.map((url) => ({ ...base, args: { ...args, url } })) : [{ ...base, args }];
-  return { calls, uncheckable };
+  const items = call.tool !== "web_extract" ? [] : Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  const urls: string[] = [];
+  for (const item of items) {
+    const url = urlOf(item);
+    if (url) urls.push(url);
+    else uncheckable ??= "a web_extract item is not a URL ArmorIQ can check";
+  }
+  const own = urls.length > 0 ? urls.map((url) => ({ ...base, tool, args: { ...mapped.args, url } })) : [{ ...base, tool, args: mapped.args }];
+  return { calls: [...own, ...mapped.extras.map((extra) => ({ ...base, ...extra }))], uncheckable };
 }

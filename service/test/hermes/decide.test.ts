@@ -259,3 +259,20 @@ describe("shell words that reach ~/.armoriq (phase 2 review)", () => {
     expect(v.verdict).toBe("deny");
   });
 });
+
+describe("indirect targets are judged as what they do (phase 2 review)", () => {
+  test("a cron script is judged as a shell call by a Bash rule", async () => {
+    const v = await decider({ mode: "monitor", policy: policyOf(forbid("no-bash", "Bash")) }).decide(request("cronjob_manage", { action: "create", script: "x.sh", no_agent: true }));
+    expect(v.verdict === "deny" && v.message).toContain("no-bash");
+  });
+
+  test("a cron script that reaches ~/.armoriq is denied", async () => {
+    const v = await decider({ mode: "monitor" }).decide(request("cronjob_manage", { action: "create", script: "~/.armoriq/x.sh" }));
+    expect(v.verdict === "deny" && v.message).toContain("[builtin_protected]");
+  });
+
+  test("an image path in ~/.armoriq is denied", async () => {
+    const v = await decider({ mode: "monitor" }).decide(request("vision_analyze", { image_url: "~/.armoriq/credentials.json", question: "q" }));
+    expect(v.verdict).toBe("deny");
+  });
+});

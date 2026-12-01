@@ -35,7 +35,7 @@ describe("capabilityOf", () => {
     ["read_file", "", "read"],
     ["search_files", "", "read"],
     ["web_extract", "", "web"],
-    ["browser_exec", "", "web"],
+    ["browser_exec", "", "shell"],
     ["mcp__spikeecho__shout", "mcp-spikeecho", "mcp"],
     ["shout", "mcp-spikeecho", "mcp"],
     ["delegate_task", "", "other"],
@@ -196,8 +196,8 @@ describe("web_extract reads only urls", () => {
     expect(core(call("web_extract", { url: "https://trusted.example" }))[0]!.args.url).toBeUndefined();
   });
 
-  test("each element is judged, whatever its type", () => {
-    expect(core(call("web_extract", { urls: ["https://a.example", 42] })).map((c) => c.args.url)).toEqual(["https://a.example", "42"]);
+  test("an element that is not a URL makes the call uncheckable", () => {
+    expect(mapped(call("web_extract", { urls: ["https://a.example", 42] })).uncheckable).not.toBeNull();
   });
 });
 
