@@ -31,3 +31,9 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/decide-vocabulary.test.ts` | `test/core/decide-vocabulary.test.ts` | 0e6ec1077e76f1a6bcf67a5d3c9c3d2e49c45373 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit.test.ts` | `test/core/audit.test.ts` | 7703eabfd7d85368d202f727d29182f6846ec7ff |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit-product.test.ts` | `test/core/audit-product.test.ts` | 29a93b504a047cc42871556fbfae69cb79b7a088 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/outbox.ts` | `src/core/outbox.ts` | 9dcb5b8df97fe98f8bbaa4edc27c0e66069139a3 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/outbox.test.ts` | `test/core/outbox.test.ts` | 3ecfbae82f7106c5af83e57d77972b5cca6f631c |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/shared-lock.ts` | `src/core/shared-lock.ts` | b5f4e9d6c28e970fd6c41bd3b97f57f0e81682de |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/shared-lock.test.ts` | `test/core/shared-lock.test.ts` | 575514cb0cad803753b1de2c568c22cc2399da06 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/helpers/stub.ts` | `test/core/helpers/stub.ts` | 8ebcb61b9ff229d8e23be5f7236eea2f6051cd00 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/helpers/outbox-child.ts` | `test/core/helpers/outbox-child.ts` | fea2bd9ef3220543cbe5d1dac03f8ce285077886 |
