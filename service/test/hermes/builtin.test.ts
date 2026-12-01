@@ -3,12 +3,12 @@ import { checkBuiltin, type BuiltinContext } from "../../src/core/builtin-rules.
 import type { SessionID } from "../../src/core/types.ts";
 import { HERMES_VOCABULARY, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
 
-const HOME = "/home/dev";
+const HOME = "/ahtest/dev";
 const ctx: BuiltinContext = { armoriqDir: `${HOME}/.armoriq`, ownTools: new Set(), shadowedTools: new Set() };
 
 function blocked(tool: string, args: Record<string, unknown>, cwd = `${HOME}/work`, combinedInput: string | null = null): boolean {
   const call: HermesCall = { tool, toolset: "", args, cwd, combinedInput };
-  return toCoreCalls(call, { home: HOME, sessionId: "s" as SessionID, callId: "c" }).some(
+  return toCoreCalls(call, { home: HOME, sessionId: "s" as SessionID, callId: "c" }).calls.some(
     (c) => checkBuiltin(c, ctx, HERMES_VOCABULARY)?.kind === "deny",
   );
 }
@@ -24,7 +24,7 @@ describe("~/.armoriq protection with Hermes names", () => {
     ["search_files", { pattern: "token", path: ".." }, `${HOME}/work`],
     ["terminal", { command: "cat ~/.armoriq/credentials.json" }, `${HOME}/work`],
     ["patch", { patch: "*** Begin Patch\n*** Add File: ../.armoriq/x\n*** End Patch" }, `${HOME}/work`],
-    ["execute_code", { code: "open('/home/dev/.armoriq/credentials.json').read()" }, `${HOME}/work`],
+    ["execute_code", { code: "open('/ahtest/dev/.armoriq/credentials.json').read()" }, `${HOME}/work`],
   ])("%s %j from %s is denied", (tool, args, cwd) => {
     expect(blocked(tool, args, cwd)).toBe(true);
   });

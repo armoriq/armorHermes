@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { ProductConfig, ToolVocabulary } from "../core/product.ts";
 import type { Capability, SessionID, ToolCall } from "../core/types.ts";
@@ -10,6 +11,11 @@ export interface HermesCall {
   readonly args: Args;
   readonly cwd: string;
   readonly combinedInput: string | null;
+}
+
+export interface MappedCall {
+  readonly calls: ToolCall[];
+  readonly uncheckable: string | null;
 }
 
 export interface CallContext {
@@ -84,8 +90,8 @@ const CLAUDE_NAMES: ReadonlyMap<string, string> = new Map([
   ...BROWSER_TOOLS.map((t): [string, string] => [t, "Browser"]),
 ]);
 
-const V4A_FILE = /^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*(.+)$/gm;
-const V4A_MOVE = /^\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)$/gm;
+const V4A_FILE = /^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*([^\n]+)/;
+const V4A_MOVE = /^\*\*\*\s*Move\s+File:\s*([^\n]+?)\s*->\s*([^\n]+)/;
 const PATCH_PATHS = "patchPaths";
 
 export function capabilityOf(tool: string, toolset: string): Capability {
@@ -152,42 +158,68 @@ export const HERMES: ProductConfig = {
   tools: HERMES_VOCABULARY,
 };
 
-function resolvePath(raw: string, cwd: string, home: string): string {
-  const expanded = raw === "~" || raw.startsWith("~/") ? home + raw.slice(1) : raw;
-  return path.resolve(cwd, expanded);
+export function realResolve(absolute: string): string {
+  let head = absolute;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(head), ...tail);
+    } catch {
+      const parent = path.dirname(head);
+      if (parent === head) return absolute;
+      tail.unshift(path.basename(head));
+      head = parent;
+    }
+  }
+}
+
+function resolvePath(raw: string, cwd: string, home: string): string | null {
+  if (raw.startsWith("~") && raw !== "~" && !raw.startsWith("~/")) return null;
+  const expanded = raw.startsWith("~") ? home + raw.slice(1) : raw;
+  return realResolve(path.resolve(cwd, expanded));
 }
 
 function v4aPaths(patch: string): string[] {
   const out: string[] = [];
-  for (const m of patch.matchAll(V4A_FILE)) out.push(m[1]!.trim());
-  for (const m of patch.matchAll(V4A_MOVE)) out.push(m[1]!.trim(), m[2]!.trim());
+  for (const line of patch.split("\n").map((l) => l.replace(/\r$/, ""))) {
+    const move = V4A_MOVE.exec(line);
+    const single = move ? null : V4A_FILE.exec(line);
+    if (move) out.push(move[1]!.trim(), move[2]!.trim());
+    else if (single) out.push(single[1]!.trim());
+  }
   return out.filter(Boolean);
 }
 
-function hermesArgs(call: HermesCall, home: string): Record<string, unknown> {
-  const { [PATCH_PATHS]: _ignored, ...args } = call.args;
-  const resolve = (raw: string) => resolvePath(raw, call.cwd, home);
-  const out: Record<string, unknown> = { ...args };
-  if (typeof args.path === "string" && args.path.trim()) out.path = resolve(args.path);
-  if (call.tool === "search_files" && !(typeof args.path === "string" && args.path.trim())) out.path = call.cwd;
-  if (call.tool === "terminal" && typeof args.workdir === "string" && args.workdir.trim()) out.workdir = resolve(args.workdir);
+function hermesArgs(call: HermesCall, home: string): { args: Record<string, unknown>; uncheckable: string | null } {
+  const { [PATCH_PATHS]: _patchPaths, url: _url, ...rest } = call.args;
+  const args: Record<string, unknown> = call.tool === "web_extract" ? rest : { ...rest, ...(_url === undefined ? {} : { url: _url }) };
+  let uncheckable: string | null = null;
+  const resolve = (raw: string): string => {
+    const resolved = resolvePath(raw, call.cwd, home);
+    if (resolved === null) uncheckable ??= `${raw} names another user's home`;
+    return resolved ?? raw;
+  };
+  const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  if (hasText(args.path)) args.path = resolve(args.path);
+  if (call.tool === "search_files" && !hasText(call.args.path)) args.path = realResolve(call.cwd);
+  if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {
-    delete out.command;
-    if (call.combinedInput !== null) out.command = call.combinedInput;
+    delete args.command;
+    if (call.combinedInput !== null) args.command = call.combinedInput;
   }
   if (call.tool === "patch") {
-    const single = typeof out.path === "string" ? [out.path] : [];
-    const v4a = typeof args.patch === "string" ? v4aPaths(args.patch).map(resolve) : [];
-    out[PATCH_PATHS] = [...single, ...v4a];
+    const single = typeof args.path === "string" ? [args.path] : [];
+    const v4a = typeof call.args.patch === "string" ? v4aPaths(call.args.patch).map(resolve) : [];
+    args[PATCH_PATHS] = [...single, ...v4a];
   }
-  return out;
+  return { args, uncheckable };
 }
 
-export function toCoreCalls(call: HermesCall, ctx: CallContext): ToolCall[] {
+export function toCoreCalls(call: HermesCall, ctx: CallContext): MappedCall {
   const tool = call.tool.startsWith(MCP_PREFIX) ? call.tool.toLowerCase() : call.tool;
-  const args = hermesArgs(call, ctx.home);
+  const { args, uncheckable } = hermesArgs(call, ctx.home);
   const base = { sessionId: ctx.sessionId, callId: ctx.callId, tool };
-  const urls = call.tool === "web_extract" ? stringList(call.args.urls) : null;
-  if (urls && urls.length > 0) return urls.map((url) => ({ ...base, args: { ...args, url } }));
-  return [{ ...base, args }];
+  const urls = call.tool === "web_extract" && Array.isArray(call.args.urls) ? call.args.urls.map(String) : [];
+  const calls = urls.length > 0 ? urls.map((url) => ({ ...base, args: { ...args, url } })) : [{ ...base, args }];
+  return { calls, uncheckable };
 }

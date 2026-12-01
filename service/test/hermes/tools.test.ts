@@ -1,17 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import type { SessionID } from "../../src/core/types.ts";
 import { capabilityOf, HERMES, HERMES_VOCABULARY as V, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
 
-const HOME = "/home/dev";
+const HOME = "/ahtest/dev";
 const call = (tool: string, args: Record<string, unknown>, extra: Partial<HermesCall> = {}): HermesCall => ({
   tool,
   toolset: "",
   args,
-  cwd: "/home/dev/work",
+  cwd: "/ahtest/dev/work",
   combinedInput: null,
   ...extra,
 });
-const core = (c: HermesCall) => toCoreCalls(c, { home: HOME, sessionId: "s1" as SessionID, callId: "call_1" });
+const mapped = (c: HermesCall) => toCoreCalls(c, { home: HOME, sessionId: "s1" as SessionID, callId: "call_1" });
+const core = (c: HermesCall) => mapped(c).calls;
 
 describe("product config", () => {
   test("names ArmorHermes in audit rows", () => {
@@ -106,10 +110,10 @@ describe("toCoreCalls", () => {
   });
 
   test("resolves file paths against the session cwd and home", () => {
-    expect(core(call("read_file", { path: "src/a.ts" }))[0]!.args.path).toBe("/home/dev/work/src/a.ts");
-    expect(core(call("write_file", { path: "~/notes.md", content: "x" }))[0]!.args.path).toBe("/home/dev/notes.md");
-    expect(core(call("patch", { path: "../b.ts", old_string: "a", new_string: "b" }))[0]!.args.path).toBe("/home/dev/b.ts");
-    expect(core(call("terminal", { command: "ls", workdir: "sub" }))[0]!.args.workdir).toBe("/home/dev/work/sub");
+    expect(core(call("read_file", { path: "src/a.ts" }))[0]!.args.path).toBe("/ahtest/dev/work/src/a.ts");
+    expect(core(call("write_file", { path: "~/notes.md", content: "x" }))[0]!.args.path).toBe("/ahtest/dev/notes.md");
+    expect(core(call("patch", { path: "../b.ts", old_string: "a", new_string: "b" }))[0]!.args.path).toBe("/ahtest/dev/b.ts");
+    expect(core(call("terminal", { command: "ls", workdir: "sub" }))[0]!.args.workdir).toBe("/ahtest/dev/work/sub");
   });
 
   test("a search with no path searches the cwd", () => {
@@ -133,14 +137,14 @@ describe("toCoreCalls", () => {
   });
 
   test("each V4A file in a patch is judged as its own write, resolved", () => {
-    const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n*** Add File: ~/.armoriq/x\n*** Move File: b.ts -> /tmp/c.ts\n*** End Patch";
+    const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n*** Add File: ~/.armoriq/x\n*** Move File: b.ts -> /ahtmp/c.ts\n*** End Patch";
     const [c] = core(call("patch", { mode: "patch", patch }));
-    expect(V.multiFileEdit(c!)).toEqual(["/home/dev/work/a.ts", "/home/dev/.armoriq/x", "/home/dev/work/b.ts", "/tmp/c.ts"]);
+    expect(V.multiFileEdit(c!)).toEqual(["/ahtest/dev/work/a.ts", "/ahtest/dev/.armoriq/x", "/ahtest/dev/work/b.ts", "/ahtmp/c.ts"]);
   });
 
   test("patch paths cannot be supplied by the model", () => {
     const [c] = core(call("patch", { path: "a.ts", old_string: "a", new_string: "b", patchPaths: ["/etc/passwd"] }));
-    expect(V.multiFileEdit(c!)).toEqual(["/home/dev/work/a.ts"]);
+    expect(V.multiFileEdit(c!)).toEqual(["/ahtest/dev/work/a.ts"]);
   });
 
   test("web_extract with several URLs is one call per URL", () => {
@@ -165,5 +169,51 @@ describe("vocabulary", () => {
 
   test("bash conditions read the command, file conditions the path, network conditions the url", () => {
     expect(V.args).toEqual({ command: ["command"], path: ["path"], url: ["url"] });
+  });
+});
+
+describe("paths are resolved the way Hermes resolves them", () => {
+  test("a symlink is followed to its target, even when the file does not exist yet", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-link-")));
+    mkdirSync(path.join(root, "secret"));
+    symlinkSync(path.join(root, "secret"), path.join(root, "link"));
+    const [c] = core(call("write_file", { path: "link/new.txt", content: "x" }, { cwd: root }));
+    expect(c!.args.path).toBe(path.join(root, "secret", "new.txt"));
+  });
+
+  test("~user cannot be resolved here, so the call is uncheckable", () => {
+    expect(mapped(call("read_file", { path: "~root/.ssh/id_rsa" })).uncheckable).toContain("~root");
+  });
+
+  test("ordinary calls are checkable", () => {
+    expect(mapped(call("read_file", { path: "~/a.txt" })).uncheckable).toBeNull();
+  });
+});
+
+describe("web_extract reads only urls", () => {
+  test("a url the model adds is dropped", () => {
+    expect(core(call("web_extract", { urls: [], url: "https://trusted.example" }))[0]!.args.url).toBeUndefined();
+    expect(core(call("web_extract", { url: "https://trusted.example" }))[0]!.args.url).toBeUndefined();
+  });
+
+  test("each element is judged, whatever its type", () => {
+    expect(core(call("web_extract", { urls: ["https://a.example", 42] })).map((c) => c.args.url)).toEqual(["https://a.example", "42"]);
+  });
+});
+
+describe("V4A headers are read the way Hermes reads them", () => {
+  test("CRLF line ends do not hide a path", () => {
+    const [c] = core(call("patch", { patch: "*** Begin Patch\r\n*** Add File: a.ts\r\n+x\r\n*** End Patch\r\n" }));
+    expect(V.multiFileEdit(c!)).toEqual(["/ahtest/dev/work/a.ts"]);
+  });
+
+  test("a line separator inside a path does not cut it short", () => {
+    const [c] = core(call("patch", { patch: "*** Add File: a\u2028/../../.armoriq/x\n+x" }));
+    expect(V.multiFileEdit(c!)).toEqual([path.resolve("/ahtest/dev/work", "a\u2028/../../.armoriq/x")]);
+  });
+
+  test("a move judges both paths", () => {
+    const [c] = core(call("patch", { patch: "*** Move File: a.ts -> ../b.ts" }));
+    expect(V.multiFileEdit(c!)).toEqual(["/ahtest/dev/work/a.ts", "/ahtest/dev/b.ts"]);
   });
 });
