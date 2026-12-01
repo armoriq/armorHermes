@@ -70,8 +70,12 @@ class Client:
         except OSError as exc:
             raise DaemonUnavailable(f"reply key unusable ({exc})") from exc
         mac = reply.get("mac")
-        expected = hmac.new(key, f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
-        if not isinstance(mac, str) or not hmac.compare_digest(mac, expected):
+        try:
+            expected = hmac.new(key, f"{request_id}\n{text}".encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
+            signed = isinstance(mac, str) and hmac.compare_digest(mac.encode("utf-8", "surrogatepass"), expected.encode())
+        except (TypeError, ValueError) as exc:
+            raise DaemonUnavailable("reply is not signed by the service") from exc
+        if not signed:
             raise DaemonUnavailable("reply is not signed by the service")
         try:
             body = json.loads(text)
@@ -83,7 +87,7 @@ class Client:
 
 
 def _read_key(path: Path) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:

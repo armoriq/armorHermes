@@ -34,9 +34,9 @@ def test_monitor_modes_are_monitor():
 
 
 def test_service_down_falls_back_to_the_posture():
-    blocked = summary(Client(error=DaemonNotRunning("gone")), lambda: "enforce")
-    assert blocked["state"] == "down" and "changes are blocked" in blocked["label"]
-    watching = summary(Client(error=DaemonUnavailable("bad")), lambda: "monitor")
+    blocked = summary(Client(error=DaemonNotRunning("gone")), lambda: "enforce", DaemonNotRunning)
+    assert blocked["state"] == "down" and "not running, changes are blocked" in blocked["label"]
+    watching = summary(Client(error=DaemonNotRunning("gone")), lambda: "monitor", DaemonNotRunning)
     assert watching["state"] == "down" and "nothing is blocked" in watching["label"]
 
 
@@ -67,4 +67,21 @@ def test_plugin_api_loads_its_helpers_by_path_and_needs_fastapi(monkeypatch, tmp
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert calls == ["/status"]
-    assert module.status()["state"] in {"down", "block", "monitor", "unknown"}
+    seen = {}
+
+    class Client:
+        def __init__(self, socket_path, key_path, reply_timeout):
+            seen.update(socket=socket_path, key=key_path, timeout=reply_timeout)
+
+        def request(self, kind, body):
+            return {"text": "Mode: Block"}
+
+    monkeypatch.setattr(module._client, "Client", Client)
+    assert module.status()["state"] == "block"
+    state = tmp_path / ".armoriq" / "armorhermes"
+    assert seen == {"socket": state / "daemon.sock", "key": state / "daemon.key", "timeout": 3.0}
+
+
+def test_a_service_that_answers_badly_is_not_called_not_running():
+    out = summary(Client(error=DaemonUnavailable("reply is not signed by the service")), lambda: "enforce", DaemonNotRunning)
+    assert out["state"] == "down" and "not answering correctly" in out["label"]

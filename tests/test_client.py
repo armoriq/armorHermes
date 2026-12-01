@@ -253,3 +253,46 @@ def test_a_symlinked_key_is_refused(sock_path, tmp_path):
     link.symlink_to(real)
     with pytest.raises(DaemonUnavailable):
         ask(sock_path, lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), link)
+
+
+def signed_raw(request_id, text, key=KEY):
+    mac = hmac.new(bytes.fromhex(key), f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
+    return (json.dumps({"v": 1, "id": request_id, "body": text, "mac": mac}) + "\n").encode()
+
+
+@pytest.mark.parametrize("text", ["[1]", "not json", "null"])
+def test_a_signed_body_that_is_not_an_object_is_refused(sock_path, tmp_path, text):
+    key = write_key(tmp_path / "daemon.key")
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: signed_raw(r["id"], text), key)
+
+
+def test_a_mac_over_another_body_is_refused(sock_path, tmp_path):
+    key = write_key(tmp_path / "daemon.key")
+
+    def swapped(r):
+        good = json.loads(signed_raw(r["id"], json.dumps({"verdict": "allow"})))
+        return (json.dumps({**good, "body": json.dumps({"verdict": "deny", "message": "x"})}) + "\n").encode()
+
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, swapped, key)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        lambda r: {"v": 1, "id": r["id"], "body": "{}", "mac": "\u00e9" * 64},
+        lambda r: {"v": 1, "id": r["id"], "body": "\ud800", "mac": "00" * 32},
+    ],
+)
+def test_odd_mac_or_body_text_is_unavailable_not_a_crash(sock_path, tmp_path, frame):
+    key = write_key(tmp_path / "daemon.key")
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: (json.dumps(frame(r)) + "\n").encode(), key)
+
+
+def test_a_fifo_key_does_not_hang(sock_path, tmp_path):
+    key = tmp_path / "daemon.key"
+    os.mkfifo(key, 0o600)
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: signed_raw(r["id"], "{}"), key)
