@@ -19,6 +19,7 @@ from .notices import DIRECTIVE, Banner
 from .observe import Events
 from .posture import load_posture
 
+STARTUP_CWD = Path.cwd()
 LOG = logging.getLogger("armorhermes")
 VERSION = "0.1.0"
 DEFAULT_MANAGED_DIR = Path("/etc/hermes")
@@ -225,10 +226,14 @@ def _session_context(ctx: Any) -> dict:
         ("surface", ctx.session_surface),
         ("in_child", ctx.in_delegated_child),
         ("fork_origin", ctx.fork_origin),
-        ("workspace", ctx.session_cwd),
     ):
         try:
             context[key] = read()
         except Exception:
             context[key] = None
+    try:
+        workspace = ctx.session_cwd()
+    except Exception:
+        workspace = ""
+    context["workspace"] = workspace or str(STARTUP_CWD)
     return context

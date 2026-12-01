@@ -58,7 +58,7 @@ describe(`parity with ${fixture.armorClaude.repo}@${fixture.armorClaude.commit.s
       const want = expected(scenario.name, recorded.hermes, recorded.verdict);
       test(`${scenario.name}: ${recorded.hermes.tool} ${JSON.stringify(recorded.hermes.args).slice(0, 60)} → ${want}`, async () => {
         const ids = { session_id: "parity", conversation_id: "parity", task_id: "", turn_id: "", tool_call_id: "c" };
-        const v = await decide({ ...recorded.hermes, ids, cwd: fixture.workspace });
+        const v = await decide({ ...recorded.hermes, ids, cwd: fixture.workspace, workspace: fixture.workspace });
         expect(v.verdict).toBe(want);
       });
     }

@@ -149,7 +149,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   };
   const conversationOf = (body: Readonly<Record<string, unknown>>) => {
     const ids = isRecord(body.ids) ? body.ids : {};
-    return String(ids.conversation_id || ids.session_id || "");
+    return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
   };
 
   const intent = createIntentHandlers({
@@ -165,7 +165,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
 
   const handlers: Record<string, Handler> = {
-    decide: (body) => answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT),
+    decide: (body) => {
+      const ids = isRecord(body.ids) ? body.ids : {};
+      if (typeof ids.session_id === "string" && typeof ids.conversation_id === "string" && ids.conversation_id) sessions.link(ids.session_id, ids.conversation_id as SessionID);
+      return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
+    },
     ...intent,
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {

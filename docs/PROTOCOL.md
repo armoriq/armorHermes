@@ -53,7 +53,7 @@ Holds and `require_approval` rules are a `deny` whose message tells the model th
 
 How the service decides, in order:
 
-1. A malformed request (no tool, arguments not an object, no absolute `cwd`, no session id) is denied in every mode.
+1. A malformed request (no tool, arguments not an object, no absolute `cwd` or `workspace`, `ids` not an object) is denied in every mode. A missing `session_id` falls back to `conversation_id`, then `task_id`.
 2. While the backend forces fail-closed (401, 402, unreachable backend, unknown workspace mode, unloadable bundle), every call that is not a read is denied; reads go on.
 3. A call whose paths cannot be resolved the way Hermes resolves them (`~user`, a symlink loop) is denied in every mode.
 4. Each mapped call (one per `web_extract` URL) is judged by the decision core (`~/.armoriq` protection, v1 policy with every shell segment judged, plan and token), then the MCP server gate, then the v2 workspace bundle; the strictest result wins.
@@ -88,6 +88,8 @@ The plugin reads `~/.armoriq/armorhermes/posture.json`, which the daemon writes:
 | `signed_in: false` | allow | allow |
 | `mode: monitor` | allow | allow |
 | `mode: enforce`, unknown mode, unreadable, corrupt, symlink or wrong owner | **block** | allow |
+
+"Read call" above means the service is not running (no socket, or connection refused). When a socket answers but its reply is refused (wrong or missing MAC, missing or shared key, a timeout, a reply over 1 MiB, a request over 1 MiB), the service is there but cannot be trusted, so in every row that blocks non-read calls the plugin blocks reads too; in monitor rows everything still runs.
 
 The service writes `posture.json` at start and whenever sign-in or the workspace mode changes: `signed_in` is false only when no ArmorHermes login exists; `mode` is `monitor` when signed out, when the workspace is in Quiet or Show in chat, or when the service config forces monitor, and `enforce` otherwise (including after a 401, so a rejected key keeps blocking changes while the service is down).
 

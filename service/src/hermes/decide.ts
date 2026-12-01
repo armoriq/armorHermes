@@ -120,16 +120,17 @@ export function parseDecideRequest(raw: unknown): DecideRequest | string {
   if (typeof tool !== "string" || !tool) return "the request names no tool";
   if (!isRecord(args)) return "the tool arguments are not an object";
   if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return "the request has no absolute working directory";
-  if (!isRecord(ids) || !str(ids.session_id)) return "the request has no session id";
+  if (!isRecord(ids)) return "the request has no ids";
+  const workspace = raw.workspace;
+  if (typeof workspace !== "string" || !path.isAbsolute(workspace)) return "the request has no absolute workspace";
   const parsedIds: Ids = {
-    session_id: str(ids.session_id),
-    conversation_id: str(ids.conversation_id) || str(ids.session_id),
+    session_id: str(ids.session_id) || str(ids.conversation_id) || str(ids.task_id) || "unknown-session",
+    conversation_id: str(ids.conversation_id) || str(ids.session_id) || str(ids.task_id) || "unknown-session",
     task_id: str(ids.task_id),
     turn_id: str(ids.turn_id),
     tool_call_id: str(ids.tool_call_id),
   };
   const combinedInput = typeof raw.combined_input === "string" ? raw.combined_input : null;
-  const workspace = typeof raw.workspace === "string" && path.isAbsolute(raw.workspace) ? raw.workspace : cwd;
   return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, workspace, combinedInput };
 }
 

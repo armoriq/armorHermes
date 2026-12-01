@@ -258,3 +258,23 @@ def test_decide_context_carries_the_declared_workspace_apart_from_the_live_cwd(t
             return None
 
     assert _session_context(Ctx())["workspace"] == str(tmp_path / "workspace")
+
+
+def test_workspace_falls_back_to_the_directory_hermes_started_in(monkeypatch, tmp_path):
+    from armorhermes import runtime
+
+    class Ctx:
+        def session_cwd(self):
+            return ""
+
+        def session_surface(self):
+            return "cli"
+
+        def in_delegated_child(self):
+            return False
+
+        def fork_origin(self):
+            return None
+
+    monkeypatch.setattr(runtime, "STARTUP_CWD", tmp_path)
+    assert runtime._session_context(Ctx())["workspace"] == str(tmp_path)

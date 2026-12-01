@@ -37,7 +37,7 @@ def test_every_tool_is_namespaced_and_has_a_schema():
 
 def test_plan_schema_accepts_goal_steps_or_plan():
     schema = SPECS[0].schema["parameters"]
-    assert set(schema["properties"]) == {"goal", "steps", "plan"}
+    assert set(schema["properties"]) == {"goal", "steps", "plan", "reason"}
     step = schema["properties"]["steps"]["anyOf"][0]["items"]
     assert step["required"] == ["action"]
 

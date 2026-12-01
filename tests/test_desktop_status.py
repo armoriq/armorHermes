@@ -48,6 +48,7 @@ def test_a_reply_without_a_mode_line_is_unknown():
 def test_dashboard_manifest_declares_the_api_and_no_tab():
     manifest = json.loads((REPO / "armorhermes" / "dashboard" / "manifest.json").read_text())
     assert manifest["name"] == "armorhermes" and manifest["api"] == "plugin_api.py" and manifest["tab"]["hidden"] is True
+    assert (REPO / "armorhermes" / "dashboard" / manifest["entry"]).is_file()
 
 
 def test_plugin_api_loads_its_helpers_by_path_and_needs_fastapi(monkeypatch, tmp_path):

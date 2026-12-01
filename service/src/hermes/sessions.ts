@@ -11,12 +11,15 @@ export interface SessionStore {
   revisionsIn(id: SessionID, turn: string): number;
   noteRevision(id: SessionID, turn: string): void;
   advance(id: SessionID, stepIndex: number): void;
+  link(sessionId: string, conversationId: SessionID): void;
+  conversationOf(id: string): string;
 }
 
 const fresh = (id: SessionID): Session => ({ id, parentId: null, mode: "enforce", plan: null, token: null, stepCursor: 0, revisionsThisMessage: 0, currentMessageId: null });
 
 export function createSessionStore(): SessionStore {
   const sessions = new Map<SessionID, Session>();
+  const conversations = new Map<string, SessionID>();
   const get = (id: SessionID): Session => sessions.get(id) ?? fresh(id);
   const put = (session: Session): void => {
     sessions.delete(session.id);
@@ -32,6 +35,13 @@ export function createSessionStore(): SessionStore {
     setToken: (id, token) => put({ ...get(id), token }),
     clearPlan: (id) => put({ ...get(id), plan: null, token: null, stepCursor: 0 }),
     revisionsIn: (id, turn) => (get(id).currentMessageId === turn ? get(id).revisionsThisMessage : 0),
+    link(sessionId, conversationId) {
+      if (!sessionId || sessionId === conversationId) return;
+      conversations.delete(sessionId);
+      conversations.set(sessionId, conversationId);
+      if (conversations.size > MAX_SESSIONS) conversations.delete(conversations.keys().next().value!);
+    },
+    conversationOf: (id) => conversations.get(id) ?? id,
     advance(id, stepIndex) {
       const session = get(id);
       if (session.plan && stepIndex + 1 > session.stepCursor) put({ ...session, stepCursor: stepIndex + 1 });

@@ -197,7 +197,7 @@ describe("a registered plan reaches the decider", () => {
       log: memoryLog(),
       now: () => NOW,
     });
-    const call = (tool: string, args: Record<string, unknown>) => decide({ tool, toolset: "", args, ids: ids(), cwd: "/ahtest/dev/ws" });
+    const call = (tool: string, args: Record<string, unknown>) => decide({ tool, toolset: "", args, ids: ids(), cwd: "/ahtest/dev/ws", workspace: "/ahtest/dev/ws" });
     expect((await call("terminal", { command: "ls" })).verdict).toBe("deny");
     await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
     expect(await call("terminal", { command: "ls" })).toEqual({ verdict: "allow" });
@@ -224,5 +224,38 @@ describe("revoke review fixes (phase 2 review)", () => {
     expect((await s.handlers.trust_revoke({ args: { reason: "x" }, ids: ids() })).ok).toBe(false);
     release();
     await registering;
+  });
+});
+
+describe("plan step arguments (phase 2 review)", () => {
+  test("steps[].arguments from the Hermes tool schema become the step's inputs", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: { goal: "g", steps: [{ action: "terminal", arguments: { command: "ls" } }] }, ids: ids() });
+    expect(s.sessions.pair("c1" as SessionID).root.plan?.steps[0]?.params).toEqual({ command: "ls" });
+  });
+});
+
+describe("policy_read and revoke wording (phase 2 review)", () => {
+  test("reading one rule by id says it is not available yet and still gives the summary", async () => {
+    const out = await setup().handlers.policy_read({ args: { id: "no-rm" }, ids: ids() });
+    expect(out.ok).toBe(true);
+    expect(out.text).toContain("Policy: default (allow all).");
+    expect(out.text).toContain("no-rm");
+  });
+
+  test("revoke says delegated tokens go with it", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    expect((await s.handlers.trust_revoke({ args: { reason: "done" }, ids: ids() })).text).toContain("delegated");
+  });
+});
+
+describe("session to conversation (phase 2 review)", () => {
+  test("a session id seen with a conversation id finds that conversation's plan", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    s.sessions.link("s-rotated", "c1" as SessionID);
+    expect(s.sessions.conversationOf("s-rotated")).toBe("c1");
+    expect(s.sessions.conversationOf("unknown")).toBe("unknown");
   });
 });

@@ -66,6 +66,7 @@ const request = (tool: string, args: Record<string, unknown>, extra: Record<stri
   args,
   ids: { session_id: "s1", conversation_id: "c1", task_id: "t1", turn_id: "u1", tool_call_id: "call_1" },
   cwd: WS,
+  workspace: WS,
   ...extra,
 });
 
@@ -79,7 +80,8 @@ describe("request validation", () => {
     [{}],
     [{ ...request("terminal", { command: "ls" }), cwd: "relative" }],
     [{ ...request("terminal", { command: "ls" }), args: "ls" }],
-    [{ ...request("terminal", { command: "ls" }), ids: { session_id: "" } }],
+    [{ ...request("terminal", { command: "ls" }), workspace: undefined }],
+    [{ ...request("terminal", { command: "ls" }), workspace: "relative" }],
   ])("a malformed request is denied: %j", async (body) => {
     const v = await decider({ mode: "monitor" }).decide(body);
     expect(v.verdict).toBe("deny");
@@ -296,5 +298,14 @@ describe("the workspace boundary does not move with cd (phase 2 review)", () => 
     expect(moved.verdict).toBe("deny");
     const inside = await d.decide(request("write_file", { path: "a.ts", content: "x" }, { cwd: `${WS}/src`, workspace: WS }));
     expect(inside.verdict).toBe("allow");
+  });
+});
+
+describe("ids (phase 2 review)", () => {
+  test("a call with no session_id is decided under its conversation or task id", async () => {
+    const v = await decider({ mode: "monitor" }).decide({ ...request("terminal", { command: "ls" }), ids: { session_id: "", conversation_id: "c9", tool_call_id: "" } });
+    expect(v).toEqual({ verdict: "allow" });
+    const none = await decider({ mode: "monitor" }).decide({ ...request("terminal", { command: "ls" }), ids: {} });
+    expect(none).toEqual({ verdict: "allow" });
   });
 });

@@ -27,6 +27,33 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const fail = (text: string): Reply => ({ ok: false, text });
 
+function parsed(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+// The Hermes plan tool lets a step carry `arguments`; the decision core reads `metadata.inputs`.
+export function withStepArguments(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  const plan = parsed(raw.plan);
+  const base: Record<string, unknown> = isRecord(plan) ? { ...plan, ...raw } : { ...raw };
+  if (isRecord(plan)) delete base.plan;
+  const steps = parsed(base.steps);
+  if (!Array.isArray(steps)) return base;
+  return {
+    ...base,
+    steps: steps.map((step: unknown) => {
+      if (!isRecord(step) || !isRecord(step.arguments)) return step;
+      const metadata = isRecord(step.metadata) ? step.metadata : {};
+      return isRecord(metadata.inputs) ? step : { ...step, metadata: { ...metadata, inputs: step.arguments } };
+    }),
+  };
+}
+
 function idsOf(body: Readonly<Record<string, unknown>>): { conversation: SessionID; turn: string } | null {
   const ids = isRecord(body.ids) ? body.ids : null;
   const conversation = str(ids?.conversation_id) || str(ids?.session_id);
@@ -121,18 +148,19 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
     if (revising && sessions.revisionsIn(conversation, turn) >= MAX_REVISIONS_PER_TURN) {
       return fail(`Plan revision rejected: at most ${MAX_REVISIONS_PER_TURN} revisions are allowed per user message. Continue with the current plan or ask the user how to proceed.`);
     }
-    const parsed = parsePlan(raw, previous ? previous.revision + 1 : 1, turn, HERMES_VOCABULARY);
-    if (!parsed.ok) return fail(`Plan rejected: ${parsed.error}`);
-    const forbidden = forbiddenStep(parsed.plan, conversation);
+    const result = parsePlan(withStepArguments(raw), previous ? previous.revision + 1 : 1, turn, HERMES_VOCABULARY);
+    if (!result.ok) return fail(`Plan rejected: ${result.error}`);
+    const draft = result.plan;
+    const forbidden = forbiddenStep(draft, conversation);
     if (forbidden) return fail(forbidden);
     const login = deps.login();
     if (!login) {
-      sessions.setPlan(conversation, { ...parsed.plan, id: "" }, null);
-      return { ok: true, text: `Intent recorded locally: ${parsed.plan.steps.length} steps. ArmorIQ is not signed in, so calls are monitored, not enforced.` };
+      sessions.setPlan(conversation, { ...draft, id: "" }, null);
+      return { ok: true, text: `Intent recorded locally: ${draft.steps.length} steps. ArmorIQ is not signed in, so calls are monitored, not enforced.` };
     }
     registering.add(conversation);
     try {
-      return await mint(login, conversation, turn, parsed.plan, previous, revising, reason);
+      return await mint(login, conversation, turn, draft, previous, revising, reason);
     } finally {
       registering.delete(conversation);
     }
@@ -163,7 +191,7 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
         if (!r.ok) return fail(`Revoke failed: ArmorIQ did not confirm it (${r.reason}). The plan is still in effect.`);
       }
       sessions.clearPlan(ids.conversation);
-      return { ok: true, text: `Plan ${plan.id || "(local)"} revoked. Register a new plan with ${PLAN_TOOL} before making changes.` };
+      return { ok: true, text: `Plan ${plan.id || "(local)"} revoked, with any tokens delegated from it. Register a new plan with ${PLAN_TOOL} before making changes.` };
     },
     async trust_delegate(body) {
       const ids = idsOf(body);
@@ -183,6 +211,11 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
       if (!r.ok) return fail(`Delegate failed: ${r.reason}`);
       return { ok: true, text: `Delegated ${subtreePath} of plan ${plan.id}: subtree root ${r.value.subtreeRoot}, inclusion proof of ${r.value.inclusionProofLength} hashes${r.value.trustId ? `, trust id ${r.value.trustId}` : ""}.` };
     },
-    policy_read: async () => ({ ok: true, text: deps.describePolicy() }),
+    policy_read: async (body) => {
+      const args = isRecord(body.args) ? body.args : {};
+      const id = str(args.id).trim();
+      const note = id ? `\nReading one rule by id (${id}) comes with the ArmorHermes policy commands; this is the policy in force.` : "";
+      return { ok: true, text: `${deps.describePolicy()}${note}` };
+    },
   };
 }

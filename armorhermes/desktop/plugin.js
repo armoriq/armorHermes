@@ -7,7 +7,7 @@ const UNKNOWN = { state: 'unknown', label: 'ArmorIQ: status unavailable', detail
 const COLOR = {
   block: 'var(--ui-text-secondary)',
   monitor: 'var(--ui-text-tertiary)',
-  down: 'var(--ui-text-warning, #b45309)',
+  down: 'var(--ui-text-primary)',
   unknown: 'var(--ui-text-tertiary)'
 }
 

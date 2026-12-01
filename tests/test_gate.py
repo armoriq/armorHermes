@@ -378,3 +378,16 @@ def test_process_id_aliases_share_one_buffer(home):
 def test_handoff_data_is_not_stdin(home):
     seen = _combined_after(home, [{"action": "handoff", "session_id": "p", "data": "deploy the app"}])
     assert seen == [None]
+
+
+def test_an_ambiguous_process_prefix_is_blocked(home):
+    client = FakeClient({"verdict": "allow"})
+    gate = make_gate(home, client)
+    pre(gate, "process_manage", {"action": "write", "session_id": "4dae1", "data": "echo a"}, tool_call_id="a")
+    pre(gate, "process_manage", {"action": "write", "session_id": "4dae2", "data": "echo b"}, tool_call_id="b")
+    assert pre(gate, "process_manage", {"action": "write", "session_id": "4dae", "data": "x"}, tool_call_id="c")["action"] == "block"
+
+
+def test_an_unknown_action_with_data_is_treated_as_stdin(home):
+    seen = _combined_after(home, [{"action": " Write ", "session_id": "p", "data": "rm -r"}, {"action": "typo", "session_id": "p", "data": "f x\n"}])
+    assert seen == ["rm -r", "rm -rf x\n"]

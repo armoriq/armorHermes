@@ -59,6 +59,7 @@ SPECS = (
                     "anyOf": [PLAN, {"type": "string"}],
                     "description": "Alternative: the whole plan as an object or JSON string",
                 },
+                "reason": {"type": "string", "description": "Required when replacing a plan: why it changed"},
             },
         ),
     ),

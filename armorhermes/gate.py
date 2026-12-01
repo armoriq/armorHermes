@@ -24,7 +24,8 @@ CACHE_TTL_SECONDS = 10.0
 CACHE_MAX_ENTRIES = 2048
 PROCESS_BUFFER_CHARS = 4096
 PROCESS_SESSIONS_MAX = 256
-STDIN_ACTIONS = ("write", "submit")
+NOT_STDIN_ACTIONS = ("list", "poll", "log", "wait", "kill", "close", "handoff")
+AMBIGUOUS_PROCESS = "ArmorIQ blocked this call: the process id matches more than one process with pending input; use the full id."
 PROCESSES_PER_SESSION_MAX = 64
 
 DEFAULT_DENY = "ArmorIQ blocked this call by policy."
@@ -151,8 +152,8 @@ class Gate:
 
     def _process_input(self, tool_name: str, args: dict, ids: dict) -> PendingInput | str | None:
         data = args.get("data")
-        action = args.get("action")
-        if tool_name != "process_manage" or not isinstance(data, str) or action not in STDIN_ACTIONS:
+        action = str(args.get("action") or "").strip().lower()
+        if tool_name != "process_manage" or not isinstance(data, str) or action in NOT_STDIN_ACTIONS:
             return None
         process = _process_key(args.get("session_id"))
         text = data + "\n" if action == "submit" else data
@@ -161,7 +162,10 @@ class Gate:
             self._buffers[ids["session_id"]] = session
             while len(self._buffers) > PROCESS_SESSIONS_MAX:
                 self._buffers.popitem(last=False)
-            process = next((k for k in session if process and k and (k.startswith(process) or process.startswith(k))), process)
+            aliases = [k for k in session if process and k and (k.startswith(process) or process.startswith(k))]
+            if len(aliases) > 1:
+                return AMBIGUOUS_PROCESS
+            process = aliases[0] if aliases else process
             if process not in session and len(session) >= PROCESSES_PER_SESSION_MAX:
                 return TOO_MANY_PROCESSES
             combined = session.get(process, "") + text

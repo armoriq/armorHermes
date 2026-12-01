@@ -41,7 +41,7 @@ function ask(kind: string, body: Record<string, unknown> = {}): Promise<Record<s
 }
 
 const ids = { session_id: "s1", conversation_id: "c1", task_id: "t1", turn_id: "u1", tool_call_id: "call_1" };
-const decide = (tool: string, args: Record<string, unknown>) => ask("decide", { tool, toolset: "", capability: "", args, ids, cwd: dir });
+const decide = (tool: string, args: Record<string, unknown>) => ask("decide", { tool, toolset: "", capability: "", args, ids, cwd: dir, workspace: dir });
 
 describe("the service, signed out", () => {
   test("writes the posture and install files the plugin reads", () => {
