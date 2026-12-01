@@ -1,0 +1,78 @@
+# Plugin ↔ daemon protocol (v1)
+
+The Hermes plugin talks to the local ArmorIQ daemon over a unix socket. One request per connection: the plugin writes one JSON object and a newline, the daemon answers with one JSON object and a newline.
+
+Socket: `~/.armoriq/armorhermes/daemon.sock` (override with `ARMORHERMES_SOCKET`).
+
+## Transport rules (enforced by the plugin)
+
+- The socket must be a socket owned by the current user, in a directory owned by the current user that no other user can write. Otherwise the plugin treats the daemon as unavailable.
+- Where the OS supports it (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS), the peer must run as the current user.
+- Connect timeout 1.5 s. The whole reply must arrive within 10 s (a total deadline, not per read). Replies over 1 MiB are refused.
+- Phase 2 adds a reply MAC: the daemon signs each reply with a key in `~/.armoriq/armorhermes/daemon.key` (mode 0600) and the plugin refuses unsigned replies once that key exists.
+
+## Envelope
+
+Every request has `v` (always `1`), `id` (random hex) and `kind`. The plugin sets these three last, so a body field cannot replace them. A reply must carry the same `v` and `id`; anything else counts as "daemon unavailable".
+
+## Requests
+
+| `kind` | Sent when | Body | Reply |
+|---|---|---|---|
+| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, session context (`surface`, `in_child`, `fork_origin`) | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
+| `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
+| `policy_read` | Model calls `armoriq_policy_read` | `args` (`id` optional), `ids` | `ok`, `text` |
+| `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
+| `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
+| `trust_delegate` | Model calls `armoriq_trust_delegate` (also gated by `decide` first) | `args` (`delegatePublicKey`, `subtreePath`, `validitySeconds`), `ids` | `ok`, `text` |
+| `command` | The user runs `/armor <text>` (not `help`) | `text`, `ids` (`session_id`) | `text` (shown to the user only; empty is allowed) |
+| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner) |
+| `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted) | ignored |
+
+`ok: false` makes the tool return `{"error": text}` to the model. A reply with no `text` counts as the daemon being unavailable for tools.
+
+## `decide`
+
+`capability` is one of `shell`, `write`, `read`, `web`, `mcp`, `other`.
+
+Exempt (decided by the plugin, never sent): `armoriq_register_intent_plan` and `armoriq_policy_read` in toolset `armoriq`, and coordination tools (`todo_list`, `clarify`, `tool_search`, `tool_describe`). Every other tool, including other `armoriq_*` tools, is sent.
+
+Reply:
+
+| Field | Meaning |
+|---|---|
+| `verdict` | `allow` or `deny`. Anything else counts as "daemon unavailable" |
+| `message` | For `deny`: the text the model sees. Must be non-empty; the plugin substitutes a default if it is not |
+| `notice` | For `allow`: optional text shown to the user only (Show-in-chat mode) |
+
+Holds and `require_approval` rules are a `deny` whose message tells the model the call is waiting for approval. The plugin never uses the Hermes native approval prompt.
+
+The plugin caches one decision per `(session_id, tool_call_id, tool, args, cwd)` for 10 s so `pre_tool_call` and the `tool_execution` middleware share it. Calls with no `tool_call_id` (calls inside `execute_code`) are never cached, and decisions made while the daemon is unavailable are never cached.
+
+## Events
+
+`data` keeps only these fields (plus `session_id`, `conversation_id`, `task_id`, `turn_id`, `tool_call_id`, `api_request_id`, `platform`):
+
+| Event | Fields |
+|---|---|
+| `post_tool_call` | `tool_name`, `args`, `result`, `status`, `error_type`, `error_message`, `duration_ms` |
+| `post_api_request` | `model`, `provider`, `usage`, `api_duration`, `finish_reason`, `started_at`, `ended_at`, `response_model` |
+| `post_auxiliary_call` | `aux_task`, `model`, `provider`, `usage`, `api_duration` |
+| `subagent_start` / `subagent_stop` | `parent_session_id`, `child_session_id`, `role`, `goal` / `status`, `summary` |
+| `on_session_*` | `model`, `reason`, `completed`, `failed`, `interrupted`, `turn_exit_reason` |
+
+Strings are capped at 8000 characters and common secret shapes (`sk-…`, `ak_live_…`, GitHub and Slack tokens, AWS keys, bearer tokens) are replaced with `[redacted]`. Events the daemon does not accept are appended to `~/.armoriq/armorhermes/spool/events.jsonl` (owner-only, no symlinks, 5 MiB cap); the daemon drains it. At process exit, queued events go to the spool.
+
+## When the daemon does not answer
+
+The plugin reads `~/.armoriq/armorhermes/posture.json`, which the daemon writes: `{"mode": "monitor" | "enforce", "signed_in": true | false}`. The file must be a regular file owned by the current user (no symlinks).
+
+| Posture file | Non-read call | Read call |
+|---|---|---|
+| missing, and no `install.json` beside it (never set up) | allow | allow |
+| missing, but `install.json` exists | **block** | allow |
+| `signed_in: false` | allow | allow |
+| `mode: monitor` | allow | allow |
+| `mode: enforce`, unknown mode, unreadable, corrupt, symlink or wrong owner | **block** | allow |
+
+`install.json` is written by the installer and the daemon. The self-protection guard runs before the daemon is asked and blocks in every mode.
