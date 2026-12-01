@@ -1,10 +1,10 @@
 import { createHmac } from "node:crypto";
-import { chmodSync, unlinkSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { chmodSync, existsSync, unlinkSync } from "node:fs";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import type { Log } from "../core/types.ts";
 import type { Paths } from "../paths.ts";
-import { acquireInstanceLock } from "./lock.ts";
+import { acquireInstanceLock, breakLock } from "./lock.ts";
 import { ensurePrivateDir, loadOrCreateKey, writeInstallMarker } from "./state.ts";
 
 export const PROTOCOL_VERSION = 1;
@@ -82,11 +82,32 @@ function listen(socketPath: string, onConnection: (socket: Socket) => void): Pro
   });
 }
 
+const PROBE_MS = 1_000;
+
+function answers(socketPath: string): Promise<boolean> {
+  if (!existsSync(socketPath)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const sock = connect(socketPath);
+    const done = (ok: boolean) => {
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(PROBE_MS, () => done(false));
+    sock.once("connect", () => done(true));
+    sock.on("error", () => done(false));
+  });
+}
+
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const { paths, handlers, log } = options;
   ensurePrivateDir(paths.stateDir);
   ensurePrivateDir(path.dirname(paths.socket));
-  const lock = acquireInstanceLock(paths.lock);
+  let lock = acquireInstanceLock(paths.lock);
+  if (!lock && !(await answers(paths.socket))) {
+    log.warn("the instance lock names a live process but no service answers; taking the lock over", { lock: paths.lock });
+    breakLock(paths.lock);
+    lock = acquireInstanceLock(paths.lock);
+  }
   if (!lock) throw new AlreadyRunning(`another ArmorHermes service holds ${paths.lock}`);
   let server: Server;
   let key: Buffer;
