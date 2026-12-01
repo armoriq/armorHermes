@@ -3,7 +3,9 @@ import hmac
 import json
 import os
 import socket
+import tempfile
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -62,20 +64,23 @@ def envelope(request_id, body, key=None, mac=None):
     return (json.dumps(frame) + "\n").encode()
 
 
-def echo_reply(request):
-    return envelope(request["id"], {"verdict": "allow"})
-
-
 def write_key(path, text=KEY, mode=0o600):
     path.write_text(text)
     os.chmod(path, mode)
     return path
 
 
+KEY_PATH = write_key(Path(tempfile.mkdtemp()) / "daemon.key")
+
+
+def echo_reply(request):
+    return envelope(request["id"], {"verdict": "allow"}, key=KEY)
+
+
 def test_request_round_trip(sock_path):
     daemon = StubDaemon(sock_path, echo_reply)
     try:
-        response = Client(sock_path).request("decide", {"tool": "terminal"})
+        response = Client(sock_path, key_path=KEY_PATH).request("decide", {"tool": "terminal"})
     finally:
         daemon.close()
     assert response["verdict"] == "allow"
@@ -85,14 +90,14 @@ def test_request_round_trip(sock_path):
 
 def test_missing_socket_is_unavailable(tmp_path):
     with pytest.raises(DaemonUnavailable):
-        Client(tmp_path / "none.sock").request("decide", {})
+        Client(tmp_path / "none.sock", key_path=KEY_PATH).request("decide", {})
 
 
 def test_silent_daemon_times_out(sock_path):
     daemon = StubDaemon(sock_path, lambda request: None)
     try:
         with pytest.raises(DaemonUnavailable):
-            Client(sock_path, reply_timeout=0.2).request("decide", {})
+            Client(sock_path, key_path=KEY_PATH, reply_timeout=0.2).request("decide", {})
     finally:
         daemon.close()
 
@@ -117,7 +122,7 @@ def test_bad_replies_are_unavailable(sock_path, raw):
     daemon = StubDaemon(sock_path, reply)
     try:
         with pytest.raises(DaemonUnavailable):
-            Client(sock_path, reply_timeout=0.5).request("decide", {})
+            Client(sock_path, key_path=KEY_PATH, reply_timeout=0.5).request("decide", {})
     finally:
         daemon.close()
 
@@ -125,7 +130,7 @@ def test_bad_replies_are_unavailable(sock_path, raw):
 def test_body_cannot_override_envelope(sock_path):
     daemon = StubDaemon(sock_path, echo_reply)
     try:
-        Client(sock_path).request("decide", {"v": 9, "id": "x", "kind": "evil"})
+        Client(sock_path, key_path=KEY_PATH).request("decide", {"v": 9, "id": "x", "kind": "evil"})
     finally:
         daemon.close()
     sent = daemon.requests[0]
@@ -136,7 +141,7 @@ def test_regular_file_at_socket_path_is_unavailable(tmp_path):
     path = tmp_path / "d.sock"
     path.write_text("not a socket")
     with pytest.raises(DaemonUnavailable):
-        Client(path).request("decide", {})
+        Client(path, key_path=KEY_PATH).request("decide", {})
 
 
 def test_socket_in_a_world_writable_dir_is_unavailable(tmp_path_factory):
@@ -145,7 +150,7 @@ def test_socket_in_a_world_writable_dir_is_unavailable(tmp_path_factory):
     daemon = StubDaemon(directory / "d.sock", echo_reply)
     try:
         with pytest.raises(DaemonUnavailable):
-            Client(directory / "d.sock").request("decide", {})
+            Client(directory / "d.sock", key_path=KEY_PATH).request("decide", {})
     finally:
         daemon.close()
         directory.chmod(0o700)
@@ -178,7 +183,7 @@ def test_slow_drip_reply_hits_the_total_deadline(sock_path):
     try:
         start = time.monotonic()
         with pytest.raises(DaemonUnavailable):
-            Client(sock_path, reply_timeout=0.3).request("decide", {})
+            Client(sock_path, key_path=KEY_PATH, reply_timeout=0.3).request("decide", {})
         assert time.monotonic() - start < 0.6
     finally:
         daemon.close()
@@ -188,14 +193,14 @@ def test_missing_socket_is_reported_as_not_running(tmp_path):
     from armorhermes.client import DaemonNotRunning
 
     with pytest.raises(DaemonNotRunning):
-        Client(tmp_path / "none.sock").request("decide", {})
+        Client(tmp_path / "none.sock", key_path=KEY_PATH).request("decide", {})
 
 
 def test_oversized_request_is_refused(sock_path):
     daemon = StubDaemon(sock_path, echo_reply)
     try:
         with pytest.raises(DaemonUnavailable):
-            Client(sock_path).request("decide", {"args": {"data": "x" * (2 << 20)}})
+            Client(sock_path, key_path=KEY_PATH).request("decide", {"args": {"data": "x" * (2 << 20)}})
     finally:
         daemon.close()
 
@@ -213,8 +218,11 @@ def test_signed_reply_is_accepted(sock_path, tmp_path):
     assert ask(sock_path, lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), key) == {"verdict": "allow"}
 
 
-def test_unsigned_reply_is_accepted_only_while_there_is_no_key(sock_path, tmp_path):
-    assert ask(sock_path, echo_reply, tmp_path / "daemon.key") == {"verdict": "allow"}
+def test_with_no_key_every_reply_is_refused(sock_path, tmp_path):
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, echo_reply, tmp_path / "daemon.key")
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path.with_name("e.sock"), lambda r: envelope(r["id"], {"verdict": "allow"}, key=KEY), tmp_path / "daemon.key")
 
 
 @pytest.mark.parametrize(

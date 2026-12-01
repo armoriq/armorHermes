@@ -6,6 +6,8 @@ object: what the model saw for each tool call and what the stub daemon received.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -26,8 +28,12 @@ SCENARIO = sys.argv[3]
 
 
 class StubDaemon:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, key_file: Path) -> None:
         self.requests: list[dict] = []
+        self.key = os.urandom(32)
+        key_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key_file.write_text(self.key.hex())
+        key_file.chmod(0o600)
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(path))
         self.server.listen(16)
@@ -51,7 +57,9 @@ class StubDaemon:
                 data += chunk
             request = json.loads(data)
             self.requests.append(request)
-            reply = {"v": 1, "id": request["id"], "body": json.dumps(self.reply(request))}
+            body = json.dumps(self.reply(request))
+            mac = hmac.new(self.key, f"{request['id']}\n{body}".encode(), hashlib.sha256).hexdigest()
+            reply = {"v": 1, "id": request["id"], "body": body, "mac": mac}
             conn.sendall((json.dumps(reply) + "\n").encode())
 
     def reply(self, request: dict) -> dict:
@@ -103,7 +111,7 @@ def main() -> None:
         path.mkdir(parents=True)
     (home / "readme.txt").write_text("hello\n", encoding="utf-8")
     sock = root / "d.sock"
-    daemon = StubDaemon(sock) if SCENARIO == "daemon" else None
+    daemon = StubDaemon(sock, home / ".armoriq" / "armorhermes" / "daemon.key") if SCENARIO == "daemon" else None
     if SCENARIO == "enforce_no_daemon":
         state = home / ".armoriq" / "armorhermes"
         state.mkdir(parents=True)

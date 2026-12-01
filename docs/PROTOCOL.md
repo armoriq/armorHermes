@@ -9,7 +9,7 @@ Socket: `~/.armoriq/armorhermes/daemon.sock` (override with `ARMORHERMES_SOCKET`
 - The socket must be a socket owned by the current user, in a directory owned by the current user that no other user can write. Otherwise the plugin treats the daemon as unavailable.
 - Where the OS supports it (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS), the peer must run as the current user.
 - Connect timeout 1.5 s. The whole reply must arrive within 10 s (a total deadline, not per read). Replies over 1 MiB are refused.
-- Reply MAC: the service keeps a 32-byte key, hex-encoded, in `~/.armoriq/armorhermes/daemon.key` (a regular file owned by the user, mode 0600, never a symlink). It signs each reply, and the plugin refuses an unsigned or wrongly signed reply once the key exists. A key that other users can read makes the service unavailable to the plugin; the service replaces it at its next start.
+- Reply MAC: the service keeps a 32-byte key, hex-encoded, in `~/.armoriq/armorhermes/daemon.key` (a regular file owned by the user, mode 0600, never a symlink). The service creates the key before it listens and signs every reply. The plugin refuses any reply that is unsigned or wrongly signed, and treats a missing key as "daemon unavailable", so deleting the key cannot turn the check off. A key that other users can read makes the service unavailable to the plugin; the service replaces it at its next start.
 
 ## Envelope
 

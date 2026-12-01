@@ -32,9 +32,9 @@ class DaemonNotRunning(DaemonUnavailable):
 @dataclass(frozen=True)
 class Client:
     socket_path: Path
+    key_path: Path
     connect_timeout: float = 1.5
     reply_timeout: float = 10.0
-    key_path: Path | None = None
 
     def request(self, kind: str, body: dict) -> dict:
         request_id = uuid.uuid4().hex
@@ -66,14 +66,13 @@ class Client:
         if not isinstance(text, str):
             raise DaemonUnavailable("reply has no body")
         try:
-            key = _read_key(self.key_path) if self.key_path is not None else None
+            key = _read_key(self.key_path)
         except OSError as exc:
             raise DaemonUnavailable(f"reply key unusable ({exc})") from exc
-        if key is not None:
-            mac = reply.get("mac")
-            expected = hmac.new(key, f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
-            if not isinstance(mac, str) or not hmac.compare_digest(mac, expected):
-                raise DaemonUnavailable("reply is not signed by the service")
+        mac = reply.get("mac")
+        expected = hmac.new(key, f"{request_id}\n{text}".encode(), hashlib.sha256).hexdigest()
+        if not isinstance(mac, str) or not hmac.compare_digest(mac, expected):
+            raise DaemonUnavailable("reply is not signed by the service")
         try:
             body = json.loads(text)
         except ValueError as exc:
@@ -83,11 +82,8 @@ class Client:
         return body
 
 
-def _read_key(path: Path) -> bytes | None:
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return None
+def _read_key(path: Path) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
