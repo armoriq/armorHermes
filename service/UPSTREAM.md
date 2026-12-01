@@ -14,3 +14,10 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/sanitize.test.ts` | `test/core/sanitize.test.ts` | 342d06100769b4e95bd8746dc2ae121116f27e49 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/linear-regex.ts` | `src/core/linear-regex.ts` | 232e240c2aa8254755c15f1171988dc2b2e6d11f |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/linear-regex.test.ts` | `test/core/linear-regex.test.ts` | 440089a94ac1fcd7e4c399ddd33b44f345080b46 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/types.ts` | `src/core/types.ts` | 7df0cb6c89a1ef46d103969c427d050de984197e |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/product.ts` | `src/core/product.ts` | bf69cb5a4189e625f63347699019d941c93b4d9e |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/builtin-rules.ts` | `src/core/builtin-rules.ts` | 1d05d14ba6f54d520734b7dd84e38c6203471e78 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/intent.ts` | `src/core/intent.ts` | e265c0b03938af5833f5bae6b6cbc072982d9522 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/builtin-rules.test.ts` | `test/core/builtin-rules.test.ts` | 6c148aebdbc2e37a873cb58e42496e61cc5fb7ab |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/intent.test.ts` | `test/core/intent.test.ts` | 431f0741147ff2850fcc0081fa86bbce1c5f3fe2 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/products/opencode.ts` | `test/support/opencode.ts` | fb7db282951d36776f3fc2e3072db50d33247060 |
