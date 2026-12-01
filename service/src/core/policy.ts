@@ -378,17 +378,17 @@ function testPredicate(op: string, value: Json, where: string): ((actual: unknow
       return (actual) => actual === value;
     case "in":
     case "not_in":
-      return Array.isArray(value) ? (actual) => value.includes(actual) : () => false;
+      return Array.isArray(value) ? (actual) => value.includes(actual) : `${where}: ${op} needs a list`;
     case "matches":
     case "not_matches": {
-      if (typeof value !== "string") return () => false;
+      if (typeof value !== "string") return `${where}: ${op} needs a pattern string`;
       const compiled = compileLinearRegex(value);
       if (!compiled.ok) return `${where}: ${compiled.error}`;
       const re: LinearRegex = compiled.regex;
       return (actual) => re.test(String(actual));
     }
     case "starts_with":
-      return typeof value === "string" ? (actual) => String(actual).startsWith(value) : () => false;
+      return typeof value === "string" ? (actual) => String(actual).startsWith(value) : `${where}: starts_with needs a string`;
     case "within_workspace":
       return (actual) => typeof actual === "string" && !actual.startsWith("/") && !actual.includes("..");
     default:
@@ -527,6 +527,9 @@ function checkConditionNames(body: Obj): string | null {
 export function compilePolicy(raw: unknown, tools: ToolVocabulary): CompileResult {
   if (!isPlainObject(raw)) return { ok: false, error: "policy must be a JSON object" };
   const body = isPlainObject(raw.policy) ? raw.policy : raw;
+  if (body.schemaVersion !== undefined && typeof body.schemaVersion !== "string") {
+    return { ok: false, error: "schemaVersion must be a string" };
+  }
   if (typeof body.schemaVersion === "string" && body.schemaVersion !== POLICY_IR_VERSION) {
     return { ok: false, error: `unsupported schemaVersion ${body.schemaVersion}; expected ${POLICY_IR_VERSION}` };
   }

@@ -103,6 +103,7 @@ export function createMcpGate(options: McpGateOptions): McpGate {
         route = "/mcp/my-servers";
         res = await backendRequest(access, { method: "GET", path: route, ...request });
       }
+      if (options.access()?.login.apiKey !== access.login.apiKey) return { kind: "skipped", reason: "login changed" };
       if (!res.ok) {
         log.warn("MCP registry sync failed", { reason: res.reason });
         return { kind: "failed", reason: res.reason };

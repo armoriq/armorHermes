@@ -175,7 +175,11 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       log.warn("org policy pull failed; keeping the current policy", { reason: res.reason });
       return { kind: "failed", reason: res.reason };
     }
-    const body = isRecord(res.data) ? res.data : {};
+    if (!isRecord(res.data) || !("policy" in res.data)) {
+      log.warn("org policy pull returned no policy field; keeping the current policy");
+      return { kind: "failed", reason: "the backend answer has no policy field" };
+    }
+    const body = res.data;
     options.onOrgMode?.({ mode: body.enforcementMode === "shadow" ? "shadow" : "enforce", notices: body.monitorNotices === true });
     const version = typeof body.version === "number" ? body.version : 0;
     // conmap-auto returns policy:null until an admin confirms one; the local policy then applies.
