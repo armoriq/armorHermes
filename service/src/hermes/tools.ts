@@ -11,6 +11,8 @@ export interface HermesCall {
   readonly args: Args;
   readonly cwd: string;
   readonly combinedInput: string | null;
+  readonly workspace?: string;
+  readonly hermesHome?: string | null;
 }
 
 export interface MappedCall {
@@ -271,13 +273,33 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
     if (resolved === null) uncheckable ??= `${raw} cannot be resolved (another user's home or a symlink loop)`;
     return resolved ?? raw;
   };
+  const readAt = (raw: string): void => {
+    const bases = raw.startsWith("~") || path.isAbsolute(raw) ? [call.cwd] : [...new Set([call.cwd, call.workspace ?? call.cwd])];
+    for (const base of bases) {
+      const resolved = resolvePath(raw, base, home);
+      if (resolved === null) uncheckable ??= `${raw} cannot be resolved (another user's home or a symlink loop)`;
+      else extras.push({ tool: "read_file", args: { path: resolved } });
+    }
+  };
   const target = (value: unknown): void => {
-    if (!hasText(value) || value.startsWith("data:")) return;
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value.trim())) {
-      const url = urlOf(value);
+    if (!hasText(value)) return;
+    const text = value.trim();
+    if (text.startsWith("data:")) return;
+    if (/^file:\/\//i.test(text)) {
+      try {
+        readAt(decodeURIComponent(new URL(text).pathname));
+      } catch {
+        uncheckable ??= `${text} is not a file URL ArmorIQ can check`;
+      }
+    } else if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) {
+      const url = urlOf(text);
       if (url) extras.push({ tool: "web_extract", args: { url } });
-      else uncheckable ??= `${value} is not a URL ArmorIQ can check`;
-    } else extras.push({ tool: "read_file", args: { path: resolve(value) } });
+      else uncheckable ??= `${text} is not a URL ArmorIQ can check`;
+    } else readAt(text);
+  };
+  const targets = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(target);
+    else target(value);
   };
   if (hasText(args.path)) args.path = resolve(args.path);
   if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
@@ -295,15 +317,23 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   }
   if (call.tool === "cronjob_manage") {
     const workdir = hasText(call.args.workdir) ? { workdir: resolve(call.args.workdir) } : {};
-    for (const script of [call.args.script, call.args.monitor]) {
+    for (const script of [call.args.script, call.args.monitor, call.args.monitor_script, call.args.monitor_url]) {
       if (!hasText(script)) continue;
-      if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(script.trim())) target(script);
-      else extras.push({ tool: "terminal", args: { command: `${/\.py$/i.test(script) ? "python3" : "bash"} ${script.trim()}`, ...workdir } });
+      const text = script.trim();
+      if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(text)) {
+        target(text);
+        continue;
+      }
+      const file = call.hermesHome ? path.join(call.hermesHome, "scripts", text) : resolve(text);
+      extras.push({ tool: "terminal", args: { command: `${/\.(sh|bash)$/i.test(text) ? "bash" : "python3"} ${file}`, ...workdir } });
     }
   }
   if (call.tool === "vision_analyze") target(call.args.image_url);
   if (call.tool === "video_analyze") target(call.args.video_url);
-  if (call.tool === "delegate_task" && Array.isArray(call.args.images)) for (const image of call.args.images) target(image);
+  if (call.tool === "delegate_task") {
+    targets(call.args.images);
+    if (Array.isArray(call.args.tasks)) for (const task of call.args.tasks) if (isRecord(task)) targets(task.images);
+  }
   return { args, extras, uncheckable };
 }
 

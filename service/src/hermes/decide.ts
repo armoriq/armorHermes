@@ -50,6 +50,7 @@ export interface DecideRequest {
   readonly ids: Ids;
   readonly cwd: string;
   readonly workspace: string;
+  readonly hermesHome: string | null;
   readonly combinedInput: string | null;
 }
 
@@ -148,7 +149,8 @@ export function parseDecideRequest(raw: unknown): DecideRequest | string {
     tool_call_id: str(ids.tool_call_id),
   };
   const combinedInput = typeof raw.combined_input === "string" ? raw.combined_input : null;
-  return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, workspace, combinedInput };
+  const hermesHome = typeof raw.hermes_home === "string" && path.isAbsolute(raw.hermes_home) ? raw.hermes_home : null;
+  return { tool, toolset: str(toolset), args, ids: parsedIds, cwd, workspace, hermesHome, combinedInput };
 }
 
 export function denyMessage(decision: HermesDecision): string | null {
@@ -230,7 +232,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
 
   const judgeAll = (req: DecideRequest, capability: Capability, mode: Mode, now: number): Judged => {
     const sessionId = req.ids.conversation_id as SessionID;
-    const mapped = toCoreCalls({ tool: req.tool, toolset: req.toolset, args: req.args, cwd: req.cwd, combinedInput: req.combinedInput }, { home, sessionId, callId: req.ids.tool_call_id || `${sessionId}:${now}` });
+    const mapped = toCoreCalls({ tool: req.tool, toolset: req.toolset, args: req.args, cwd: req.cwd, workspace: req.workspace, hermesHome: req.hermesHome, combinedInput: req.combinedInput }, { home, sessionId, callId: req.ids.tool_call_id || `${sessionId}:${now}` });
     if (mapped.uncheckable) {
       return { decision: { kind: "deny", code: "uncheckable", reason: `this call cannot be checked: ${mapped.uncheckable}`, ruleId: null }, attribution: BUILTIN("builtin:uncheckable") };
     }

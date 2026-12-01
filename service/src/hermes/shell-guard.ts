@@ -11,6 +11,15 @@ export interface ShellGuardContext {
   readonly dir: string;
 }
 
+function nestedBraces(word: string): boolean {
+  let depth = 0;
+  for (const c of word) {
+    if (c === "{" && ++depth > 1) return true;
+    if (c === "}") depth = Math.max(0, depth - 1);
+  }
+  return false;
+}
+
 function expandBraces(word: string, out: string[] = []): string[] {
   if (out.length >= MAX_BRACE_WORDS) return out;
   const open = word.indexOf("{");
@@ -62,8 +71,10 @@ export function shellNamesDir(command: string, ctx: ShellGuardContext): boolean 
   if (!parsed.ok) return false;
   for (const segment of parsed.segments) {
     for (const word of [...segment.argv, ...segment.redirects]) {
-      if (word.includes("{") && /armoriq/i.test(word)) return true;
-      for (const expanded of expandBraces(expandHome(word, ctx.home))) {
+      if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word))) return true;
+      const expansions = expandBraces(expandHome(word, ctx.home));
+      if (expansions.length >= MAX_BRACE_WORDS) return true;
+      for (const expanded of expansions) {
         const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : segment.cwd ? path.join(segment.cwd, expanded) : null;
         if (absolute !== null && reaches(absolute, ctx.dir)) return true;
       }

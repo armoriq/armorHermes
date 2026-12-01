@@ -144,5 +144,5 @@ test("two identical held calls at once share one approval check (phase 2 review,
   const [a, b] = await Promise.all([resolve(held()), resolve(held())]);
   expect(checks).toBe(1);
   expect(a.kind).toBe("allow");
-  expect(b.kind).toBe("allow");
+  expect(b).toMatchObject({ kind: "hold", reason: expect.stringContaining("used by a parallel call") });
 });

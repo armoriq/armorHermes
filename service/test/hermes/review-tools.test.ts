@@ -67,7 +67,7 @@ describe("tools that run code or reach files indirectly (phase 2 review)", () =>
   test("a cron job with a script is also judged as running that script", () => {
     const calls = map("cronjob_manage", { action: "create", script: "nightly.sh", no_agent: true, schedule: "@daily" }).calls;
     expect(calls.map((c) => c.tool)).toEqual(["cronjob_manage", "terminal"]);
-    expect(calls[1]!.args.command).toBe("bash nightly.sh");
+    expect(calls[1]!.args.command).toBe(`bash ${WS}/nightly.sh`);
   });
 
   test("a cron monitor URL is judged as a fetch", () => {

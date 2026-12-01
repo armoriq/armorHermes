@@ -417,6 +417,13 @@ function joinContinuations(command: string): string {
       i++;
       continue;
     }
+    if (c === "$" && command[i + 1] === "'" && quote === null) {
+      const end = ansiCEnd(command, i + 2);
+      if (end < 0) return command;
+      out += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     if (c === "'" && quote === null) quote = "'";
     else if (c === '"') quote = quote === '"' ? null : '"';
     out += c;

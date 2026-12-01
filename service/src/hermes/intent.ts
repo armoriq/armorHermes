@@ -56,7 +56,7 @@ export function withStepArguments(raw: unknown): unknown {
 
 function idsOf(body: Readonly<Record<string, unknown>>): { conversation: SessionID; turn: string } | null {
   const ids = isRecord(body.ids) ? body.ids : null;
-  const conversation = str(ids?.conversation_id) || str(ids?.session_id);
+  const conversation = str(ids?.conversation_id) || str(ids?.session_id) || str(ids?.task_id);
   return conversation ? { conversation: conversation as SessionID, turn: str(ids?.turn_id) || "turn" } : null;
 }
 

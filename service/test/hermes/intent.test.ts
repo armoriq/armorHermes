@@ -259,3 +259,12 @@ describe("session to conversation (phase 2 review)", () => {
     expect(s.sessions.conversationOf("unknown")).toBe("unknown");
   });
 });
+
+describe("ids fall back to task_id (phase 2 review, round 2)", () => {
+  test("a plan registered with only a task id is kept under it", async () => {
+    const s = setup();
+    const out = await s.handlers.register_plan({ args: plan(["Bash"]), ids: { session_id: "", conversation_id: "", task_id: "t-9" } });
+    expect(out.ok).toBe(true);
+    expect(s.sessions.pair("t-9" as SessionID).root.plan).not.toBeNull();
+  });
+});

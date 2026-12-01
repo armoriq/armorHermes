@@ -7,7 +7,9 @@ import { HERMES_VOCABULARY as V, toCoreCalls } from "../../src/hermes/tools.ts";
 
 const DIR = "/ahp/dev/.armoriq";
 const names = (command: string) => shellNamesDir(command, { cwd: "/ahp/dev/ws", home: "/ahp/dev", dir: DIR });
-const map = (tool: string, args: Record<string, unknown>) => toCoreCalls({ tool, toolset: "", args, cwd: "/ahtest/ws", combinedInput: null }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
+const map = (tool: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  toCoreCalls({ tool, toolset: "", args, cwd: "/ahtest/ws", workspace: "/ahtest/proj", combinedInput: null, hermesHome: "/ahtest/.hermes", ...extra }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
+const reads = (m: ReturnType<typeof map>) => m.calls.filter((c) => c.tool === "read_file").map((c) => c.args.path);
 
 describe("phase 2 review, round 2", () => {
   test("a glob with an invalid range never throws, and later words are still checked", () => {
@@ -45,5 +47,38 @@ describe("phase 2 review, round 2", () => {
     const a = req({});
     const b = req({});
     expect(typeof a !== "string" && typeof b !== "string" && a.ids.conversation_id !== b.ids.conversation_id).toBe(true);
+  });
+});
+
+describe("media and cron inputs read like Hermes (phase 2 review, round 2)", () => {
+  test("delegate_task images inside tasks[] and as one string are judged", () => {
+    expect(reads(map("delegate_task", { tasks: [{ goal: "g", images: ["~/.armoriq/credentials.json"] }, { goal: "h", images: "b.png" }] }))).toEqual(["/ahtest/.armoriq/credentials.json", "/ahtest/ws/b.png", "/ahtest/proj/b.png"]);
+    expect(reads(map("delegate_task", { tasks: [{ goal: "g" }], images: " /ahtmp/x.png" }))).toEqual(["/ahtmp/x.png"]);
+  });
+
+  test("media paths are trimmed, file:// is a path, relative is judged against cwd and workspace", () => {
+    expect(reads(map("vision_analyze", { image_url: " ~/.armoriq/k" }))).toEqual(["/ahtest/.armoriq/k"]);
+    expect(reads(map("vision_analyze", { image_url: "file:///ahtmp/a.png" }))).toEqual(["/ahtmp/a.png"]);
+    expect(map("vision_analyze", { image_url: "file:///ahtmp/a.png" }).uncheckable).toBeNull();
+    expect(reads(map("video_analyze", { video_url: "clip.mp4" }))).toEqual(["/ahtest/ws/clip.mp4", "/ahtest/proj/clip.mp4"]);
+  });
+
+  test("cron scripts live under HERMES_HOME/scripts and run with bash or python like Hermes", () => {
+    const shell = (args: Record<string, unknown>) => map("cronjob_manage", args).calls.filter((c) => c.tool === "terminal").map((c) => c.args.command);
+    expect(shell({ action: "create", script: "nightly.sh" })).toEqual(["bash /ahtest/.hermes/scripts/nightly.sh"]);
+    expect(shell({ action: "create", script: "job.js" })).toEqual(["python3 /ahtest/.hermes/scripts/job.js"]);
+    expect(shell({ action: "create", monitor_script: "watch.bash" })).toEqual(["bash /ahtest/.hermes/scripts/watch.bash"]);
+    expect(map("cronjob_manage", { action: "create", monitor_url: "https://w.example/" }).calls.map((c) => c.args.url)).toContain("https://w.example/");
+  });
+});
+
+describe("automated review of round 2", () => {
+  test("$'...' quoting with an escaped quote does not confuse the continuation join", () => {
+    expect(names("echo $'it\\'s'; cat ~/.armo\\\nriq/x")).toBe(true);
+  });
+
+  test("braces nested too deep to expand fail closed", () => {
+    expect(names("cat ~/.{{arm,b},c}oriq/x")).toBe(true);
+    expect(names("echo {a,b}")).toBe(false);
   });
 });

@@ -94,7 +94,13 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
   return (held) => {
     const key = JSON.stringify([held.conversationId, held.tool, held.mcp, held.args, held.ruleId]);
     const pending = resolving.get(key);
-    if (pending) return pending;
+    if (pending) {
+      return pending.then((decision): HermesDecision =>
+        decision.kind === "allow"
+          ? { kind: "hold", ruleId: held.ruleId, reason: `${held.reason}; the approval was used by a parallel call, so this one needs its own approval` }
+          : decision,
+      );
+    }
     const work = resolveOnce(held).finally(() => resolving.delete(key));
     resolving.set(key, work);
     return work;
