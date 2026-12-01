@@ -42,3 +42,11 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell.test.ts` | `test/adapter/shell.test.ts` | aa58046643706e62263786c53ce396ea81a95c27 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell-policy.test.ts` | `test/adapter/shell-policy.test.ts` | 5b51b629350c14a38dfcdab1ab2438f63f302a2c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell-lexer-parity.test.ts` | `test/adapter/shell-lexer-parity.test.ts` | fac89a32a94484ba622de7108e95c24673c4f6cd |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/policy-v2.ts` | `src/adapter/policy-v2.ts` | fbf2db0d543f09bee017e694ad9ff559ad44de8d |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/backend-http.ts` | `src/adapter/backend-http.ts` | 50bf975893add44640a3a9563b57c5d1266dfe03 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/v2-call.ts (fileFacts, fileReadings, shellFileFacts, v2CallOf)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/policy-v2.test.ts` | `test/adapter/policy-v2.test.ts` | 351f0ea44ea773f0673a744c8bc63df2f20d3d55 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/backend-http.test.ts` | `test/adapter/backend-http.test.ts` | 3de853a81e18b0869892971f726611d7e358c2d5 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/backend.ts` | `test/adapter/support/backend.ts` | 5390d5cdeb46a067f0f483906e4f4eda516054d8 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/log.ts` | `test/adapter/support/log.ts` | 5fed476aa0baa80f61adb1e4d49e6dea2db8edf6 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/v2.ts` | `test/adapter/support/v2.ts` | fdbaf092da0198bec83e1450a89a38c7b71c376b |
