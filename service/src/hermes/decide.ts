@@ -6,6 +6,7 @@ import { segmentedPolicy } from "../adapter/shell-policy.ts";
 import type { BuiltinContext } from "../core/builtin-rules.ts";
 import { decide } from "../core/decide.ts";
 import type { Capability, Decision, Log, Mode, Session, SessionID, ToolCall } from "../core/types.ts";
+import { shellNamesDir } from "./shell-guard.ts";
 import { capabilityOf, HERMES_VOCABULARY, realResolve, toCoreCalls } from "./tools.ts";
 import { v2CallOf } from "./v2-call.ts";
 
@@ -211,6 +212,14 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     const mapped = toCoreCalls({ tool: req.tool, toolset: req.toolset, args: req.args, cwd: req.cwd, combinedInput: req.combinedInput }, { home, sessionId, callId: req.ids.tool_call_id || `${sessionId}:${now}` });
     if (mapped.uncheckable) {
       return { decision: { kind: "deny", code: "uncheckable", reason: `this call cannot be checked: ${mapped.uncheckable}`, ruleId: null }, attribution: BUILTIN("builtin:uncheckable") };
+    }
+    for (const call of capability === "shell" ? mapped.calls : []) {
+      const command = call.args.command;
+      const cwd = typeof call.args.workdir === "string" ? call.args.workdir : req.cwd;
+      if (typeof command === "string" && shellNamesDir(command, { cwd, home, dir: armoriqDir })) {
+        const reason = `the command reaches the ArmorIQ directory (${armoriqDir})`;
+        return { decision: { kind: "deny", code: "builtin_protected", reason, ruleId: "builtin:armoriq_dir" }, attribution: BUILTIN("builtin:armoriq_dir") };
+      }
     }
     const server = capability === "mcp" ? (req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "") : null;
     let worst: Judged | null = null;

@@ -246,3 +246,16 @@ describe("v2 holds", () => {
     expect(seen[0]?.mcp).toEqual({ server: "spike-echo", tool: "shout" });
   });
 });
+
+describe("shell words that reach ~/.armoriq (phase 2 review)", () => {
+  test.each([["cat ~/.arm?riq/credentials.json"], ["cd ~ && cat .arm*/x"]])("%s is denied in every mode", async (command) => {
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: true, notices: false } });
+    const v = await d.decide(request("terminal", { command }));
+    expect(v.verdict === "deny" && v.message).toContain("[builtin_protected]");
+  });
+
+  test("process input that completes such a command is denied", async () => {
+    const v = await decider({ mode: "monitor" }).decide(request("process_manage", { action: "write", data: "\n" }, { combined_input: "cat ~/.arm*/x\n" }));
+    expect(v.verdict).toBe("deny");
+  });
+});
