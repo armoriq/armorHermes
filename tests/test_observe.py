@@ -1,0 +1,186 @@
+import json
+import stat
+
+import pytest
+
+from armorhermes.client import DaemonUnavailable
+from armorhermes.observe import Events
+
+
+class FakeClient:
+    def __init__(self, error=None):
+        self.error = error
+        self.calls = []
+
+    def request(self, kind, body):
+        self.calls.append((kind, body))
+        if self.error:
+            raise self.error
+        return {"ok": True}
+
+
+def test_process_sends_the_event(tmp_path):
+    client = FakeClient()
+    events = Events(client=client, spool_path=tmp_path / "spool" / "events.jsonl")
+    events.process({"event": "post_tool_call", "data": {"tool_name": "terminal"}})
+    assert client.calls == [("event", {"event": "post_tool_call", "data": {"tool_name": "terminal"}})]
+
+
+def test_unsent_events_go_to_an_owner_only_spool(tmp_path):
+    spool = tmp_path / "spool" / "events.jsonl"
+    tmp_path.chmod(0o700)
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool)
+    events.process({"event": "post_tool_call", "data": {"tool_name": "terminal"}})
+    assert json.loads(spool.read_text())["event"] == "post_tool_call"
+    assert stat.S_IMODE(spool.stat().st_mode) == 0o600
+    assert stat.S_IMODE(spool.parent.stat().st_mode) == 0o700
+
+
+def test_spool_is_capped(tmp_path):
+    spool = tmp_path / "events.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, max_spool_bytes=300)
+    for i in range(20):
+        events.process({"event": "e", "data": {"i": i}})
+    assert spool.stat().st_size <= 300
+
+
+def test_hook_adapter_queues_and_trims(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(tool_name="terminal", result="x" * 20000, args={"command": "ls"})
+    item = events.queue.get_nowait()
+    assert item["event"] == "post_tool_call"
+    assert len(item["data"]["result"]) < 9000
+    assert item["data"]["args"] == {"command": "ls"}
+
+
+def test_full_queue_drops_without_blocking(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False, max_queue=2)
+    for _ in range(5):
+        events.emit("e", {})
+    assert events.queue.qsize() == 2
+    assert events.dropped == 3
+
+
+def test_worker_delivers_in_background(tmp_path):
+    client = FakeClient()
+    events = Events(client=client, spool_path=tmp_path / "s.jsonl")
+    events.emit("on_session_end", {"session_id": "s1"})
+    events.queue.join()
+    assert client.calls[0][1]["event"] == "on_session_end"
+
+
+def test_unserializable_data_is_stringified(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "e", "data": {"obj": object()}})
+    assert "object" in json.loads(spool.read_text())["data"]["obj"]
+
+
+def test_hook_payloads_are_reduced_to_known_fields(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_api_request")(
+        session_id="s", model="m", usage={"input_tokens": 1}, response=object(), assistant_message="secret reasoning"
+    )
+    data = events.queue.get_nowait()["data"]
+    assert data["usage"] == {"input_tokens": 1} and data["model"] == "m"
+    assert "response" not in data and "assistant_message" not in data
+
+
+def test_secrets_are_redacted(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(
+        tool_name="terminal", result="OPENAI_API_KEY=sk-live-AAAA1111BBBB2222 token ak_live_abcdef123456", args={}
+    )
+    text = json.dumps(events.queue.get_nowait())
+    assert "sk-live-AAAA1111BBBB2222" not in text and "ak_live_abcdef123456" not in text
+    assert "[redacted]" in text
+
+
+def test_cyclic_and_deep_data_never_raises(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    cyclic = {}
+    cyclic["self"] = cyclic
+    deep = current = {}
+    for _ in range(3000):
+        current["n"] = {}
+        current = current["n"]
+    events.hook("post_tool_call")(tool_name="t", args=cyclic, result=deep)
+    assert events.queue.qsize() == 1
+
+
+def test_flush_spools_queued_events(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(), spool_path=spool, start_worker=False)
+    events.emit("on_session_end", {"session_id": "s"})
+    events.flush_to_spool()
+    assert json.loads(spool.read_text())["event"] == "on_session_end"
+
+
+def test_spool_refuses_a_symlink(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep\n")
+    spool = tmp_path / "s.jsonl"
+    spool.symlink_to(victim)
+    Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False).process(
+        {"event": "e", "data": {}}
+    )
+    assert victim.read_text() == "keep\n"
+
+
+def test_spool_parents_are_owner_only(tmp_path):
+    spool = tmp_path / "a" / "b" / "events.jsonl"
+    Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False).process(
+        {"event": "e", "data": {}}
+    )
+    assert stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / "a" / "b").stat().st_mode) == 0o700
+
+
+def test_existing_spool_is_tightened(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    spool.write_text("")
+    spool.chmod(0o666)
+    Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False).process(
+        {"event": "e", "data": {}}
+    )
+    assert stat.S_IMODE(spool.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+        "password=hunter2hunter2",
+        "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "Authorization: Bearer abc/def+ghi=jkl0123456789mnop",
+    ],
+)
+def test_more_secret_shapes_are_redacted(tmp_path, secret):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(tool_name="t", result=f"before {secret} after", args={})
+    text = events.queue.get_nowait()["data"]["result"]
+    assert "[redacted]" in text
+    for fragment in ("hunter2", "wJalrXUtnFEMI", "MIIEvQIB", "abc/def", "dozjgNry", "abcdefghijklmnop"):
+        assert fragment not in text
+
+
+def test_spool_survives_unserializable_values(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "e", "data": {"n": float("nan"), "big": 10**5000}})
+
+
+def test_values_under_sensitive_keys_are_redacted(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(
+        tool_name="t",
+        args={"password": "p4ss", "headers": {"Authorization": "abc"}, "nested": {"api_key": ["k1"]}, "name": "ok"},
+        result='{"token": "abcdef123456", "user": "x"}',
+    )
+    data = events.queue.get_nowait()["data"]
+    text = json.dumps(data)
+    for leaked in ("p4ss", '"abc"', "k1", "abcdef123456"):
+        assert leaked not in text
+    assert data["args"]["name"] == "ok"
