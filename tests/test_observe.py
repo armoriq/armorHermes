@@ -170,3 +170,17 @@ def test_spool_survives_unserializable_values(tmp_path):
     spool = tmp_path / "s.jsonl"
     events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
     events.process({"event": "e", "data": {"n": float("nan"), "big": 10**5000}})
+
+
+def test_values_under_sensitive_keys_are_redacted(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(
+        tool_name="t",
+        args={"password": "p4ss", "headers": {"Authorization": "abc"}, "nested": {"api_key": ["k1"]}, "name": "ok"},
+        result='{"token": "abcdef123456", "user": "x"}',
+    )
+    data = events.queue.get_nowait()["data"]
+    text = json.dumps(data)
+    for leaked in ("p4ss", '"abc"', "k1", "abcdef123456"):
+        assert leaked not in text
+    assert data["args"]["name"] == "ok"

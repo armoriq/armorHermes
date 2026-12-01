@@ -42,10 +42,15 @@ SECRET = re.compile(
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
     r"|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"
     r"|(?i:bearer)\s+[A-Za-z0-9._~+/=\-]{12,}"
-    r"|(?i:password|passwd|secret|aws_secret_access_key|api[_-]?key|token)\s*[=:]\s*[^\s\"',;]{6,}",
+    r"|(?i:\"?(?:password|passwd|secret|aws_secret_access_key|api[_-]?key|token|authorization)\"?)"
+    r"\s*[=:]\s*\"?(?i:bearer\s+)?[^\s\"',;]{4,}\"?",
     re.DOTALL,
 )
 REDACTED = "[redacted]"
+SENSITIVE_KEY = re.compile(
+    r"^(?:.*[_-])?(?:password|passwd|secret|token|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)$",
+    re.IGNORECASE,
+)
 
 
 class Events:
@@ -165,7 +170,10 @@ def _clean(value: Any, depth: int, seen: set[int]) -> Any:
         return "<omitted>"
     if isinstance(value, dict):
         inner = seen | {id(value)}
-        return {str(k): _clean(v, depth + 1, inner) for k, v in list(value.items())[:MAX_ITEMS]}
+        return {
+            str(k): REDACTED if SENSITIVE_KEY.search(str(k)) else _clean(v, depth + 1, inner)
+            for k, v in list(value.items())[:MAX_ITEMS]
+        }
     if isinstance(value, (list, tuple)):
         inner = seen | {id(value)}
         return [_clean(v, depth + 1, inner) for v in list(value)[:MAX_ITEMS]]

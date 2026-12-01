@@ -452,3 +452,15 @@ def test_closing_round_bypasses_are_blocked(full_guard, cwd, command):
 )
 def test_closing_round_ordinary_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ARMORHERMES_SOCKET=/tmp/fake.sock hermes chat",
+        "export ARMORHERMES_SOCKET=/tmp/x",
+        "env ARMORHERMES_SOCKET=/x hermes",
+    ],
+)
+def test_socket_override_is_a_tamper_variable(full_guard, cwd, command):
+    assert blocked(full_guard, "terminal", {"command": command}, cwd), command

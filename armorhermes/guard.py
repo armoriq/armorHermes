@@ -19,7 +19,10 @@ UNCHECKABLE = "a command argument that cannot be checked before it runs"
 PIPED_CODE = "code piped into a shell or interpreter"
 OWN_NAMES = ("armorhermes", "armoriq")
 MENTION_CHECKED_TOOLS = {"computer_use", "cronjob_manage", "skill_manage", "memory", "browser_vault"}
-TAMPER_ENV = ("HERMES_SAFE_MODE", "HERMES_MANAGED_DIR", "HERMES_YOLO_MODE", "HERMES_HOME", "HOME", "CDPATH")
+TAMPER_ENV = (
+    "HERMES_SAFE_MODE", "HERMES_MANAGED_DIR", "HERMES_YOLO_MODE", "HERMES_HOME", "HOME", "CDPATH",
+    "ARMORHERMES_SOCKET",
+)  # fmt: skip
 STATE_VARIABLES = ("PWD", "OLDPWD")
 HERMES_MENTION = re.compile(r"\bhermes")
 TAMPER_PATTERNS = (
@@ -28,6 +31,7 @@ TAMPER_PATTERNS = (
 )
 TAMPER_TEXT = re.compile(
     r"--safe-mode|--ignore-user-config|--yolo\b|hermes_safe_mode|hermes_managed_dir|hermes_yolo_mode"
+    r"|armorhermes_socket"
 )
 SECRET_MARKERS = (".armoriq", ".hermes/.env", ".hermes/auth.json")
 SETTING_MARKERS = (
