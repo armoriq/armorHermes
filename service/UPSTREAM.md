@@ -50,3 +50,7 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/backend.ts` | `test/adapter/support/backend.ts` | 5390d5cdeb46a067f0f483906e4f4eda516054d8 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/log.ts` | `test/adapter/support/log.ts` | 5fed476aa0baa80f61adb1e4d49e6dea2db8edf6 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/support/v2.ts` | `test/adapter/support/v2.ts` | fdbaf092da0198bec83e1450a89a38c7b71c376b |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/policy-source.ts` | `src/adapter/policy-source.ts` | 36f0bfa5f466bef1909c179bf1ab63b90ce67b83 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/policy-source.test.ts` | `test/adapter/policy-source.test.ts` | 27238454c2c4a085deaf7562240b21ff7025d186 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/mcp-gate.ts` | `src/adapter/mcp-gate.ts` | 1bbce7f54b3fa3d0e2dbe752e39fe49840af63ff |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
