@@ -27,6 +27,7 @@ The same features as the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOp
 ## Docs
 
 - [docs/DESIGN.md](docs/DESIGN.md) — architecture, feature list and delivery plan.
+- [docs/HERMES_PLUGIN_GUIDE.md](docs/HERMES_PLUGIN_GUIDE.md) — how a Hermes plugin is built, tested, packaged and listed.
 
 ## License
 
