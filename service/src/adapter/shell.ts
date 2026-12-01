@@ -20,6 +20,8 @@ export type ShellSegment = {
   readonly input: boolean;
   // Directory the segment runs in, tracked through `cd`; null when unknown.
   readonly cwd: string | null;
+  // The program word came from a variable, substitution, glob or brace list, so the program is not known.
+  readonly dynamic: boolean;
 };
 
 export type ShellParse = { readonly ok: true; readonly segments: readonly ShellSegment[] } | { readonly ok: false };
@@ -356,14 +358,21 @@ function substitutions(word: string): string[] {
   return out;
 }
 
-// `bash -c script`, `bash -lc script`, `sh -ec script`: the first operand after a
-// flag cluster containing `c`.
+const SHELL_OPTIONS_WITH_VALUE = new Set(["-o", "+o", "-O", "+O", "--rcfile", "--init-file"]);
+
+// `bash -c script`, `bash -lc script`, `sh -ec script`, `sh -o posix -c script`: the first operand
+// after a flag cluster containing `c`, skipping the values of options that take one.
 function shellScript(argv: readonly string[]): string | null {
   if (!SHELLS.has(path.basename(argv[0] ?? ""))) return null;
   let sawC = false;
-  for (const arg of argv.slice(1)) {
-    if (/^-[A-Za-z]+$/.test(arg)) {
-      if (arg.includes("c")) sawC = true;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (SHELL_OPTIONS_WITH_VALUE.has(arg)) {
+      i++;
+      continue;
+    }
+    if (/^[-+][A-Za-z]+$/.test(arg)) {
+      if (arg.startsWith("-") && arg.includes("c")) sawC = true;
       continue;
     }
     if (arg.startsWith("-")) continue;
@@ -371,6 +380,40 @@ function shellScript(argv: readonly string[]): string | null {
   }
   return null;
 }
+
+// The command line `env -S` / `env --split-string` runs.
+function envSplitString(argv: readonly string[]): string | null {
+  for (let i = 0; i < argv.length; i++) {
+    if (path.basename(argv[i] ?? "") !== "env") continue;
+    for (let j = i + 1; j < argv.length; j++) {
+      const arg = argv[j] ?? "";
+      if (arg === "-S" || arg === "--split-string") return argv[j + 1] ?? null;
+      if (arg.startsWith("--split-string=")) return arg.slice("--split-string=".length);
+      if (/^-S./.test(arg)) return arg.slice(2);
+      if (!arg.startsWith("-")) break;
+    }
+  }
+  return null;
+}
+
+// Bash removes backslash-newline everywhere except inside single quotes.
+function joinContinuations(command: string): string {
+  let out = "";
+  let single = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "'" && !single && (i === 0 || command[i - 1] !== "\\")) single = true;
+    else if (c === "'" && single) single = false;
+    if (!single && c === "\\" && command[i + 1] === "\n") {
+      i++;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const DYNAMIC_WORD = /[$`*?[]/;
 
 export function isShellWithScript(argv: readonly string[]): boolean {
   return shellScript(argv) !== null;
@@ -415,7 +458,7 @@ function changeDir(args: readonly string[], base: string | null, home: string): 
 
 function parseAt(command: string, cwd: string | null, home: string, vars: Map<string, string>, depth: number): ShellParse {
   if (depth > MAX_DEPTH) return { ok: false };
-  const tokens = lex(command);
+  const tokens = lex(joinContinuations(command));
   if (!tokens) return { ok: false };
   const segments: ShellSegment[] = [];
   let base = cwd;
@@ -425,15 +468,19 @@ function parseAt(command: string, cwd: string | null, home: string, vars: Map<st
     const assigned = assignments(raw);
     if (assigned) for (const [k, v] of assigned) vars.set(k, v);
     const { argv, stdin } = unwrap(raw);
+    const written = simple.argv[raw.length - argv.length] ?? "";
+    const dynamic = argv.length > 0 && (DYNAMIC_WORD.test(written) || hasBraceList(written));
     const name = path.basename(argv[0] ?? "");
     if (name === "cd" || name === "pushd") base = changeDir(argv.slice(1), base, home);
     // popd returns to a directory this parser no longer knows.
     if (name === "popd") base = null;
-    segments.push({ argv, raw, redirects, stdin, input: simple.input, cwd: base });
+    segments.push({ argv, raw, redirects, stdin, input: simple.input, cwd: base, dynamic });
 
     const nested: string[] = [];
     const script = shellScript(argv);
     if (script !== null) nested.push(script);
+    const split = envSplitString(raw);
+    if (split !== null) nested.push(split);
     if (name === "eval" && argv.length > 1) nested.push(argv.slice(1).join(" "));
     for (const word of [...raw, ...redirects]) nested.push(...substitutions(word));
     for (const inner of nested) {

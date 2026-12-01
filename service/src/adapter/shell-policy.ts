@@ -1,5 +1,8 @@
 import type { CompiledPolicy, PolicyEffect, ToolCall as CoreToolCall } from "../core/types.ts";
+import path from "node:path";
 import { parseShell, segmentText } from "./shell.ts";
+
+const INTERPRETERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "perl", "ruby", "php", "osascript", "pwsh"]);
 
 const SEVERITY: Record<PolicyEffect, number> = { permit: 0, require_approval: 1, forbid: 2 };
 
@@ -30,6 +33,13 @@ export function segmentedPolicy(
       // such as sudo or xargs fronts it, as written, so rules on either apply.
       const texts = new Set(parsed.segments.flatMap((seg) => [segmentText(seg), segmentText({ ...seg, argv: seg.raw })]));
       let worst = whole;
+      const unknown = parsed.segments.find((seg) => seg.dynamic || (seg.input && INTERPRETERS.has(path.basename(seg.argv[0] ?? ""))));
+      if (unknown && worst.effect === "permit") {
+        const reason = unknown.dynamic
+          ? "ArmorIQ cannot tell which program this command runs (it comes from a variable, a substitution or a pattern)"
+          : `ArmorIQ cannot read the code fed to ${path.basename(unknown.argv[0] ?? "")} on its input`;
+        worst = { effect: "require_approval", ruleId: "shell-unknown-program", reason };
+      }
       for (const text of texts) {
         if (!text) continue;
         const v = policy.evaluate({ ...call, args: { ...call.args, command: text } });
