@@ -11,7 +11,7 @@ import { createAuth, loginBinding } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
-import { createFailClosed, publishPosture } from "./daemon/posture.ts";
+import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
@@ -91,9 +91,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   };
   const audit = createHermesAudit({ enqueue: (row) => auditPump.enqueue(row), sessions, identity, log, now: Date.now });
 
-  const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: () => auth.mode() === "enforce" && bundle.agentMissing() });
+  const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
+  let firstBundlePull: Promise<unknown> = Promise.resolve();
   const failClosed = async () => {
     if (auth.failClosed()?.code === "org_mode_unknown") await withinMs(policy.refresh(), ORG_MODE_WAIT_MS);
+    if (auth.uploadLogin() && bundle.current() === null) await withinMs(firstBundlePull, ORG_MODE_WAIT_MS);
     const state = auth.state();
     if (state.kind === "local_only") void reachability.check(state.login);
     return failClosedRules();
@@ -176,7 +178,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
 
   const syncOrg = () => {
     void policy.refresh();
-    void bundle.refresh();
+    firstBundlePull = bundle.refresh();
     void mcpGate.sync();
   };
   const publish = () => publishPosture(paths, auth, log);

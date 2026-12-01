@@ -1,3 +1,4 @@
+import type { PolicyBundle } from "../adapter/policy-v2.ts";
 import type { Log, Mode } from "../core/types.ts";
 import type { Paths } from "../paths.ts";
 import type { Auth, AuthState } from "./auth.ts";
@@ -36,4 +37,9 @@ export function publishPosture(paths: Paths, auth: Pick<Auth, "state" | "mode">,
   } catch (error) {
     log?.error("posture write failed", { error: String(error) });
   }
+}
+
+// In Block, a workspace bundle that never loaded, or that does not list this agent, is unusable.
+export function bundleUnusable(bundle: Pick<PolicyBundle, "current" | "agentMissing">, mode: () => Mode): () => boolean {
+  return () => mode() === "enforce" && (bundle.current() === null || bundle.agentMissing());
 }

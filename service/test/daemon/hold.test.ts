@@ -117,3 +117,11 @@ test("MCP server review keeps holding until the backend confirms a workspace app
   reason = "approved_delegation";
   expect(await resolve(target)).toMatchObject({ kind: "allow" });
 });
+
+test("a policy hold is released only by an approved delegation (phase 2 review)", async () => {
+  let reason = "allowed";
+  const { resolve } = setup({ "/iap/sdk/enforce": () => [200, { allowed: true, enforcementAction: "allow", reason }] });
+  expect(await resolve(held())).toMatchObject({ kind: "hold" });
+  reason = "approved_delegation_conversation";
+  expect(await resolve(held())).toMatchObject({ kind: "allow" });
+});

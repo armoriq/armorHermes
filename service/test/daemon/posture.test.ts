@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AuthState, FailClosed, Login } from "../../src/daemon/auth.ts";
-import { createFailClosed, postureOf, publishPosture } from "../../src/daemon/posture.ts";
+import { bundleUnusable, createFailClosed, postureOf, publishPosture } from "../../src/daemon/posture.ts";
 import type { Reach } from "../../src/daemon/reachability.ts";
 import type { Mode } from "../../src/core/types.ts";
 import { resolvePaths } from "../../src/paths.ts";
@@ -69,5 +69,18 @@ describe("posture file", () => {
     publishPosture(paths, { state: () => ({ kind: "active", login }), mode: () => "enforce" });
     expect(JSON.parse(readFileSync(paths.posture, "utf8"))).toEqual({ mode: "enforce", signed_in: true });
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("workspace bundle (phase 2 review)", () => {
+  const agent = { inactive: false, policies: [], tools: [], members: [] };
+  test.each<[unknown, boolean, string, boolean]>([
+    [null, false, "enforce", true],
+    [agent, true, "enforce", true],
+    [agent, false, "enforce", false],
+    [null, false, "monitor", false],
+  ])("bundle %j, agent missing %p, mode %s → unusable %p", (current, missing, mode, unusable) => {
+    const check = bundleUnusable({ current: () => current as never, agentMissing: () => missing }, () => mode as Mode);
+    expect(check()).toBe(unusable);
   });
 });

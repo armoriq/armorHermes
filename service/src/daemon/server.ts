@@ -12,6 +12,8 @@ const MAX_REQUEST_BYTES = 1 << 20;
 const MAX_BIND_PATH_BYTES = 100;
 const REQUEST_ID = /^[0-9a-f]{1,64}$/;
 const SHUTDOWN_BUDGET_MS = 5_000;
+export const IDLE_MS = 10_000;
+export const MAX_CONNECTIONS = 64;
 
 export type Handler = (body: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>;
 export type Handlers = Readonly<Partial<Record<string, Handler>>>;
@@ -134,20 +136,24 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   function serve(socket: Socket): void {
+    if (connections.size >= MAX_CONNECTIONS) return void socket.destroy();
     connections.add(socket);
     socket.on("close", () => connections.delete(socket));
     socket.on("error", () => socket.destroy());
-    socket.setEncoding("utf8");
-    let buffer = "";
+    socket.setTimeout(IDLE_MS, () => socket.destroy());
+    const chunks: Buffer[] = [];
+    let size = 0;
     let taken = false;
-    socket.on("data", (chunk: string) => {
+    socket.on("data", (chunk: Buffer) => {
       if (taken) return;
-      buffer += chunk;
-      if (Buffer.byteLength(buffer) > MAX_REQUEST_BYTES) return void socket.destroy();
-      const nl = buffer.indexOf("\n");
+      size += chunk.length;
+      if (size > MAX_REQUEST_BYTES) return void socket.destroy();
+      chunks.push(chunk);
+      const nl = chunk.indexOf(0x0a);
       if (nl < 0) return;
       taken = true;
-      const request = parseRequest(buffer.slice(0, nl));
+      const buffered = Buffer.concat(chunks);
+      const request = parseRequest(buffered.subarray(0, buffered.indexOf(0x0a)).toString("utf8"));
       if (!request) {
         log.warn("rejected a malformed request");
         return void socket.end();

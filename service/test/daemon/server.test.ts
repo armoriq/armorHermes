@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { connect } from "node:net";
 import path from "node:path";
 import { resolvePaths, type Paths } from "../../src/paths.ts";
-import { AlreadyRunning, startServer, type Handlers, type RunningServer } from "../../src/daemon/server.ts";
+import { AlreadyRunning, IDLE_MS, MAX_CONNECTIONS, startServer, type Handlers, type RunningServer } from "../../src/daemon/server.ts";
 import { loadOrCreateKey, writePosture } from "../../src/daemon/state.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 
@@ -128,5 +128,28 @@ describe("state files", () => {
     writePosture(paths, { mode: "enforce", signed_in: true });
     expect(JSON.parse(readFileSync(paths.posture, "utf8"))).toEqual({ mode: "enforce", signed_in: true });
     expect(statSync(paths.posture).mode & 0o077).toBe(0);
+  });
+});
+
+describe("socket limits (phase 2 review)", () => {
+  test("a connection that never sends a full line is closed after the idle timeout", async () => {
+    const paths = home();
+    await start(paths);
+    const sock = connect(paths.socket);
+    sock.write("{");
+    const closedAt = await new Promise<number>((resolve) => sock.on("close", () => resolve(Date.now())));
+    expect(closedAt).toBeGreaterThan(0);
+    expect(IDLE_MS).toBeLessThanOrEqual(10_000);
+  }, 15_000);
+
+  test("connections past the cap are refused while others still get answers", async () => {
+    const paths = home();
+    await start(paths);
+    const held = Array.from({ length: MAX_CONNECTIONS }, () => connect(paths.socket));
+    await Bun.sleep(100);
+    expect(await send(paths.socket, request("decide"))).toBe("");
+    for (const s of held) s.destroy();
+    await Bun.sleep(100);
+    expect(JSON.parse(await send(paths.socket, request("decide"))).id).toBe("a1b2c3");
   });
 });
