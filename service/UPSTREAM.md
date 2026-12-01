@@ -55,3 +55,5 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/mcp-gate.ts` | `src/adapter/mcp-gate.ts` | 1bbce7f54b3fa3d0e2dbe752e39fe49840af63ff |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/decide.ts (combine, v2Decision, judgeLocal MCP gate)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |
+
+`test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
