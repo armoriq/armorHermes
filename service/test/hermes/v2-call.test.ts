@@ -53,3 +53,18 @@ describe("v2 facts for Hermes calls", () => {
     expect(v2("web_search", { query: "x" }).capabilities).toEqual(["web.search"]);
   });
 });
+
+describe("shell operands fail closed", () => {
+  test("a bare file name after cd is resolved against the new directory", () => {
+    expect(verdict(v2("terminal", { command: "cd .. && rm passwd" }))).toBe("block");
+    expect(verdict(v2("terminal", { command: "cd src && rm old.ts" }))).toBe("allow");
+  });
+
+  test("a redirect target without a slash counts", () => {
+    expect(verdict(v2("terminal", { command: "cd ..; echo x > hosts" }))).toBe("block");
+  });
+
+  test("a line the parser cannot split is treated as outside the workspace", () => {
+    expect(verdict(v2("terminal", { command: "echo 'unterminated" }))).toBe("block");
+  });
+});

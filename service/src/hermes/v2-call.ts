@@ -43,19 +43,23 @@ function fileReadings(file: string, home: string, workspace: string | null): Rec
   return readings;
 }
 
+const UNKNOWN_OPERAND = (word: string): Record<string, unknown> => ({ path: word, withinWorkspace: false });
+
 function shellFileFacts(command: string, cwd: string | null, home: string, workspace: string | null): Record<string, unknown>[] {
   const parsed = parseShell(command, { cwd, home });
-  if (!parsed.ok) return [];
+  if (!parsed.ok) return workspace === null ? [] : [UNKNOWN_OPERAND(command)];
   const files = new Set<string>();
+  const unknown: Record<string, unknown>[] = [];
   for (const segment of parsed.segments) {
     for (const word of [...segment.argv.slice(1), ...segment.redirects]) {
-      if (!word.includes("/") || word.startsWith("-") || word.includes("://")) continue;
+      if (!word || word.startsWith("-") || word.includes("://")) continue;
       const expanded = expandHome(word, home);
-      const file = path.isAbsolute(expanded) ? path.normalize(expanded) : segment.cwd ? path.resolve(segment.cwd, expanded) : path.normalize(expanded);
-      files.add(file);
+      if (path.isAbsolute(expanded)) files.add(path.normalize(expanded));
+      else if (segment.cwd) files.add(path.resolve(segment.cwd, expanded));
+      else if (workspace !== null) unknown.push(UNKNOWN_OPERAND(word));
     }
   }
-  return [...files].flatMap((file) => fileReadings(file, home, workspace));
+  return [...[...files].flatMap((file) => fileReadings(file, home, workspace)), ...unknown];
 }
 
 function capabilitiesOf(call: ToolCall, capability: Capability): string[] {
