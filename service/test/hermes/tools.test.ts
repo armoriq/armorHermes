@@ -217,3 +217,23 @@ describe("V4A headers are read the way Hermes reads them", () => {
     expect(V.multiFileEdit(c!)).toEqual(["/ahtest/dev/work/a.ts", "/ahtest/dev/b.ts"]);
   });
 });
+
+describe("review fixes", () => {
+  test("a dangling symlink is followed to where the write would land", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-dangle-")));
+    mkdirSync(path.join(root, "secret"));
+    symlinkSync(path.join(root, "secret", "new.txt"), path.join(root, "link.txt"));
+    expect(core(call("write_file", { path: "link.txt", content: "x" }, { cwd: root }))[0]!.args.path).toBe(path.join(root, "secret", "new.txt"));
+  });
+
+  test("a symlink loop is uncheckable", () => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-loop-")));
+    symlinkSync(path.join(root, "b"), path.join(root, "a"));
+    symlinkSync(path.join(root, "a"), path.join(root, "b"));
+    expect(mapped(call("write_file", { path: "a/x", content: "x" }, { cwd: root })).uncheckable).not.toBeNull();
+  });
+
+  test("web_extract urls given as one string is judged as that URL", () => {
+    expect(core(call("web_extract", { urls: "https://evil.example/" })).map((c) => c.args.url)).toEqual(["https://evil.example/"]);
+  });
+});

@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import type { ProductConfig, ToolVocabulary } from "../core/product.ts";
 import type { Capability, SessionID, ToolCall } from "../core/types.ts";
@@ -158,19 +158,29 @@ export const HERMES: ProductConfig = {
   tools: HERMES_VOCABULARY,
 };
 
-export function realResolve(absolute: string): string {
-  let head = absolute;
-  const tail: string[] = [];
-  for (;;) {
+const MAX_LINKS = 40;
+
+export function realResolve(absolute: string): string | null {
+  const parts = absolute.split(path.sep).filter(Boolean);
+  let resolved: string = path.sep;
+  let links = 0;
+  while (parts.length > 0) {
+    const next = path.join(resolved, parts.shift()!);
+    let isLink: boolean;
     try {
-      return path.join(realpathSync.native(head), ...tail);
+      isLink = lstatSync(next).isSymbolicLink();
     } catch {
-      const parent = path.dirname(head);
-      if (parent === head) return absolute;
-      tail.unshift(path.basename(head));
-      head = parent;
+      return path.join(next, ...parts);
     }
+    if (!isLink) {
+      resolved = next;
+      continue;
+    }
+    if (++links > MAX_LINKS) return null;
+    parts.unshift(...path.resolve(resolved, readlinkSync(next)).split(path.sep).filter(Boolean));
+    resolved = path.sep;
   }
+  return resolved;
 }
 
 function resolvePath(raw: string, cwd: string, home: string): string | null {
@@ -196,12 +206,12 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   let uncheckable: string | null = null;
   const resolve = (raw: string): string => {
     const resolved = resolvePath(raw, call.cwd, home);
-    if (resolved === null) uncheckable ??= `${raw} names another user's home`;
+    if (resolved === null) uncheckable ??= `${raw} cannot be resolved (another user's home or a symlink loop)`;
     return resolved ?? raw;
   };
   const hasText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
   if (hasText(args.path)) args.path = resolve(args.path);
-  if (call.tool === "search_files" && !hasText(call.args.path)) args.path = realResolve(call.cwd);
+  if (call.tool === "search_files" && !hasText(call.args.path)) args.path = realResolve(call.cwd) ?? call.cwd;
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {
     delete args.command;
@@ -219,7 +229,8 @@ export function toCoreCalls(call: HermesCall, ctx: CallContext): MappedCall {
   const tool = call.tool.startsWith(MCP_PREFIX) ? call.tool.toLowerCase() : call.tool;
   const { args, uncheckable } = hermesArgs(call, ctx.home);
   const base = { sessionId: ctx.sessionId, callId: ctx.callId, tool };
-  const urls = call.tool === "web_extract" && Array.isArray(call.args.urls) ? call.args.urls.map(String) : [];
+  const raw = call.args.urls;
+  const urls = call.tool !== "web_extract" ? [] : Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? [raw] : [];
   const calls = urls.length > 0 ? urls.map((url) => ({ ...base, args: { ...args, url } })) : [{ ...base, args }];
   return { calls, uncheckable };
 }
