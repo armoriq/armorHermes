@@ -24,7 +24,9 @@ CACHE_TTL_SECONDS = 10.0
 CACHE_MAX_ENTRIES = 2048
 PROCESS_BUFFER_CHARS = 4096
 PROCESS_SESSIONS_MAX = 256
-NOT_STDIN_ACTIONS = ("list", "poll", "log", "wait", "kill", "close", "handoff")
+STDIN_ACTIONS = ("write", "submit")
+MIN_PREFIX_CHARS = 4
+NO_CALL_ID = "ArmorIQ blocked this call: process input with no tool call id cannot be checked."
 AMBIGUOUS_PROCESS = "ArmorIQ blocked this call: the process id matches more than one process with pending input; use the full id."
 PROCESSES_PER_SESSION_MAX = 64
 
@@ -151,18 +153,21 @@ class Gate:
             return guard.home
 
     def _process_input(self, tool_name: str, args: dict, ids: dict) -> PendingInput | str | None:
-        data = args.get("data")
-        action = str(args.get("action") or "").strip().lower()
-        if tool_name != "process_manage" or not isinstance(data, str) or action in NOT_STDIN_ACTIONS:
+        action = args.get("action")
+        if tool_name != "process_manage" or action not in STDIN_ACTIONS:
             return None
-        process = _process_key(args.get("session_id"))
+        if not ids["tool_call_id"]:
+            return NO_CALL_ID
+        raw = args.get("data")
+        data = "" if raw is None else raw if isinstance(raw, str) else str(raw)
         text = data + "\n" if action == "submit" else data
+        process = _process_key(args.get("session_id"))
         with self._lock:
             session = self._buffers.pop(ids["session_id"], OrderedDict())
             self._buffers[ids["session_id"]] = session
             while len(self._buffers) > PROCESS_SESSIONS_MAX:
                 self._buffers.popitem(last=False)
-            aliases = [k for k in session if process and k and (k.startswith(process) or process.startswith(k))]
+            aliases = [k for k in session if k == process or _aliases(k, process)]
             if len(aliases) > 1:
                 return AMBIGUOUS_PROCESS
             process = aliases[0] if aliases else process
@@ -177,8 +182,12 @@ class Gate:
     def _remember(self, pending: PendingInput) -> None:
         with self._lock:
             session = self._buffers.get(pending.session)
-            if session is not None:
+            if session is None:
+                return
+            if pending.unfinished:
                 session[pending.process] = pending.unfinished
+            else:
+                session.pop(pending.process, None)
 
     def _ask(self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, extra: dict) -> Decision:
         body = {
@@ -231,3 +240,9 @@ def _cache_key(tool_name: str, args: dict, ids: dict, cwd: Path) -> str:
 
 def _process_key(value: object) -> str:
     return str(value or "").strip().removeprefix("proc_")
+
+
+def _aliases(known: str, given: str) -> bool:
+    if len(known) < MIN_PREFIX_CHARS or len(given) < MIN_PREFIX_CHARS:
+        return False
+    return known.startswith(given) or given.startswith(known)

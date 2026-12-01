@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 import queue
 import sys
 import threading
@@ -19,7 +20,6 @@ from .notices import DIRECTIVE, Banner
 from .observe import Events
 from .posture import load_posture
 
-STARTUP_CWD = Path.cwd()
 LOG = logging.getLogger("armorhermes")
 VERSION = "0.1.0"
 DEFAULT_MANAGED_DIR = Path("/etc/hermes")
@@ -84,7 +84,7 @@ def wire(ctx: Any, settings: Settings) -> None:
         cwd=lambda task_id: _session_cwd(ctx, task_id),
         toolset=_toolset,
         notify=notify,
-        context=lambda: _session_context(ctx),
+        context=lambda: {**_session_context(ctx), "hermes_home": str(settings.hermes_home)},
     )
     events = Events(client=client, spool_path=settings.spool_path)
     banner = Banner(client=client, posture=posture, notify=notify)
@@ -190,22 +190,46 @@ def _install_roots() -> tuple[Path, ...]:
 
 def _session_cwd(ctx: Any, task_id: str = "") -> Path:
     live = _live_terminal_cwd(task_id)
-    if live:
+    if live and os.path.isabs(live) and os.path.isdir(live):
         return Path(live)
+    return _declared_workspace(ctx)
+
+
+def _declared_workspace(ctx: Any) -> Path:
     try:
         value = ctx.session_cwd()
     except Exception:
         value = ""
-    return Path(value) if value else Path.cwd()
+    if isinstance(value, str) and value and os.path.isabs(value):
+        return Path(value)
+    try:
+        return Path.cwd()
+    except OSError:
+        return Path.home()
 
 
 def _live_terminal_cwd(task_id: str) -> str:
     # Hermes resolves file paths and runs commands in the terminal's per-task directory, which `cd` moves;
-    # ctx.session_cwd() is the declared workspace. No public seam exposes the per-task record.
+    # ctx.session_cwd() is the declared workspace. No public seam exposes the per-task record. The key
+    # follows terminal_tool: the gateway session key, or the task id for a delegated child.
     try:
         from tools.terminal_tool import get_session_cwd
+    except Exception:
+        return ""
+    try:
+        from tools.approval import get_current_session_key
 
-        value = get_session_cwd(task_id or None)
+        session_key = get_current_session_key(default="") or task_id
+    except Exception:
+        session_key = task_id
+    try:
+        from agent.delegation_context import is_delegated_child_context
+
+        key = (task_id or session_key) if is_delegated_child_context() else session_key
+    except Exception:
+        key = session_key
+    try:
+        value = get_session_cwd(key or None)
     except Exception:
         return ""
     return value if isinstance(value, str) else ""
@@ -231,9 +255,5 @@ def _session_context(ctx: Any) -> dict:
             context[key] = read()
         except Exception:
             context[key] = None
-    try:
-        workspace = ctx.session_cwd()
-    except Exception:
-        workspace = ""
-    context["workspace"] = workspace or str(STARTUP_CWD)
+    context["workspace"] = str(_declared_workspace(ctx))
     return context

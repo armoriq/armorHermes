@@ -388,6 +388,36 @@ def test_an_ambiguous_process_prefix_is_blocked(home):
     assert pre(gate, "process_manage", {"action": "write", "session_id": "4dae", "data": "x"}, tool_call_id="c")["action"] == "block"
 
 
-def test_an_unknown_action_with_data_is_treated_as_stdin(home):
-    seen = _combined_after(home, [{"action": " Write ", "session_id": "p", "data": "rm -r"}, {"action": "typo", "session_id": "p", "data": "f x\n"}])
-    assert seen == ["rm -r", "rm -rf x\n"]
+
+
+def test_process_input_with_no_tool_call_id_is_blocked(home):
+    client = FakeClient({"verdict": "allow"})
+    gate = make_gate(home, client)
+    assert pre(gate, "process_manage", {"action": "write", "session_id": "p", "data": "ls"}, tool_call_id="")["action"] == "block"
+
+
+def test_non_string_data_is_judged_as_hermes_writes_it(home):
+    seen = _combined_after(home, [{"action": "submit", "session_id": "p", "data": ["x"]}])
+    assert seen == ["['x']\n"]
+
+
+def test_submit_with_no_data_still_ends_the_line(home):
+    seen = _combined_after(home, [
+        {"action": "write", "session_id": "p", "data": "rm -r"},
+        {"action": "submit", "session_id": "p"},
+        {"action": "write", "session_id": "p", "data": "ls"},
+    ])
+    assert seen == ["rm -r", "rm -r\n", "ls"]
+
+
+def test_actions_match_exactly_like_hermes(home):
+    seen = _combined_after(home, [{"action": "Write", "session_id": "p", "data": "rm -r"}, {"action": "write", "session_id": "p", "data": "ls"}])
+    assert seen == [None, "ls"]
+
+
+def test_short_ids_do_not_alias(home):
+    seen = _combined_after(home, [
+        {"action": "write", "session_id": "abcdef", "data": "rm -r"},
+        {"action": "write", "session_id": "abc", "data": "ls"},
+    ])
+    assert seen == ["rm -r", "ls"]

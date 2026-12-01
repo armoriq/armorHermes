@@ -296,3 +296,9 @@ def test_a_fifo_key_does_not_hang(sock_path, tmp_path):
     os.mkfifo(key, 0o600)
     with pytest.raises(DaemonUnavailable):
         ask(sock_path, lambda r: signed_raw(r["id"], "{}"), key)
+
+
+def test_a_deeply_nested_reply_is_unavailable(sock_path, tmp_path):
+    key = write_key(tmp_path / "daemon.key")
+    with pytest.raises(DaemonUnavailable):
+        ask(sock_path, lambda r: ("[" * 200_000 + "]" * 200_000 + "\n").encode(), key)

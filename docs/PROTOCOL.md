@@ -21,7 +21,7 @@ A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>
 
 | `kind` | Sent when | Body | Reply |
 |---|---|---|---|
-| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (live working directory), session context (`surface`, `in_child`, `fork_origin`, `workspace`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
+| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (live working directory), session context (`surface`, `in_child`, `fork_origin`, `workspace`, `hermes_home`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
 | `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
 | `policy_read` | Model calls `armoriq_policy_read` | `args` (`id` optional), `ids` | `ok`, `text` |
 | `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
@@ -37,7 +37,7 @@ A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>
 
 `capability` is one of `shell`, `write`, `read`, `web`, `mcp`, `other`.
 
-`cwd` is absolute: the terminal's live per-task directory (moved by `cd`), or the session workspace when there is none. The service resolves relative paths in `args` against it, so folder rules and the `~/.armoriq` protection see the real target. `workspace` is the session's declared workspace (`ctx.session_cwd()`); folder rules (`withinWorkspace`) are checked against it, never against `cwd`, so a `cd` cannot move the boundary. `combined_input` is the text a `process_manage` call would complete on the process's stdin: earlier unfinished input plus `args.data`. The service judges it as a shell command.
+`cwd` is absolute: the terminal's live per-task directory (moved by `cd`), or the session workspace when there is none. The service resolves relative paths in `args` against it, so folder rules and the `~/.armoriq` protection see the real target. `workspace` is the session's declared workspace (`ctx.session_cwd()`, or the Hermes process directory when the session has none, as Hermes' own file tools fall back); folder rules (`withinWorkspace`) are checked against it, never against `cwd`, so a `cd` cannot move the boundary. The live `cwd` is used only when it is an absolute directory on this host (a container path is ignored); it is read under the same key Hermes' terminal uses (the gateway session key, or the task id for a delegated child). `hermes_home` lets the service judge cron scripts where Hermes runs them (`HERMES_HOME/scripts`). `combined_input` is the text a `process_manage` `write` or `submit` would complete on the process's stdin: earlier unfinished input plus `args.data` (stringified as Hermes does; `submit` adds the Enter Hermes sends). Process ids are matched like Hermes (`proc_` prefix, unique prefixes of at least 4 characters). The service judges it as a shell command. Process input with no `tool_call_id` is blocked by the plugin, since it cannot be tracked between the two hooks.
 
 Exempt (decided by the plugin, never sent): `armoriq_register_intent_plan` and `armoriq_policy_read` in toolset `armoriq`, and coordination tools (`todo_list`, `clarify`, `tool_search`, `tool_describe`). Every other tool, including other `armoriq_*` tools, is sent.
 
@@ -53,7 +53,7 @@ Holds and `require_approval` rules are a `deny` whose message tells the model th
 
 How the service decides, in order:
 
-1. A malformed request (no tool, arguments not an object, no absolute `cwd` or `workspace`, `ids` not an object) is denied in every mode. A missing `session_id` falls back to `conversation_id`, then `task_id`.
+1. A malformed request (no tool, arguments not an object, no absolute `cwd` or `workspace`, `ids` not an object) is denied in every mode. A missing `session_id` falls back to `conversation_id`, then `task_id`; a request with none of them gets its own one-off session.
 2. While the backend forces fail-closed (401, 402, unreachable backend, unknown workspace mode, unloadable bundle), every call that is not a read is denied; reads go on.
 3. A call whose paths cannot be resolved the way Hermes resolves them (`~user`, a symlink loop) is denied in every mode.
 4. Each mapped call (one per `web_extract` URL) is judged by the decision core (`~/.armoriq` protection, v1 policy with every shell segment judged, plan and token), then the MCP server gate, then the v2 workspace bundle; the strictest result wins.

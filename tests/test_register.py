@@ -232,6 +232,7 @@ def test_session_cwd_prefers_the_live_terminal_directory(monkeypatch, tmp_path):
         def session_cwd(self):
             return str(tmp_path / "workspace")
 
+    (tmp_path / "moved").mkdir()
     live = types.ModuleType("tools.terminal_tool")
     live.get_session_cwd = lambda key: str(tmp_path / "moved") if key == "task-1" else None
     monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
@@ -260,21 +261,56 @@ def test_decide_context_carries_the_declared_workspace_apart_from_the_live_cwd(t
     assert _session_context(Ctx())["workspace"] == str(tmp_path / "workspace")
 
 
-def test_workspace_falls_back_to_the_directory_hermes_started_in(monkeypatch, tmp_path):
+class _Ctx:
+    def __init__(self, cwd):
+        self._cwd = cwd
+
+    def session_cwd(self):
+        return self._cwd
+
+    def session_surface(self):
+        return "cli"
+
+    def in_delegated_child(self):
+        return False
+
+    def fork_origin(self):
+        return None
+
+
+def test_workspace_falls_back_to_the_process_directory_at_call_time(monkeypatch, tmp_path):
     from armorhermes import runtime
 
-    class Ctx:
-        def session_cwd(self):
-            return ""
+    monkeypatch.chdir(tmp_path)
+    assert runtime._session_context(_Ctx(""))["workspace"] == str(tmp_path)
+    assert runtime._session_context(_Ctx("relative/dir"))["workspace"] == str(tmp_path)
 
-        def session_surface(self):
-            return "cli"
 
-        def in_delegated_child(self):
-            return False
+def test_live_cwd_must_be_an_absolute_directory_on_this_host(monkeypatch, tmp_path):
+    import sys
+    import types
 
-        def fork_origin(self):
-            return None
+    from armorhermes.runtime import _session_cwd
 
-    monkeypatch.setattr(runtime, "STARTUP_CWD", tmp_path)
-    assert runtime._session_context(Ctx())["workspace"] == str(tmp_path)
+    for value in ("/workspace/not-on-this-host", "~/x", "relative"):
+        live = types.ModuleType("tools.terminal_tool")
+        live.get_session_cwd = lambda key, v=value: v
+        monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+        assert _session_cwd(_Ctx(str(tmp_path)), "t") == tmp_path
+
+
+def test_live_cwd_uses_the_gateway_session_key_first(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    approval = types.ModuleType("tools.approval")
+    approval.get_current_session_key = lambda default="": "chat-key"
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(moved) if key == "chat-key" else None
+    monkeypatch.setitem(sys.modules, "tools.approval", approval)
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+    assert _session_cwd(_Ctx(str(tmp_path)), "task-1") == moved

@@ -55,7 +55,7 @@ class Client:
             reply = json.loads(raw)
         except (FileNotFoundError, ConnectionRefusedError) as exc:
             raise DaemonNotRunning(str(exc) or type(exc).__name__) from exc
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, RecursionError) as exc:
             raise DaemonUnavailable(str(exc) or type(exc).__name__) from exc
         return self._open(reply, request_id)
 
