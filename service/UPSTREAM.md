@@ -25,3 +25,9 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/policy.test.ts` | `test/core/policy.test.ts` | 731abd84c1b06aa0a8d3971689744ed5207a3df6 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/policy-vocabulary.test.ts` | `test/core/policy-vocabulary.test.ts` | dd3cd4120c21b7cd535f1cc80e9eb4899607dc31 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/support/example-host.ts` | `test/support/example-host.ts` | c163008dc8cf1958bb33beff009182d69a650adc |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/decide.ts` | `src/core/decide.ts` | b4fd9c1fd906133a523568fe586cf42fcfb938c2 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/audit.ts` | `src/core/audit.ts` | ddbdd12974741f51fee1738beccc4276b9c2723a |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/decide.test.ts` | `test/core/decide.test.ts` | 3617f475d58d414479e4d4e5f1eb635c894b4872 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/decide-vocabulary.test.ts` | `test/core/decide-vocabulary.test.ts` | 0e6ec1077e76f1a6bcf67a5d3c9c3d2e49c45373 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit.test.ts` | `test/core/audit.test.ts` | 7703eabfd7d85368d202f727d29182f6846ec7ff |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit-product.test.ts` | `test/core/audit-product.test.ts` | 29a93b504a047cc42871556fbfae69cb79b7a088 |
