@@ -1,0 +1,26 @@
+name: armorhermes
+version: "0.1.0"
+description: "ArmorIQ intent-based security for Hermes: checks every tool call against your ArmorIQ policy before it runs, protects its own settings, and audits each decision."
+author: "ArmorIQ"
+license: "MIT"
+homepage: "https://github.com/armoriq/armorHermes"
+requires_hermes: ">=0.23.5"
+provides_hooks:
+  - on_session_end
+  - on_session_finalize
+  - on_session_open
+  - on_session_start
+  - post_api_request
+  - post_auxiliary_call
+  - post_tool_call
+  - pre_tool_call
+  - subagent_start
+  - subagent_stop
+provides_tools:
+  - armoriq_policy_read
+  - armoriq_register_intent_plan
+  - armoriq_trust_delegate
+  - armoriq_trust_reanchor
+  - armoriq_trust_revoke
+provides_middleware:
+  - tool_execution

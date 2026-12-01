@@ -1,0 +1,221 @@
+from pathlib import Path
+
+import pytest
+
+import armorhermes
+from armorhermes.runtime import Settings
+
+PLUGIN_DIR = Path(armorhermes.__file__).parent
+
+
+class FakeCtx:
+    def __init__(self):
+        self.hooks = {}
+        self.middleware = {}
+        self.tools = {}
+        self.commands = {}
+        self.sections = {}
+        self.posted = []
+
+    def register_hook(self, name, callback, **_):
+        self.hooks.setdefault(name, []).append(callback)
+
+    def register_middleware(self, kind, callback):
+        self.middleware[kind] = callback
+
+    def register_tool(self, name, toolset, schema, handler, **_):
+        self.tools[name] = (toolset, schema, handler)
+
+    def register_command(self, name, handler, description="", args_hint="", **_):
+        self.commands[name] = (handler, description)
+
+    def register_system_prompt_section(self, section_id, content, **_):
+        self.sections[section_id] = content
+
+    def post_message(self, text):
+        self.posted.append(text)
+
+    def session_surface(self):
+        return "cli"
+
+    def in_delegated_child(self, **_):
+        return False
+
+    def fork_origin(self):
+        return ""
+
+
+@pytest.fixture
+def env(tmp_path):
+    return {
+        "HOME": str(tmp_path / "home"),
+        "HERMES_HOME": str(tmp_path / "hermes"),
+        "ARMORHERMES_SOCKET": str(tmp_path / "d.sock"),
+    }
+
+
+def test_settings_defaults(tmp_path):
+    settings = Settings.from_env({"HOME": str(tmp_path)}, plugin_dir=PLUGIN_DIR)
+    assert settings.socket_path == tmp_path / ".armoriq/armorhermes/daemon.sock"
+    assert settings.posture_path == tmp_path / ".armoriq/armorhermes/posture.json"
+    assert settings.spool_path == tmp_path / ".armoriq/armorhermes/spool/events.jsonl"
+    assert settings.hermes_home == tmp_path / ".hermes"
+    assert settings.managed_dir == Path("/etc/hermes")
+
+
+def test_settings_overrides(env, tmp_path):
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    settings = Settings.from_env({**env, "HERMES_MANAGED_DIR": str(managed)}, plugin_dir=PLUGIN_DIR)
+    assert settings.socket_path == tmp_path / "d.sock"
+    assert settings.hermes_home == tmp_path / "hermes"
+    assert settings.managed_dir == managed
+
+
+def test_managed_override_is_protected_even_before_it_exists(env, tmp_path):
+    from armorhermes.runtime import build_guard
+
+    settings = Settings.from_env({**env, "HERMES_MANAGED_DIR": str(tmp_path / "nope")}, plugin_dir=PLUGIN_DIR)
+    assert settings.managed_dir == tmp_path / "nope"
+    guard = build_guard(settings)
+    assert guard.check("write_file", {"path": str(tmp_path / "nope" / "config.yaml")}, tmp_path)
+    assert guard.check("write_file", {"path": "/etc/hermes/config.yaml"}, tmp_path)
+
+
+def test_register_wires_every_surface(env, monkeypatch):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    ctx = FakeCtx()
+    armorhermes.register(ctx)
+    assert set(ctx.middleware) == {"tool_execution"}
+    assert "pre_tool_call" in ctx.hooks
+    assert {"on_session_open", "on_session_start", "post_tool_call", "post_api_request"} <= set(ctx.hooks)
+    assert set(ctx.tools) == {
+        "armoriq_register_intent_plan",
+        "armoriq_policy_read",
+        "armoriq_trust_reanchor",
+        "armoriq_trust_revoke",
+        "armoriq_trust_delegate",
+    }
+    assert {toolset for toolset, _, _ in ctx.tools.values()} == {"armoriq"}
+    assert "armor" in ctx.commands
+    assert "armoriq" in ctx.sections
+
+
+def test_register_does_no_io(env, monkeypatch, tmp_path):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    armorhermes.register(FakeCtx())
+    assert not (tmp_path / "home").exists()
+    assert not (tmp_path / "d.sock").exists()
+
+
+def test_manifest_matches_registrations(env, monkeypatch):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    manifest = (PLUGIN_DIR / "plugin.yaml").read_text()
+    ctx = FakeCtx()
+    armorhermes.register(ctx)
+    declared = _yaml_list(manifest, "provides_hooks")
+    assert declared == sorted(ctx.hooks)
+    assert _yaml_list(manifest, "provides_tools") == sorted(ctx.tools)
+    assert _yaml_list(manifest, "provides_middleware") == sorted(ctx.middleware)
+    assert "name: armorhermes" in manifest
+    assert 'requires_hermes: ">=0.23.5"' in manifest
+
+
+def test_pre_tool_call_end_to_end_with_no_daemon_and_no_posture(env, monkeypatch):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    ctx = FakeCtx()
+    armorhermes.register(ctx)
+    gate = ctx.hooks["pre_tool_call"][0]
+    assert gate(tool_name="terminal", args={"command": "ls"}, session_id="s", tool_call_id="c") is None
+    blocked = gate(tool_name="write_file", args={"path": f"{env['HOME']}/.armoriq/x"}, session_id="s", tool_call_id="d")
+    assert blocked["action"] == "block"
+
+
+def _yaml_list(text, key):
+    lines = text.splitlines()
+    start = lines.index(f"{key}:")
+    items = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("  - "):
+            break
+        items.append(line[4:].strip())
+    return sorted(items)
+
+
+def test_posting_a_notice_never_raises():
+    from armorhermes.runtime import post_notice
+
+    class HostCtx(FakeCtx):
+        def post_message(self, text):
+            raise RuntimeError("PluginHostUnsupported")
+
+    post_notice(HostCtx(), "hello")
+    ctx = FakeCtx()
+    post_notice(ctx, "hello")
+    assert ctx.posted == ["hello"]
+
+
+def test_guard_uses_the_session_cwd_and_protects_the_python_prefix(env, monkeypatch, tmp_path):
+    import sys
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    session = tmp_path / "session"
+    (session / ".hermes" / "plugins").mkdir(parents=True)
+
+    class SessionCtx(FakeCtx):
+        def session_cwd(self):
+            return str(session)
+
+    ctx = SessionCtx()
+    armorhermes.register(ctx)
+    gate = ctx.hooks["pre_tool_call"][0]
+    project = gate(
+        tool_name="write_file", args={"path": ".hermes/plugins/x/plugin.yaml"}, session_id="s", tool_call_id="1"
+    )
+    venv = gate(tool_name="write_file", args={"path": f"{sys.prefix}/x.pth"}, session_id="s", tool_call_id="2")
+    ordinary = gate(tool_name="read_file", args={"path": "notes.txt"}, session_id="s", tool_call_id="3")
+    assert project["action"] == "block"
+    assert venv["action"] == "block"
+    assert ordinary is None
+
+
+def test_refused_notice_is_logged_not_raised(caplog):
+    from armorhermes.runtime import post_notice
+
+    class Refused:
+        ok = False
+        error = "gateway_unavailable"
+
+    class RefusingCtx(FakeCtx):
+        def post_message(self, text):
+            return Refused()
+
+    with caplog.at_level("WARNING", logger="armorhermes"):
+        post_notice(RefusingCtx(), "hello")
+    assert "gateway_unavailable" in caplog.text
+
+
+def test_notices_share_one_worker_in_order():
+    from armorhermes.runtime import Notifier
+
+    ctx = FakeCtx()
+    notifier = Notifier(ctx)
+    for text in ("a", "b", "c"):
+        notifier(text)
+    notifier.queue.join()
+    assert ctx.posted == ["a", "b", "c"]
+
+
+def test_guard_protects_the_default_hermes_home_in_profile_mode(env, monkeypatch, tmp_path):
+    from armorhermes.runtime import Settings, build_guard
+
+    settings = Settings.from_env(env, plugin_dir=PLUGIN_DIR)
+    monkeypatch.setattr("armorhermes.runtime._hermes_home", lambda s: tmp_path / "hermes" / "profiles" / "work")
+    guard = build_guard(settings)
+    assert guard.default_hermes_home == tmp_path / "hermes"
+    assert guard.check("read_file", {"path": str(tmp_path / "hermes" / "auth.json")}, tmp_path)
