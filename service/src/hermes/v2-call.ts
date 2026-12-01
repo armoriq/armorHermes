@@ -45,14 +45,35 @@ function fileReadings(file: string, home: string, workspace: string | null): Rec
 
 const UNKNOWN_OPERAND = (word: string): Record<string, unknown> => ({ path: word, withinWorkspace: false });
 
+// The path an argument names: the word itself, the value of key=value or --opt=value, or the value
+// glued to a short option (-C/etc, -o/x). Null for options and URLs that name no path.
+function operandOf(word: string): string | null {
+  if (!word || word.includes("://")) return null;
+  const eq = word.indexOf("=");
+  if (eq > 0 && /^-{0,2}[A-Za-z][\w-]*$/.test(word.slice(0, eq))) {
+    const value = word.slice(eq + 1);
+    return value.includes("/") || /[$`]/.test(value) ? value : null;
+  }
+  if (word.startsWith("-")) {
+    const glued = /^-[A-Za-z](.+)$/.exec(word)?.[1];
+    return glued !== undefined && (glued.includes("/") || /[$`]/.test(glued)) ? glued : null;
+  }
+  return word;
+}
+
 function shellFileFacts(command: string, cwd: string | null, home: string, workspace: string | null): Record<string, unknown>[] {
   const parsed = parseShell(command, { cwd, home });
   if (!parsed.ok) return workspace === null ? [] : [UNKNOWN_OPERAND(command)];
   const files = new Set<string>();
   const unknown: Record<string, unknown>[] = [];
   for (const segment of parsed.segments) {
-    for (const word of [...segment.argv.slice(1), ...segment.redirects]) {
-      if (!word || word.startsWith("-") || word.includes("://")) continue;
+    for (const raw of [...segment.argv.slice(1), ...segment.redirects]) {
+      const word = operandOf(raw);
+      if (word === null) continue;
+      if (/[$`*?[]/.test(word)) {
+        if (workspace !== null) unknown.push(UNKNOWN_OPERAND(raw));
+        continue;
+      }
       const expanded = expandHome(word, home);
       if (path.isAbsolute(expanded)) files.add(path.normalize(expanded));
       else if (segment.cwd) files.add(path.resolve(segment.cwd, expanded));

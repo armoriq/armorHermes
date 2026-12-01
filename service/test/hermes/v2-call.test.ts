@@ -68,3 +68,21 @@ describe("shell operands fail closed", () => {
     expect(verdict(v2("terminal", { command: "echo 'unterminated" }))).toBe("block");
   });
 });
+
+describe("operand forms that point outside (phase 2 review)", () => {
+  test.each([
+    ["cp evil $T/cron.d/x"],
+    ["cp evil $(echo /etc)/x"],
+    ["cp evil --target-directory=/etc"],
+    ["dd if=evil of=/etc/x"],
+    ["tar -C/etc -xf a.tar"],
+    ["gcc -o/usr/local/bin/x a.c"],
+    ["cp evil /et?/x"],
+  ])("%s is outside the workspace", (command) => {
+    expect(verdict(v2("terminal", { command }))).toBe("block");
+  });
+
+  test.each([["cp a.txt b.txt"], ["dd if=a of=b"], ["git commit -m wip"], ["tar -xf a.tar"]])("%s stays inside", (command) => {
+    expect(verdict(v2("terminal", { command }))).toBe("allow");
+  });
+});

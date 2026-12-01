@@ -80,7 +80,7 @@ def wire(ctx: Any, settings: Settings) -> None:
         guard=lambda: build_guard(settings),
         client=client,
         posture=posture,
-        cwd=lambda: _session_cwd(ctx),
+        cwd=lambda task_id: _session_cwd(ctx, task_id),
         toolset=_toolset,
         notify=notify,
         context=lambda: _session_context(ctx),
@@ -187,12 +187,27 @@ def _install_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def _session_cwd(ctx: Any) -> Path:
+def _session_cwd(ctx: Any, task_id: str = "") -> Path:
+    live = _live_terminal_cwd(task_id)
+    if live:
+        return Path(live)
     try:
         value = ctx.session_cwd()
     except Exception:
         value = ""
     return Path(value) if value else Path.cwd()
+
+
+def _live_terminal_cwd(task_id: str) -> str:
+    # Hermes resolves file paths and runs commands in the terminal's per-task directory, which `cd` moves;
+    # ctx.session_cwd() is the declared workspace. No public seam exposes the per-task record.
+    try:
+        from tools.terminal_tool import get_session_cwd
+
+        value = get_session_cwd(task_id or None)
+    except Exception:
+        return ""
+    return value if isinstance(value, str) else ""
 
 
 def _toolset(tool_name: str) -> str:

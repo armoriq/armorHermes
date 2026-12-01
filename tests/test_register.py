@@ -220,3 +220,22 @@ def test_guard_protects_the_default_hermes_home_in_profile_mode(env, monkeypatch
     guard = build_guard(settings)
     assert guard.default_hermes_home == tmp_path / "hermes"
     assert guard.check("read_file", {"path": str(tmp_path / "hermes" / "auth.json")}, tmp_path)
+
+
+def test_session_cwd_prefers_the_live_terminal_directory(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    class Ctx:
+        def session_cwd(self):
+            return str(tmp_path / "workspace")
+
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(tmp_path / "moved") if key == "task-1" else None
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+    assert _session_cwd(Ctx(), "task-1") == tmp_path / "moved"
+    assert _session_cwd(Ctx(), "task-2") == tmp_path / "workspace"
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", None)
+    assert _session_cwd(Ctx(), "task-1") == tmp_path / "workspace"

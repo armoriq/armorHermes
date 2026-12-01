@@ -97,7 +97,7 @@ class Gate:
     def _cached_decide(self, tool_name: str, args: dict, kwargs: dict) -> Decision:
         ids = {key: str(kwargs.get(key) or "") for key in ID_KEYS}
         guard = self.guard()
-        cwd = self._safe_cwd(guard)
+        cwd = self._safe_cwd(guard, ids)
         key = _cache_key(tool_name, args, ids, cwd) if ids["tool_call_id"] else None
         if key:
             with self._lock:
@@ -142,9 +142,9 @@ class Gate:
             LOG.warning("armorhermes: daemon gave no decision for %s (%s)", tool_name, type(exc).__name__)
             return self._fallback(cap, exc)
 
-    def _safe_cwd(self, guard: Guard) -> Path:
+    def _safe_cwd(self, guard: Guard, ids: dict) -> Path:
         try:
-            return Path(self.cwd())
+            return Path(self.cwd(ids.get("task_id") or ""))
         except Exception:
             return guard.home
 

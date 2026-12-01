@@ -40,7 +40,7 @@ def make_gate(home, client, posture="enforce", notices=None, cwd=None):
         guard=lambda: guard,
         client=client,
         posture=lambda: posture,
-        cwd=cwd or (lambda: home),
+        cwd=cwd or (lambda task_id: home),
         toolset=lambda name: TOOLSETS.get(name, ""),
         notify=sink.append,
         context=lambda: {"surface": "cli"},
@@ -67,8 +67,15 @@ def test_daemon_allow_returns_no_directive(home):
 def test_decide_carries_the_session_cwd(home):
     client = FakeClient({"verdict": "allow"})
     work = home / "work"
-    pre(make_gate(home, client, cwd=lambda: work), "terminal", {"command": "ls"})
+    pre(make_gate(home, client, cwd=lambda task_id: work), "terminal", {"command": "ls"})
     assert client.calls[0][1]["cwd"] == str(work)
+
+
+def test_the_cwd_is_asked_for_the_calling_task(home):
+    asked = []
+    client = FakeClient({"verdict": "allow"})
+    pre(make_gate(home, client, cwd=lambda task_id: asked.append(task_id) or home), "terminal", {"command": "ls"})
+    assert asked and set(asked) == {"t1"}
 
 
 def test_daemon_deny_blocks_with_its_message(home):
@@ -194,7 +201,7 @@ def test_fallback_decisions_are_not_cached(home):
 def test_cache_is_scoped_to_the_working_directory(home, tmp_path):
     where = [home]
     client = FakeClient({"verdict": "allow"})
-    gate = make_gate(home, client, cwd=lambda: where[0])
+    gate = make_gate(home, client, cwd=lambda task_id: where[0])
     pre(gate, "terminal", {"command": "ls"})
     where[0] = tmp_path
     pre(gate, "terminal", {"command": "ls"})
