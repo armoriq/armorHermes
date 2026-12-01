@@ -37,3 +37,8 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/shared-lock.test.ts` | `test/core/shared-lock.test.ts` | 575514cb0cad803753b1de2c568c22cc2399da06 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/helpers/stub.ts` | `test/core/helpers/stub.ts` | 8ebcb61b9ff229d8e23be5f7236eea2f6051cd00 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/helpers/outbox-child.ts` | `test/core/helpers/outbox-child.ts` | fea2bd9ef3220543cbe5d1dac03f8ce285077886 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/shell.ts` | `src/adapter/shell.ts` | afdc6dc761daf9d36ec4b31be50e8a195c58914e |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/shell-policy.ts` | `src/adapter/shell-policy.ts` | 0221934559854378c014c98d2ddeeecb6284e3ee |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell.test.ts` | `test/adapter/shell.test.ts` | aa58046643706e62263786c53ce396ea81a95c27 |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell-policy.test.ts` | `test/adapter/shell-policy.test.ts` | 5b51b629350c14a38dfcdab1ab2438f63f302a2c |
+| armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/shell-lexer-parity.test.ts` | `test/adapter/shell-lexer-parity.test.ts` | fac89a32a94484ba622de7108e95c24673c4f6cd |
