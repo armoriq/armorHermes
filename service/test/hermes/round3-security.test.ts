@@ -52,3 +52,26 @@ describe("phase 2 review, round 3", () => {
     expect(permitLs("/tmp/evil/ls")).not.toBe("permit");
   });
 });
+
+describe("automated review of round 3", () => {
+  const forbidRmOnly = () => {
+    const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "r", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "rm" }] }] }, HERMES_VOCABULARY);
+    if (!c.ok) throw new Error(c.error);
+    return (command: string) => segmentedPolicy(c.policy, { isShell: () => true, home: "/h" }).evaluate({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command } }).effect;
+  };
+
+  test("a # inside ${...} or $(...) is not taken as a comment that hides later commands", () => {
+    expect(forbidRmOnly()("echo ${x:- #}; rm -rf y")).toBe("forbid");
+    expect(forbidRmOnly()("echo `echo #`; rm -rf y")).toBe("forbid");
+  });
+
+  test("brace sequences with a step, or that cannot be expanded, fail closed", () => {
+    expect(names("cat ~/.{a..c..2}rmoriq/x")).toBe(true);
+    expect(names("cat ~/.{a..Z..3}rmoriq/x")).toBe(true);
+  });
+
+  test("equivalence classes and collating symbols in brackets are read", () => {
+    expect(names("cat ~/.armo[[=r=]]iq/x")).toBe(true);
+    expect(names("cat ~/.armo[[.r.]]iq/x")).toBe(true);
+  });
+});

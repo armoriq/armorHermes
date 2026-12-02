@@ -405,6 +405,8 @@ function joinContinuations(command: string): string {
   let out = "";
   let quote: "'" | '"' | null = null;
   let dollars = 0;
+  let nested = 0;
+  let backtick = false;
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     const run = c === "$" ? dollars : 0;
@@ -424,7 +426,10 @@ function joinContinuations(command: string): string {
       i++;
       continue;
     }
-    if (c === "#" && quote === null && (i === 0 || /[\s;&|()]/.test(command[i - 1]!))) {
+    if (quote === null && c === "$" && (command[i + 1] === "{" || command[i + 1] === "(")) nested++;
+    else if (quote === null && nested > 0 && (c === "}" || c === ")")) nested--;
+    else if (quote === null && c === "`") backtick = !backtick;
+    if (c === "#" && quote === null && nested === 0 && !backtick && (i === 0 || /[\s;&|()]/.test(command[i - 1]!))) {
       const end = command.indexOf("\n", i);
       if (end < 0) return out;
       i = end - 1;

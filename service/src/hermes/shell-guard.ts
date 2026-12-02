@@ -13,13 +13,14 @@ export interface ShellGuardContext {
 
 // Bash's {a..e} and {1..9} brace sequences (no step), capped like brace lists.
 function sequence(body: string): string[] | null {
-  const m = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$/.exec(body);
+  const m = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$/.exec(body);
   if (!m) return null;
+  const step = Math.max(1, Math.abs(Number(m[3] ?? 1)));
   const numeric = /\d/.test(m[1]!) && /\d/.test(m[2]!);
   const from = numeric ? Number(m[1]) : m[1]!.charCodeAt(0);
   const to = numeric ? Number(m[2]) : m[2]!.charCodeAt(0);
   const out: string[] = [];
-  for (let n = from; out.length < MAX_BRACE_WORDS && (from <= to ? n <= to : n >= to); n += from <= to ? 1 : -1) out.push(numeric ? String(n) : String.fromCharCode(n));
+  for (let n = from; out.length < MAX_BRACE_WORDS && (from <= to ? n <= to : n >= to); n += from <= to ? step : -step) out.push(numeric ? String(n) : String.fromCharCode(n));
   return out;
 }
 
@@ -27,6 +28,11 @@ function sequence(body: string): string[] | null {
 // sits, so a start the parser cannot know ($(echo ~), ~+, ~user, a failed cd) does not hide it.
 function namesComponent(word: string, name: string): boolean {
   return word.split("/").some((part) => (GLOB.test(part) ? componentRegex(part).test(name) : part.toLowerCase() === name.toLowerCase()));
+}
+
+function unknownSequence(word: string): boolean {
+  for (const m of word.matchAll(/\{([^{}]*\.\.[^{}]*)\}/g)) if (sequence(m[1]!) === null) return true;
+  return false;
 }
 
 function nestedBraces(word: string): boolean {
@@ -55,7 +61,10 @@ function expandBraces(word: string, out: string[] = []): string[] {
 const POSIX_CLASSES: Readonly<Record<string, string>> = { alpha: "a-zA-Z", lower: "a-z", upper: "A-Z", digit: "0-9", alnum: "a-zA-Z0-9", xdigit: "0-9a-fA-F" };
 
 function componentRegex(pattern: string): RegExp {
-  const glob = pattern.replace(/\[:([a-z]+):\]/g, (_m, name: string) => POSIX_CLASSES[name] ?? "\\s\\S");
+  const glob = pattern
+    .replace(/\[:([a-z]+):\]/g, (_m, name: string) => POSIX_CLASSES[name] ?? "\\s\\S")
+    .replace(/\[([=.])(.)\1\]/g, "$2")
+    .replace(/\[([=.])[^\]]*\1\]/g, "\\s\\S");
   let source = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
@@ -102,7 +111,7 @@ function dynamicReaches(word: string, cwd: string | null, dir: string): boolean 
 }
 
 function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): boolean {
-  if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word))) return true;
+  if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word) || unknownSequence(word))) return true;
   const home = expandHome(word, ctx.home);
   if (dynamicReaches(home, cwd, ctx.dir)) return true;
   const expansions = expandBraces(home);
