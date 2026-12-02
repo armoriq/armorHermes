@@ -11,6 +11,7 @@ export interface Paths {
   readonly install: string;
   readonly spool: string;
   readonly lock: string;
+  readonly mcpStatus: string;
 }
 
 // Must match Settings.from_env in armorhermes/runtime.py.
@@ -24,5 +25,6 @@ export function resolvePaths(env: Env): Paths {
     install: path.join(stateDir, "install.json"),
     spool: path.join(stateDir, "spool", "events.jsonl"),
     lock: path.join(stateDir, "daemon.lock"),
+    mcpStatus: path.join(stateDir, "mcp-status.json"),
   };
 }

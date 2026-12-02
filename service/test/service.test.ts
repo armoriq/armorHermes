@@ -89,3 +89,19 @@ describe("the service, command extras", () => {
     expect(await ask("command", { text: "rebind", ids })).toEqual({ text: expect.stringContaining("Intent token cleared") });
   });
 });
+
+describe("MCP approvals over the socket", () => {
+  test("list, approve and persist", async () => {
+    expect(await ask("command", { text: "mcp list", ids })).toEqual({ text: "No MCP servers detected yet." });
+    expect(await ask("command", { text: "mcp approve github", ids })).toEqual({ text: expect.stringContaining('"github" approved') });
+    expect(await ask("command", { text: "mcp list", ids })).toEqual({ text: expect.stringContaining("github — approved") });
+    const end = Date.now() + 1000;
+    while (!existsSync(service.paths.mcpStatus) && Date.now() < end) await Bun.sleep(10);
+    expect(JSON.parse(readFileSync(service.paths.mcpStatus, "utf8"))).toEqual({ servers: { github: "approved" } });
+  });
+
+  test("deny blocks the server in the next list", async () => {
+    await ask("command", { text: "mcp deny github", ids });
+    expect(await ask("command", { text: "mcp list", ids })).toEqual({ text: expect.stringContaining("github — denied") });
+  });
+});

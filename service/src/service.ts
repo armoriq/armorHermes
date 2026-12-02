@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import type { BackendAccess, Fetch } from "./adapter/backend-http.ts";
-import { createMcpGate } from "./adapter/mcp-gate.ts";
+import { createMcpGate, type McpGate } from "./adapter/mcp-gate.ts";
 import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
@@ -11,6 +11,7 @@ import { createAuth, loginBinding } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
+import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
@@ -22,6 +23,7 @@ import { createSessionStore } from "./hermes/sessions.ts";
 import { drainSpool } from "./hermes/spool.ts";
 import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
 import { handlePolicyCommand } from "./hermes/policy-commands.ts";
+import { mcpCommand } from "./hermes/mcp-commands.ts";
 import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
@@ -77,7 +79,15 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onOrgMode: (mode) => auth.orgMode.set(mode),
   });
   const bundle = createPolicyBundle({ access, log, ...fetchOpt });
-  const mcpGate = createMcpGate({ access, log, ownServer: OWN_MCP_SERVER, ...fetchOpt });
+  let mcpGate: McpGate;
+  mcpGate = createMcpGate({
+    access,
+    log,
+    ownServer: OWN_MCP_SERVER,
+    ...fetchOpt,
+    initial: loadMcpStatus(paths.mcpStatus),
+    onChange: () => void saveMcpStatus(paths.mcpStatus, mcpGate.statuses()).catch((error) => log.warn("MCP status write failed", { error: String(error) })),
+  });
   const reachability = createReachability({
     log,
     headers: auth.headers,
@@ -183,6 +193,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         const result = await syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
         return { text: result.text };
       }
+      if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
       if (word === "rebind") {
         sessions.clearPlan(conversationOf(body) as SessionID);
         return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
