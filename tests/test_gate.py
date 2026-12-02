@@ -425,3 +425,11 @@ def test_an_unknown_process_action_is_blocked(home):
     gate = make_gate(home, client)
     assert pre(gate, "process_manage", {"action": "Write", "session_id": "p", "data": "rm -r"}, tool_call_id="a")["action"] == "block"
     assert pre(gate, "process_manage", {"action": "poll", "session_id": "p"}, tool_call_id="b") is None
+
+
+def test_explicit_null_data_is_judged_as_hermes_writes_it(home):
+    seen = _combined_after(home, [
+        {"action": "write", "session_id": "p", "data": "rm -rf /x/"},
+        {"action": "submit", "session_id": "p", "data": None},
+    ])
+    assert seen == ["rm -rf /x/", "rm -rf /x/None\n"]

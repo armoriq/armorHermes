@@ -162,8 +162,8 @@ class Gate:
             return UNKNOWN_ACTION
         if not ids["tool_call_id"]:
             return NO_CALL_ID
-        raw = args.get("data")
-        data = "" if raw is None else raw if isinstance(raw, str) else str(raw)
+        raw = args.get("data", "")
+        data = raw if isinstance(raw, str) else str(raw)
         text = data + "\n" if action == "submit" else data
         process = _process_key(args.get("session_id"))
         with self._lock:

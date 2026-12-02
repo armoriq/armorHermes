@@ -54,7 +54,8 @@ export function acquireInstanceLock(file: string): InstanceLock | null {
 }
 
 // Moves the lock aside and keeps it gone only if it still holds what was judged stale, so two
-// starters that both saw a dead owner cannot remove each other's fresh lock.
+// starters that both saw a dead owner do not remove each other's fresh lock. A third starter that
+// links its lock in during the moment the file is aside can still race.
 export function takeOver(file: string, seen: string): boolean {
   const aside = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.stale`;
   try {

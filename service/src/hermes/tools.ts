@@ -12,6 +12,7 @@ export interface HermesCall {
   readonly cwd: string;
   readonly combinedInput: string | null;
   readonly workspace?: string;
+  readonly processCwd?: string | null;
   readonly hermesHome?: string | null;
 }
 
@@ -276,7 +277,7 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
     return resolved ?? raw;
   };
   const readAt = (raw: string): void => {
-    const bases = raw.startsWith("~") || path.isAbsolute(raw) ? [call.cwd] : [...new Set([call.cwd, call.workspace ?? call.cwd])];
+    const bases = raw.startsWith("~") || path.isAbsolute(raw) ? [call.cwd] : [...new Set([call.cwd, call.workspace ?? call.cwd, call.processCwd ?? call.cwd])];
     for (const base of bases) {
       const resolved = resolvePath(raw, base, home);
       if (resolved === null) uncheckable ??= `${raw} cannot be resolved (another user's home or a symlink loop)`;
@@ -301,7 +302,9 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   if (hasText(args.path)) args.path = resolve(args.path);
   if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
   if (call.tool === "search_files" && hasText(call.args.path) && /[,\s]/.test(call.args.path.trim())) {
-    for (const part of call.args.path.split(/[,\s]+/).filter(Boolean)) extras.push({ tool: "search_files", args: { ...rest, path: resolve(part) } });
+    const whole = call.args.path.trim();
+    const parts = whole.includes(",") ? whole.split(",").map((p) => p.trim()) : whole.split(/\s+/);
+    for (const part of parts.filter(Boolean)) extras.push({ tool: "search_files", args: { ...rest, path: resolve(part) } });
   }
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {

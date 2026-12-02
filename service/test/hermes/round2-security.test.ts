@@ -33,7 +33,8 @@ describe("security re-review (phase 2 review, round 2)", () => {
 
   test("search_files with several paths judges each one", () => {
     const paths = map("search_files", { pattern: "KEY", path: "src ~/.hermes/.env,docs" }).calls.map((c) => c.args.path);
-    expect(paths).toEqual(expect.arrayContaining(["/ahtest/ws/src", "/ahtest/.hermes/.env", "/ahtest/ws/docs"]));
+    expect(paths).toEqual(expect.arrayContaining(["/ahtest/ws/src ~/.hermes/.env", "/ahtest/ws/docs"]));
+    expect(map("search_files", { pattern: "KEY", path: "src ~/.hermes/.env" }).calls.map((c) => c.args.path)).toEqual(expect.arrayContaining(["/ahtest/ws/src", "/ahtest/.hermes/.env"]));
   });
 
   test("a bash_program rule matches the program however it is written", () => {
@@ -86,5 +87,23 @@ describe("automated review of round 2, part 3", () => {
 
   test("an escaped $ does not shift the $' parity", () => {
     expect(names("echo \\$$'\\''; cat ~/.armo\\\nriq/x")).toBe(true);
+  });
+});
+
+describe("round 3 review", () => {
+  const searched = (p: string) => map("search_files", { pattern: "x", path: p }).calls.map((c) => c.args.path);
+
+  test("a comma list splits on commas only and keeps spaces inside a part, like Hermes", () => {
+    expect(searched("/ahtmp/secret dir, /etc2")).toEqual(expect.arrayContaining(["/ahtmp/secret dir", "/etc2"]));
+    expect(searched("/ahtmp/secret dir, /etc2")).not.toContain("/ahtmp/secret");
+  });
+
+  test("with no comma, whitespace splits", () => {
+    expect(searched("src docs")).toEqual(expect.arrayContaining(["/ahtest/ws/src", "/ahtest/ws/docs"]));
+  });
+
+  test("a relative media path is also judged against the Hermes process directory", () => {
+    const m = toCoreCalls({ tool: "vision_analyze", toolset: "", args: { image_url: "auth.json" }, cwd: "/ahtest/ws", workspace: "/ahtest/ws", processCwd: "/ahtest/.hermes", combinedInput: null }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
+    expect(m.calls.filter((c) => c.tool === "read_file").map((c) => c.args.path)).toEqual(["/ahtest/ws/auth.json", "/ahtest/.hermes/auth.json"]);
   });
 });

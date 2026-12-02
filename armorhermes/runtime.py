@@ -84,7 +84,7 @@ def wire(ctx: Any, settings: Settings) -> None:
         cwd=lambda task_id: _session_cwd(ctx, task_id),
         toolset=_toolset,
         notify=notify,
-        context=lambda: {**_session_context(ctx), "hermes_home": str(settings.hermes_home)},
+        context=lambda: _decide_context(ctx, settings),
     )
     events = Events(client=client, spool_path=settings.spool_path)
     banner = Banner(client=client, posture=posture, notify=notify)
@@ -157,6 +157,14 @@ class Notifier:
                 context.run(post_notice, self.ctx, text)
             finally:
                 self.queue.task_done()
+
+
+def _decide_context(ctx: Any, settings: Settings) -> dict:
+    try:
+        process_cwd = str(Path.cwd())
+    except OSError:
+        process_cwd = ""
+    return {**_session_context(ctx), "hermes_home": str(_hermes_home(settings)), "process_cwd": process_cwd}
 
 
 def _hermes_home(settings: Settings) -> Path:

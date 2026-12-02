@@ -314,3 +314,38 @@ def test_live_cwd_uses_the_gateway_session_key_first(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "tools.approval", approval)
     monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
     assert _session_cwd(_Ctx(str(tmp_path)), "task-1") == moved
+
+
+def test_decide_context_sends_the_hermes_home_hermes_uses_and_the_process_directory(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes import runtime
+
+    constants = types.ModuleType("hermes_constants")
+    constants.get_hermes_home = lambda: str(tmp_path / "profile-home")
+    monkeypatch.setitem(sys.modules, "hermes_constants", constants)
+    monkeypatch.chdir(tmp_path)
+    settings = runtime.Settings.from_env({"HOME": str(tmp_path)}, tmp_path / "plugin")
+    context = runtime._decide_context(_Ctx(str(tmp_path)), settings)
+    assert context["hermes_home"] == str(tmp_path / "profile-home")
+    assert context["process_cwd"] == str(tmp_path)
+
+
+def test_live_cwd_of_a_delegated_child_uses_its_task_id(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    child_dir = tmp_path / "child"
+    child_dir.mkdir()
+    approval = types.ModuleType("tools.approval")
+    approval.get_current_session_key = lambda default="": "parent-key"
+    delegation = types.ModuleType("agent.delegation_context")
+    delegation.is_delegated_child_context = lambda: True
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(child_dir) if key == "child-task" else str(tmp_path)
+    for name, module in (("tools.approval", approval), ("agent.delegation_context", delegation), ("tools.terminal_tool", live)):
+        monkeypatch.setitem(sys.modules, name, module)
+    assert _session_cwd(_Ctx(str(tmp_path)), "child-task") == child_dir
