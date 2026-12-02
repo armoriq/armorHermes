@@ -364,8 +364,6 @@ function fieldValue(field: string, f: Fields): unknown {
   switch (field) {
     case "bash.program":
       return bashFields(f).program;
-    case "bash.program.written":
-      return bashFields(f).written;
     case "bash.raw":
       return bashFields(f).raw;
     case "bash.hasWriteRedirection":
@@ -424,13 +422,12 @@ function expectedNames(field: string, value: Json, tools: ToolVocabulary): Json 
   return widen(value);
 }
 
-// bash.program is the program's base name (so a forbid on rm reaches /bin/rm), except where that
-// reading would widen what a statement allows: a permit's positive test, or a forbid's negated one,
-// reads the program as written (so a permit on ls does not cover /tmp/evil/ls).
+// bash.program is read both as the program's base name and as written: a forbid or approval holds
+// when either reading matches (so a rule on rm reaches /bin/rm, and one on ^/tmp/ still works), and a
+// permit only when both do (so a permit on ls does not cover /tmp/evil/ls).
 function compileCondition(condition: Condition, where: string, tools: ToolVocabulary, effect: PolicyEffect = "forbid"): Predicate | string {
-  const { op } = condition;
+  const { op, field } = condition;
   const negated = op === "not_in" || op === "not_matches";
-  const field = condition.field === "bash.program" && (effect === "permit") !== negated ? "bash.program.written" : condition.field;
   const many = multiValued(field);
   let value = condition.value;
   if (many && (op === "eq" || op === "in" || op === "not_in")) {
@@ -439,6 +436,11 @@ function compileCondition(condition: Condition, where: string, tools: ToolVocabu
   }
   const test = testPredicate(op, value, where);
   if (typeof test === "string") return test;
+  if (field === "bash.program") {
+    const holds = (reading: string) => (negated ? !test(reading) : test(reading));
+    const readings = (f: Fields) => [bashFields(f).program, bashFields(f).written];
+    return effect === "permit" ? (f) => readings(f).every(holds) : (f) => readings(f).some(holds);
+  }
   if (many) {
     if (op === "within_workspace") return (f) => test(many(f)[0]);
     return negated ? (f) => !many(f).some(test) : (f) => many(f).some(test);

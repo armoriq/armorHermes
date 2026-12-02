@@ -1,0 +1,54 @@
+import { describe, expect, test } from "bun:test";
+import { segmentedPolicy } from "../../src/adapter/shell-policy.ts";
+import { compilePolicy } from "../../src/core/policy.ts";
+import type { SessionID } from "../../src/core/types.ts";
+import { shellNamesDir } from "../../src/hermes/shell-guard.ts";
+import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
+
+const names = (command: string, cwd = "/ahp/dev/ws") => shellNamesDir(command, { cwd, home: "/ahp/dev", dir: "/ahp/dev/.armoriq" });
+
+describe("phase 2 review, round 3", () => {
+  test.each([
+    ["cat $(echo ~)/.armo[r]iq/credentials.json"],
+    ["cat `echo ~`/.armo[r]iq/credentials.json"],
+    ["H=$(echo ~); cat $H/.armo[r]iq/credentials.json"],
+    ["cat ${HOME%/}/.armo[r]iq/credentials.json"],
+    ["cat $PWD/../.armo[r]iq/credentials.json"],
+    ["cat ~+/../.armor'i'q/credentials.json"],
+    ["cat ~mohit/.armo[r]iq/credentials.json"],
+    ["cd $(echo ~) && cat .armor'i'q/credentials.json"],
+    ["cat ~/.armo[[:alpha:]]iq/credentials.json"],
+    ["cat ~/.armo[[:lower:]]iq/credentials.json"],
+    ["cat ~/.{a..a}rmoriq/credentials.json"],
+    ["cd /nonexistent; cat .armor\"i\"q/credentials.json"],
+    ["(cd /tmp); cat .armo[r]iq/credentials.json"],
+  ])("%s is treated as reaching ~/.armoriq", (command) => {
+    expect(names(command, "/ahp/dev")).toBe(true);
+  });
+
+  test("ordinary commands are not", () => {
+    expect(names("ls ~/.config/[a-z]* && echo {1..3}")).toBe(false);
+  });
+
+  const forbidRm = (conditions: unknown[], effect = "forbid") => {
+    const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: effect === "permit" ? "deny" : "allow" }, statements: [{ id: "r", effect, action: { type: "tool", eq: "Bash" }, conditions }] }, HERMES_VOCABULARY);
+    if (!c.ok) throw new Error(c.error);
+    return (command: string) => segmentedPolicy(c.policy, { isShell: () => true, home: "/h" }).evaluate({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command } }).effect;
+  };
+
+  test("a comment does not swallow the next line through a backslash-newline", () => {
+    const effect = forbidRm([{ field: "bash.program", op: "eq", value: "rm" }]);
+    expect(effect("true # x \\\nrm -rf y")).toBe("forbid");
+    expect(effect("echo a # x \\\nrm -rf y")).toBe("forbid");
+    expect(effect("echo a#b \\\nrm -rf y")).toBe("permit");
+  });
+
+  test("forbids on a program path still match, and a permit needs every reading", () => {
+    expect(forbidRm([{ field: "bash.program", op: "matches", value: "^/tmp/" }])("/tmp/evil x")).toBe("forbid");
+    expect(forbidRm([{ field: "bash.program", op: "eq", value: "/tmp/evil" }])("/tmp/evil x")).toBe("forbid");
+    expect(forbidRm([{ field: "bash.program", op: "eq", value: "rm" }])("/bin/rm x")).toBe("forbid");
+    const permitLs = forbidRm([{ field: "bash.program", op: "eq", value: "ls" }], "permit");
+    expect(permitLs("ls -la")).toBe("permit");
+    expect(permitLs("/tmp/evil/ls")).not.toBe("permit");
+  });
+});

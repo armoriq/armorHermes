@@ -11,6 +11,24 @@ export interface ShellGuardContext {
   readonly dir: string;
 }
 
+// Bash's {a..e} and {1..9} brace sequences (no step), capped like brace lists.
+function sequence(body: string): string[] | null {
+  const m = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$/.exec(body);
+  if (!m) return null;
+  const numeric = /\d/.test(m[1]!) && /\d/.test(m[2]!);
+  const from = numeric ? Number(m[1]) : m[1]!.charCodeAt(0);
+  const to = numeric ? Number(m[2]) : m[2]!.charCodeAt(0);
+  const out: string[] = [];
+  for (let n = from; out.length < MAX_BRACE_WORDS && (from <= to ? n <= to : n >= to); n += from <= to ? 1 : -1) out.push(numeric ? String(n) : String.fromCharCode(n));
+  return out;
+}
+
+// Any path component that is, or can glob to, the protected directory's name counts wherever it
+// sits, so a start the parser cannot know ($(echo ~), ~+, ~user, a failed cd) does not hide it.
+function namesComponent(word: string, name: string): boolean {
+  return word.split("/").some((part) => (GLOB.test(part) ? componentRegex(part).test(name) : part.toLowerCase() === name.toLowerCase()));
+}
+
 function nestedBraces(word: string): boolean {
   let depth = 0;
   for (const c of word) {
@@ -25,15 +43,19 @@ function expandBraces(word: string, out: string[] = []): string[] {
   const open = word.indexOf("{");
   const close = open < 0 ? -1 : word.indexOf("}", open);
   const body = close < 0 ? "" : word.slice(open + 1, close);
-  if (open < 0 || close < 0 || !body.includes(",")) {
+  const choices = body.includes(",") ? body.split(",") : sequence(body);
+  if (open < 0 || close < 0 || choices === null) {
     out.push(word);
     return out;
   }
-  for (const choice of body.split(",")) expandBraces(word.slice(0, open) + choice + word.slice(close + 1), out);
+  for (const choice of choices) expandBraces(word.slice(0, open) + choice + word.slice(close + 1), out);
   return out;
 }
 
-function componentRegex(glob: string): RegExp {
+const POSIX_CLASSES: Readonly<Record<string, string>> = { alpha: "a-zA-Z", lower: "a-z", upper: "A-Z", digit: "0-9", alnum: "a-zA-Z0-9", xdigit: "0-9a-fA-F" };
+
+function componentRegex(pattern: string): RegExp {
+  const glob = pattern.replace(/\[:([a-z]+):\]/g, (_m, name: string) => POSIX_CLASSES[name] ?? "\\s\\S");
   let source = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
@@ -85,7 +107,9 @@ function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): 
   if (dynamicReaches(home, cwd, ctx.dir)) return true;
   const expansions = expandBraces(home);
   if (expansions.length >= MAX_BRACE_WORDS) return true;
+  const name = path.basename(ctx.dir);
   for (const expanded of expansions) {
+    if (namesComponent(expanded, name)) return true;
     const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : cwd ? path.join(cwd, expanded) : null;
     if (absolute !== null && reaches(absolute, ctx.dir)) return true;
   }

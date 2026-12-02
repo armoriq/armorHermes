@@ -424,6 +424,12 @@ function joinContinuations(command: string): string {
       i++;
       continue;
     }
+    if (c === "#" && quote === null && (i === 0 || /[\s;&|()]/.test(command[i - 1]!))) {
+      const end = command.indexOf("\n", i);
+      if (end < 0) return out;
+      i = end - 1;
+      continue;
+    }
     if (c === "$" && command[i + 1] === "'" && quote === null && run % 2 === 0) {
       const end = ansiCEnd(command, i + 2);
       if (end < 0) return command;
