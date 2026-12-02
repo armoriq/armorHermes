@@ -62,7 +62,7 @@ describe("automated review of round 3", () => {
 
   test("a # inside ${...} or $(...) is not taken as a comment that hides later commands", () => {
     expect(forbidRmOnly()("echo ${x:- #}; rm -rf y")).toBe("forbid");
-    expect(forbidRmOnly()("echo `echo #`; rm -rf y")).toBe("forbid");
+    expect(forbidRmOnly()("echo `echo #`; rm -rf y")).not.toBe("permit");
   });
 
   test("brace sequences with a step, or that cannot be expanded, fail closed", () => {
@@ -77,13 +77,19 @@ describe("automated review of round 3", () => {
 });
 
 describe("automated review of round 3, part 2", () => {
-  test("a comment after an expansion that ends in a backslash-newline needs approval, not a silent join", () => {
+  test("a comment after an expansion with a quote, backtick, $ or backslash needs approval", () => {
     const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "r", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "rm" }] }] }, HERMES_VOCABULARY);
     if (!c.ok) throw new Error(c.error);
     const effect = (command: string) => segmentedPolicy(c.policy, { isShell: () => true, home: "/h" }).evaluate({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command } }).effect;
     expect(effect("echo $( } ) # x \\\nrm -rf y")).not.toBe("permit");
     expect(effect("echo $(date) # x \\\nrm -rf y")).not.toBe("permit");
     expect(effect("echo $(# $(\n) # x \\\nrm -rf y")).not.toBe("permit");
+    expect(effect("echo $(date) # it's\nrm -rf y\necho 'z'")).not.toBe("permit");
+    expect(effect("echo $(date) # \"\nrm -rf y\necho \"z\"")).not.toBe("permit");
+    expect(effect("echo `date` # `\nrm -rf y\n`")).not.toBe("permit");
+    expect(effect("echo $(date) # $(x\nrm -rf y\n)")).not.toBe("permit");
+    expect(effect("echo $(date) # it's\nrm -rf y\necho 'z")).not.toBe("permit");
+    expect(effect("echo $(date) # a\"\nrm -rf y\necho \"z")).not.toBe("permit");
     expect(effect("echo $(date) # just a note")).toBe("permit");
   });
 

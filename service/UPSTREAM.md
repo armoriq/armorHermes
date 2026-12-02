@@ -88,7 +88,7 @@ The phase 2 review changed these copied files on purpose. When pulling an upstre
 
 | Local file | Fix |
 |---|---|
-| `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text ends in backslash-newline |
+| `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
 | `src/adapter/shell-policy.ts` | a dynamic program, or code fed to an interpreter on its input, needs approval |
 | `src/core/policy.ts` | non-string `schemaVersion` and mistyped condition values refused; `mcp_server` and `bash_program` selectors honored; `network.host` from the hostname without port or trailing dot |
 | `src/adapter/policy-source.ts` | an answer with no `policy` field is a failed pull |

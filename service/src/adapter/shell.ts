@@ -401,7 +401,7 @@ function envSplitString(argv: readonly string[]): string | null {
 
 // Bash removes backslash-newline everywhere except inside single quotes; a quote of the other kind
 // inside double quotes is literal. After an expansion on the same line a "#" may or may not start a
-// comment, so it is kept; if that text ends in backslash-newline the line cannot be read.
+// comment, so it is kept; if that text has a quote, backtick, "$" or backslash the line cannot be read.
 function joinContinuations(command: string): string | null {
   let out = "";
   let quote: "'" | '"' | null = null;
@@ -431,7 +431,7 @@ function joinContinuations(command: string): string | null {
     if (c === "#" && quote === null && (i === 0 || /[\s;&|()]/.test(command[i - 1]!))) {
       const end = command.indexOf("\n", i);
       if (expansion) {
-        if (end > 0 && command[end - 1] === "\\") return null;
+        if (/['"`$\\]/.test(command.slice(i, end < 0 ? undefined : end))) return null;
       } else {
         if (end < 0) return out;
         i = end - 1;
