@@ -83,6 +83,8 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/armor-policy-commands.mjs` | `src/hermes/policy-commands.ts`, `src/core/policy-proposal.ts`, `src/core/policy-draft.ts` (list, view, export, staged proposals, drafts, review diff and risk lines, in Hermes tool names) | 849436a3c49297a94dd858cb5f57c8e9f8374693 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-templates.mjs` | `src/core/policy-templates.ts` (eight templates in Hermes tool names) | 6ee3ebaf9f1ade630532c7d52b971055f438e61d |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-merge.mjs` | `src/core/policy-merge.ts` | 9e72643fc38a7e5ea22719d06d64dcb3b747884e |
+| armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-profiles.mjs` | `src/daemon/profile-file.ts` (one file, seeded templates) | 119f77d66ae7cfd8e88a7367d9913dbb4c0893e6 |
+| armoriq/armorClaude | dev | ede564e | `scripts/lib/backend-client.mjs` | `src/hermes/profile-sync.ts` (profile push and pull) | 8abb683be38898cb5c853fee92849cf8383c23e6 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
 
@@ -94,6 +96,7 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 |---|---|
 | `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
 | `src/adapter/shell-policy.ts` | a dynamic program, or code fed to an interpreter on its input, needs approval |
+| `src/adapter/backend-http.ts` | the method may be PUT, for the profile draft route |
 | `src/core/policy.ts` | non-string `schemaVersion` and mistyped condition values refused; `mcp_server` and `bash_program` selectors honored; `network.host` from the hostname without port or trailing dot |
 | `src/adapter/policy-source.ts` | an answer with no `policy` field is a failed pull; phase 3: the local file is enforced, and the org policy applies only when the last write to it was a sync (`serverOwned`), so a local `/armor` change is not overwritten |
 | `src/adapter/mcp-gate.ts` | a sync finished after a login change is discarded; servers the org removed go back to pending |

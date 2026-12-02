@@ -23,7 +23,7 @@ function stripTrailingSlashes(url: string): string {
 // API-key call shaped like armorClaude backend-client.mjs, with the client header PRD 4a requires on every call.
 export async function backendRequest(
   access: BackendAccess,
-  request: { method: "GET" | "POST"; path: string; body?: unknown; headers?: Readonly<Record<string, string>>; fetch?: Fetch; timeoutMs?: number },
+  request: { method: "GET" | "POST" | "PUT"; path: string; body?: unknown; headers?: Readonly<Record<string, string>>; fetch?: Fetch; timeoutMs?: number },
 ): Promise<BackendResult> {
   const doFetch: Fetch = request.fetch ?? ((input, init) => fetch(input, init));
   const controller = new AbortController();

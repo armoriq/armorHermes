@@ -24,6 +24,8 @@ import { drainSpool } from "./hermes/spool.ts";
 import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
 import { handlePolicyCommand } from "./hermes/policy-commands.ts";
 import { mcpCommand } from "./hermes/mcp-commands.ts";
+import { loadProfile, profileFile, saveProfile } from "./daemon/profile-file.ts";
+import { pullProfileFromBackend, pushProfileToBackend } from "./hermes/profile-sync.ts";
 import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
@@ -194,6 +196,18 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         return { text: result.text };
       }
       if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
+      const profilePush = text.match(/^profile\s+push\s+(\S+)$/i);
+      if (profilePush) {
+        if (!access()) return { text: "Profile push needs a sign-in. Run `armoriq login --product armorhermes`." };
+        const profile = loadProfile(profileFile(policyFile), profilePush[1] ?? "", new Date());
+        if (!profile) return { text: `Profile not found: ${profilePush[1] ?? ""}` };
+        return { text: (await pushProfileToBackend(access(), profile, options.fetch)).text };
+      }
+      if (/^profile\s+pull$/i.test(text)) {
+        const pulled = await pullProfileFromBackend(access(), options.fetch);
+        if (pulled.policy !== undefined) saveProfile(profileFile(policyFile), "active", "Active org policy", pulled.policy, new Date());
+        return { text: pulled.text };
+      }
       if (word === "rebind") {
         sessions.clearPlan(conversationOf(body) as SessionID);
         return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };

@@ -11,6 +11,7 @@ import type { ToolVocabulary } from "../core/product.ts";
 import { changePolicy, type PolicyState } from "../core/policy-state.ts";
 import { draftId, KNOWN_BASH_PROGRAMS, reviseDraft, validateDraftJson, type PolicyDraft } from "../core/policy-draft.ts";
 import { mergePolicies } from "../core/policy-merge.ts";
+import { profileCommand } from "./profile-commands.ts";
 import { getTemplate, getTemplateNames } from "../core/policy-templates.ts";
 import { clearProposal, loadProposal, proposalFile, writeProposal } from "../daemon/policy-proposal-file.ts";
 import { draftFile, loadDraft, saveDraft } from "../daemon/policy-draft-file.ts";
@@ -122,6 +123,15 @@ export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): stri
 
     const stageMatch = rest.match(/^stage\s+([\s\S]+)$/i);
     if (stageMatch) return stageValue(deps, (stageMatch[1] ?? "").trim());
+
+    const profileReply = profileCommand(rest, {
+      stateFile: deps.stateFile,
+      tools: deps.tools,
+      now: () => nowOf(deps),
+      state: () => loadState(deps),
+      stage: (state, proposed, reason, title) => stageProposal(deps, state, proposed, reason, title),
+    });
+    if (profileReply !== null) return profileReply;
 
     const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);    if (templateMatch) {
       const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);

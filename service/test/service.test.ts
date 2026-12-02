@@ -105,3 +105,13 @@ describe("MCP approvals over the socket", () => {
     expect(await ask("command", { text: "mcp list", ids })).toEqual({ text: expect.stringContaining("github — denied") });
   });
 });
+
+describe("profile push and pull, signed out", () => {
+  test("push names the sign-in command", async () => {
+    expect(await ask("command", { text: "profile push mine", ids })).toEqual({ text: expect.stringContaining("needs a sign-in") });
+  });
+
+  test("pull names the sign-in command", async () => {
+    expect(await ask("command", { text: "profile pull", ids })).toEqual({ text: expect.stringContaining("needs a sign-in") });
+  });
+});
