@@ -75,3 +75,21 @@ describe("automated review of round 3", () => {
     expect(names("cat ~/.armo[[.r.]]iq/x")).toBe(true);
   });
 });
+
+describe("automated review of round 3, part 2", () => {
+  test("a comment after an expansion that ends in a backslash-newline needs approval, not a silent join", () => {
+    const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "r", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "rm" }] }] }, HERMES_VOCABULARY);
+    if (!c.ok) throw new Error(c.error);
+    const effect = (command: string) => segmentedPolicy(c.policy, { isShell: () => true, home: "/h" }).evaluate({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command } }).effect;
+    expect(effect("echo $( } ) # x \\\nrm -rf y")).not.toBe("permit");
+    expect(effect("echo $(date) # x \\\nrm -rf y")).not.toBe("permit");
+    expect(effect("echo $(# $(\n) # x \\\nrm -rf y")).not.toBe("permit");
+    expect(effect("echo $(date) # just a note")).toBe("permit");
+  });
+
+  test("a bracket class that cannot be read exactly matches anything", () => {
+    expect(names("cat ~/.armo[[:foo:]]iq/x")).toBe(true);
+    expect(names("cat ~/.armo[[=rr=]]iq/x")).toBe(true);
+    expect(names("cat ~/.armo[[.space.]]iq/x")).toBe(true);
+  });
+});

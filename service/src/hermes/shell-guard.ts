@@ -4,6 +4,7 @@ import { expandHome, parseShell } from "../adapter/shell.ts";
 const GLOB = /[*?[]/;
 const MAX_BRACE_WORDS = 64;
 const NEVER = /(?!)/;
+const ANY = /[\s\S]*/;
 
 export interface ShellGuardContext {
   readonly cwd: string;
@@ -61,10 +62,8 @@ function expandBraces(word: string, out: string[] = []): string[] {
 const POSIX_CLASSES: Readonly<Record<string, string>> = { alpha: "a-zA-Z", lower: "a-z", upper: "A-Z", digit: "0-9", alnum: "a-zA-Z0-9", xdigit: "0-9a-fA-F" };
 
 function componentRegex(pattern: string): RegExp {
-  const glob = pattern
-    .replace(/\[:([a-z]+):\]/g, (_m, name: string) => POSIX_CLASSES[name] ?? "\\s\\S")
-    .replace(/\[([=.])(.)\1\]/g, "$2")
-    .replace(/\[([=.])[^\]]*\1\]/g, "\\s\\S");
+  const glob = pattern.replace(/\[:([a-z]+):\]/g, (m, name: string) => POSIX_CLASSES[name] ?? m).replace(/\[([=.])(.)\1\]/g, "$2");
+  if (/\[[:=.]/.test(glob)) return ANY;
   let source = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!;
