@@ -303,8 +303,8 @@ function hermesArgs(call: HermesCall, home: string): { args: Record<string, unkn
   if (call.tool === "search_files" && !hasText(call.args.path)) args.path = resolve(".");
   if (call.tool === "search_files" && hasText(call.args.path) && /[,\s]/.test(call.args.path.trim())) {
     const whole = call.args.path.trim();
-    const parts = whole.includes(",") ? whole.split(",").map((p) => p.trim()) : whole.split(/\s+/);
-    for (const part of parts.filter(Boolean)) extras.push({ tool: "search_files", args: { ...rest, path: resolve(part) } });
+    const parts = new Set([...whole.split(",").map((p) => p.trim()), ...whole.split(/[,\s]+/)]);
+    for (const part of [...parts].filter(Boolean)) extras.push({ tool: "search_files", args: { ...rest, path: resolve(part) } });
   }
   if (call.tool === "terminal" && hasText(args.workdir)) args.workdir = resolve(args.workdir);
   if (call.tool === "process_manage") {

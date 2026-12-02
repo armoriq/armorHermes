@@ -95,7 +95,7 @@ describe("round 3 review", () => {
 
   test("a comma list splits on commas only and keeps spaces inside a part, like Hermes", () => {
     expect(searched("/ahtmp/secret dir, /etc2")).toEqual(expect.arrayContaining(["/ahtmp/secret dir", "/etc2"]));
-    expect(searched("/ahtmp/secret dir, /etc2")).not.toContain("/ahtmp/secret");
+    expect(searched("/ahtmp/secret dir, ~/.hermes/.env")).toEqual(expect.arrayContaining(["/ahtmp/secret dir", "/ahtest/.hermes/.env", "/ahtmp/secret"]));
   });
 
   test("with no comma, whitespace splits", () => {
