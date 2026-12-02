@@ -33,6 +33,18 @@ const DEFAULT_ERROR = [
   "Use: /armor default hold",
 ].join("\n");
 
+const PARSE_ERROR = [
+  "Could not parse that policy request, so no policy was staged.",
+  "Try: /armor add allow read_file and search_files, deny terminal, hold write_file",
+].join("\n");
+
+const KNOWN_BASH_PROGRAMS: ReadonlySet<string> = new Set([
+  "awk", "cat", "curl", "find", "grep", "head", "jq", "less", "lf", "ls", "lsof", "nc", "netstat", "nmap", "sed",
+  "ss", "tail", "tree", "psql", "gcloud", "kubectl", "aws", "az",
+]);
+
+type CommandRule = { readonly action: "allow" | "deny" | "require_approval"; readonly tool: string };
+
 const nowOf = (deps: PolicyCommandDeps): Date => deps.now?.() ?? new Date();
 
 // /armor policy commands. Returns null for a command a later part owns.
@@ -75,6 +87,25 @@ export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): stri
     if (confirmMatch) return confirm(deps, confirmMatch[1] ?? "");
     const cancelMatch = rest.match(/^cancel(?:\s+(\S+))?$/i);
     if (cancelMatch) return cancel(deps, cancelMatch[1] ?? "");
+
+    if (lower === "add" || lower.startsWith("add ")) {
+      const parsed = parseAdd(rest);
+      if ("error" in parsed) return PARSE_ERROR;
+      const state = loadState(deps);
+      let proposed = state.policy;
+      for (const rule of parsed.rules) proposed = appendRuleToPolicy(proposed, { ...rule, id: nextPolicyId(proposed, deps.tools) }, deps.tools);
+      return stageProposal(deps, state, proposed, rest, parsed.rules.length > 1 ? "Proposed policy changes:" : "Proposed policy change:");
+    }
+
+    const removeMatch = rest.match(/^remove\s+(\S+)$/i);
+    if (removeMatch) {
+      const state = loadState(deps);
+      const id = removeMatch[1] ?? "";
+      const exists = normalizePolicyIr(state.policy, deps.tools.native).statements.some((statement) => statement.id === id);
+      if (!exists) return `Rule not found: ${id}`;
+      return stageProposal(deps, state, removeStatementFromPolicy(state.policy, id, deps.tools), `remove ${id}`);
+    }
+
     return null;
   } catch (error) {
     if (error instanceof PolicyFileError) return error.message;
@@ -111,7 +142,7 @@ function stage(deps: PolicyCommandDeps, state: PolicyState, proposed: unknown, r
   return proposal;
 }
 
-function stageProposal(deps: PolicyCommandDeps, state: PolicyState, proposed: unknown, reason: string, title: string): string {
+function stageProposal(deps: PolicyCommandDeps, state: PolicyState, proposed: unknown, reason: string, title = "Proposed policy change:"): string {
   return formatProposal(stage(deps, state, proposed, reason), state.policy, deps.tools, title);
 }
 
@@ -141,6 +172,87 @@ function cancel(deps: PolicyCommandDeps, idArg: string): string {
   if (idArg && idArg !== pending.proposalId) return `Proposal not found: ${idArg}. Current staged proposal is ${pending.proposalId}.`;
   clearProposal(file);
   return `Staged policy change ${pending.proposalId} discarded.`;
+}
+
+function normalizeCommandAction(raw: string): CommandRule["action"] {
+  const value = raw.toLowerCase();
+  if (value === "allow" || value === "permit") return "allow";
+  if (value === "deny" || value === "block") return "deny";
+  return "require_approval";
+}
+
+function parseAdd(rest: string): { rules: CommandRule[] } | { error: string } {
+  const body = rest.replace(/^add\s+/i, "").trim();
+  if (!body) return { error: "no rules" };
+  const rules: CommandRule[] = [];
+  for (const clause of body.split(",")) {
+    const match = clause.trim().match(/^(allow|permit|deny|block|hold|ask|require_approval)\s+(.+)$/i);
+    if (!match) return { error: clause.trim() };
+    const action = normalizeCommandAction(match[1] ?? "");
+    const named = (match[2] ?? "").split(/\s+and\s+/i).map((tool) => tool.trim()).filter(Boolean);
+    if (!named.length) return { error: clause.trim() };
+    for (const tool of named) {
+      if (!/^[A-Za-z0-9_*.:-]+$/.test(tool)) return { error: tool };
+      rules.push({ action, tool });
+    }
+  }
+  return { rules };
+}
+
+function effectForCommandAction(action: CommandRule["action"]): Statement["effect"] {
+  if (action === "deny") return "forbid";
+  if (action === "require_approval") return "require_approval";
+  return "permit";
+}
+
+// `curl` names a program, not a tool, when it is not one of the tools Hermes has.
+function isBashProgramTool(tool: string, tools: ToolVocabulary): boolean {
+  const value = tool.trim().toLowerCase();
+  if (!KNOWN_BASH_PROGRAMS.has(value) || value.startsWith("mcp__")) return false;
+  return !tools.native.has(tools.canonical(value));
+}
+
+function statementForCommandRule(rule: CommandRule & { readonly id: string }, tools: ToolVocabulary): Statement {
+  const effect = effectForCommandAction(rule.action);
+  if (isBashProgramTool(rule.tool, tools)) {
+    return {
+      id: rule.id,
+      effect,
+      principal: { type: "agent", id: "hermes" },
+      action: { type: "tool", eq: SHELL_TOOL },
+      resource: { type: "workspace", scope: "current" },
+      conditions: [
+        { field: "bash.program", op: "in", value: [rule.tool.toLowerCase()] },
+        ...(effect === "permit" ? [{ field: "bash.hasWriteRedirection", op: "eq", value: false }] : []),
+      ],
+    };
+  }
+  return {
+    id: rule.id,
+    effect,
+    principal: { type: "agent", id: "hermes" },
+    action: { type: "tool", eq: rule.tool },
+    resource: { type: "workspace", scope: "current" },
+    conditions: [],
+  };
+}
+
+function nextPolicyId(policy: unknown, tools: ToolVocabulary): string {
+  const ids = normalizePolicyIr(policy, tools.native)
+    .statements.map((statement) => statement.id.match(/^policy(\d+)$/i))
+    .filter((match): match is RegExpMatchArray => Boolean(match))
+    .map((match) => Number.parseInt(match[1] ?? "0", 10));
+  return `policy${(ids.length ? Math.max(...ids) : 0) + 1}`;
+}
+
+function appendRuleToPolicy(policy: unknown, rule: CommandRule & { readonly id: string }, tools: ToolVocabulary): unknown {
+  const current = normalizePolicyIr(policy, tools.native);
+  return normalizePolicyIr({ ...current, statements: [...current.statements, statementForCommandRule(rule, tools)] }, tools.native);
+}
+
+function removeStatementFromPolicy(policy: unknown, id: string, tools: ToolVocabulary): unknown {
+  const current = normalizePolicyIr(policy, tools.native);
+  return normalizePolicyIr({ ...current, statements: current.statements.filter((statement) => statement.id !== id) }, tools.native);
 }
 
 export function defaultDecisionText(policy: unknown, tools: ToolVocabulary): string {

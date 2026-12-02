@@ -109,9 +109,127 @@ describe("bad input", () => {
   });
 
   test("a command this part does not answer returns null", () => {
-    expect(handle("add allow read_file", stateFile())).toBeNull();
     expect(handle("template balanced", stateFile())).toBeNull();
     expect(handle("status", stateFile())).toBeNull();
+    expect(handle("sync", stateFile())).toBeNull();
+  });
+});
+
+describe("/armor add", () => {
+  const view = (file: string) => JSON.parse(handle("view", file)!);
+  const apply = (file: string, text: string) => {
+    const staged = handle(text, file)!;
+    expect(staged).toContain("Proposal: pol_");
+    expect(handle("yes", file)).toContain("Policy updated to");
+    return staged;
+  };
+
+  test("add allow stages a permit rule for the tool", () => {
+    const file = stateFile();
+    const text = apply(file, "add allow read_file");
+    expect(text).toContain("+ ALLOW policy1: read_file");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toMatchObject({
+      effect: "permit",
+      action: { type: "tool", eq: "read_file" },
+      conditions: [],
+    });
+  });
+
+  test("add deny names a forbid rule; block is accepted", () => {
+    const file = stateFile();
+    apply(file, "add block terminal");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toMatchObject({ effect: "forbid", action: { eq: "terminal" } });
+  });
+
+  test("add hold names a require_approval rule; ask is accepted", () => {
+    const file = stateFile();
+    apply(file, "add ask write_file");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toMatchObject({ effect: "require_approval", action: { eq: "write_file" } });
+  });
+
+  test("a bash program becomes a terminal rule with the program as a condition", () => {
+    const file = stateFile();
+    apply(file, "add deny curl");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toMatchObject({
+      action: { type: "tool", eq: "terminal" },
+      conditions: [{ field: "bash.program", op: "in", value: ["curl"] }],
+    });
+  });
+
+  test("a permitted program also requires no write redirection", () => {
+    const file = stateFile();
+    apply(file, "add allow curl");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1").conditions).toEqual([
+      { field: "bash.program", op: "in", value: ["curl"] },
+      { field: "bash.hasWriteRedirection", op: "eq", value: false },
+    ]);
+  });
+
+  test("several clauses stage several rules with rising ids", () => {
+    const file = stateFile();
+    const text = apply(file, "add allow read_file and search_files, deny terminal, hold write_file");
+    expect(text).toContain("+ ALLOW policy1: read_file");
+    expect(text).toContain("+ ALLOW policy2: search_files");
+    expect(text).toContain("+ BLOCK policy3: terminal");
+    expect(text).toContain("+ ASK   policy4: write_file");
+    const statements = view(file).statements as { id: string; effect: string }[];
+    expect(statements.filter((s) => s.id.startsWith("policy")).map((s) => `${s.id}:${s.effect}`)).toEqual([
+      "policy1:permit",
+      "policy2:permit",
+      "policy3:forbid",
+      "policy4:require_approval",
+    ]);
+  });
+
+  test("an MCP tool name is kept whole", () => {
+    const file = stateFile();
+    apply(file, "add deny mcp__github__delete_repo");
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1").action).toEqual({ type: "tool", eq: "mcp__github__delete_repo" });
+  });
+});
+
+describe("/armor remove", () => {
+  const view = (file: string) => JSON.parse(handle("view", file)!);
+
+  test("remove stages the removal of an existing rule", () => {
+    const file = stateFile();
+    handle("add allow read_file", file);
+    handle("yes", file);
+    const text = handle("remove policy1", file)!;
+    expect(text).toContain("- ALLOW policy1: read_file");
+    handle("yes", file);
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toBeUndefined();
+  });
+
+  test("an unknown rule id is refused without staging", () => {
+    const file = stateFile();
+    expect(handle("remove nope", file)).toBe("Rule not found: nope");
+    expect(() => readFileSync(pendingFile(file), "utf8")).toThrow();
+  });
+
+  test("removing the allow-all default leaves no statements", () => {
+    const file = stateFile();
+    handle("remove allow-all", file);
+    handle("yes", file);
+    expect(view(file).statements).toEqual([]);
+  });
+});
+
+describe("add and remove parse errors", () => {
+  test("an unknown effect stages nothing", () => {
+    const file = stateFile();
+    expect(handle("add maybe read_file", file)).toContain("Could not parse");
+    expect(() => readFileSync(pendingFile(file), "utf8")).toThrow();
+  });
+
+  test("a free-form sentence stages nothing", () => {
+    const file = stateFile();
+    expect(handle("add allow Read and deny writing to .env", file)).toContain("Could not parse");
+    expect(() => readFileSync(pendingFile(file), "utf8")).toThrow();
+  });
+
+  test("add with no rules says so", () => {
+    expect(handle("add", stateFile())).toContain("Could not parse");
   });
 });
 
