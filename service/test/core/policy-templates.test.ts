@@ -1,0 +1,73 @@
+import { describe, expect, test } from "bun:test";
+import { compilePolicy } from "../../src/core/policy.ts";
+import { mergePolicies } from "../../src/core/policy-merge.ts";
+import { getTemplate, getTemplateNames, POLICY_TEMPLATES } from "../../src/core/policy-templates.ts";
+import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
+
+const compile = (policy: unknown) => compilePolicy(policy, HERMES_VOCABULARY);
+
+describe("policy templates", () => {
+  test("there are eight with unique names", () => {
+    expect(getTemplateNames()).toEqual(["all-allow", "strict-read-only", "balanced", "lockdown", "architect", "quality-guardian", "velocity-machine", "night-owl"]);
+    expect(Object.keys(POLICY_TEMPLATES)).toHaveLength(8);
+  });
+
+  test.each(getTemplateNames())("%s compiles with the Hermes vocabulary", (name) => {
+    const result = compile(getTemplate(name)!.policy);
+    expect(result.ok).toBe(true);
+  });
+
+  test("an unknown name has no template", () => {
+    expect(getTemplate("nope")).toBeNull();
+  });
+
+  test("the templates use Hermes tool names, not Claude ones", () => {
+    const text = JSON.stringify(Object.values(POLICY_TEMPLATES).map((template) => template.policy));
+    for (const claude of ["\"Bash\"", "\"Read\"", "\"Grep\"", "\"Write\"", "\"Edit\"", "\"MultiEdit\""]) expect(text).not.toContain(claude);
+  });
+});
+
+describe("mergePolicies", () => {
+  const names = (policy: { statements: { id: string }[] }) => policy.statements.map((statement) => statement.id);
+
+  test("the stricter default wins", () => {
+    const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
+    expect(merged.defaults.decision).toBe("deny");
+  });
+
+  test("hold beats allow, and deny beats hold", () => {
+    const held = mergePolicies([getTemplate("balanced")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
+    expect(held.defaults.decision).toBe("deny");
+    const allowOnly = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("balanced")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
+    expect(allowOnly.defaults.decision).toBe("allow");
+  });
+
+  test("statements are kept once per target, with the stricter effect", () => {
+    const merged = mergePolicies([getTemplate("strict-read-only")!.policy, getTemplate("night-owl")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string; effect: string; action: { eq?: string; in?: string[] } }[] };
+    expect(names(merged)).toContain("forbid-destructive-terminal");
+    expect(names(merged)).toContain("hold-all-terminal");
+    expect(names(merged).filter((id) => id.startsWith("allow-read-tools"))).toHaveLength(2);
+    expect(merged.statements.find((statement) => statement.id === "allow-read-tools")?.action.in).toEqual(["read_file", "search_files"]);
+  });
+
+  test("duplicate ids from different targets are renamed", () => {
+    const merged = mergePolicies([getTemplate("architect")!.policy, getTemplate("quality-guardian")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
+    expect(names(merged)).toContain("hold-write-outside-workspace");
+    expect(names(merged)).toContain("hold-write-github");
+    expect(names(merged)).toContain("allow-write-inside-workspace");
+  });
+
+  test("the description names the inputs, and a custom name is used", () => {
+    const merged = mergePolicies([getTemplate("balanced")!.policy, getTemplate("lockdown")!.policy], { name: "custom", description: "mine" }, HERMES_VOCABULARY) as { metadata: { name: string; description: string } };
+    expect(merged.metadata).toEqual({ name: "custom", description: "mine" });
+  });
+
+  test("an empty list is refused", () => {
+    expect(() => mergePolicies([], {}, HERMES_VOCABULARY)).toThrow("at least one policy");
+  });
+
+  test("the merged policy compiles", () => {
+    const merged = mergePolicies(getTemplateNames().map((name) => getTemplate(name)!.policy), {}, HERMES_VOCABULARY);
+    expect(compile(merged).ok).toBe(true);
+  });
+});

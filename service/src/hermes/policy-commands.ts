@@ -9,6 +9,8 @@ import {
 } from "../core/policy-proposal.ts";
 import type { ToolVocabulary } from "../core/product.ts";
 import { changePolicy, type PolicyState } from "../core/policy-state.ts";
+import { mergePolicies } from "../core/policy-merge.ts";
+import { getTemplate, getTemplateNames } from "../core/policy-templates.ts";
 import { clearProposal, loadProposal, proposalFile, writeProposal } from "../daemon/policy-proposal-file.ts";
 import { loadPolicyStateFile, PolicyFileError, writePolicyStateFile } from "../daemon/policy-state-file.ts";
 
@@ -104,6 +106,28 @@ export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): stri
       const exists = normalizePolicyIr(state.policy, deps.tools.native).statements.some((statement) => statement.id === id);
       if (!exists) return `Rule not found: ${id}`;
       return stageProposal(deps, state, removeStatementFromPolicy(state.policy, id, deps.tools), `remove ${id}`);
+    }
+
+    const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);
+    if (templateMatch) {
+      const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);
+      if (!names.length) return `No template specified. Available: ${getTemplateNames().join(", ")}`;
+      const resolved = [];
+      const unknown: string[] = [];
+      for (const name of names) {
+        const template = getTemplate(name);
+        if (template) resolved.push(template);
+        else unknown.push(name);
+      }
+      if (unknown.length) return `Unknown template${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}\nAvailable: ${getTemplateNames().join(", ")}`;
+      const state = loadState(deps);
+      if (resolved.length === 1) {
+        const template = resolved[0]!;
+        return stageProposal(deps, state, template.policy, `template ${template.name}`, `Proposed: apply template "${template.name}" — ${template.description}`);
+      }
+      const picked = resolved.map((template) => template.name).join(", ");
+      const merged = mergePolicies(resolved.map((template) => template.policy), { name: "custom-merged", description: `Most-restrictive merge of: ${picked}` }, deps.tools);
+      return stageProposal(deps, state, merged, `template merge ${resolved.map((template) => template.name).join("+")}`, `Proposed: merge ${resolved.length} bundles (most-restrictive) — ${picked}`);
     }
 
     return null;

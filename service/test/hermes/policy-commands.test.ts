@@ -109,9 +109,48 @@ describe("bad input", () => {
   });
 
   test("a command this part does not answer returns null", () => {
-    expect(handle("template balanced", stateFile())).toBeNull();
     expect(handle("status", stateFile())).toBeNull();
     expect(handle("sync", stateFile())).toBeNull();
+    expect(handle("mcp list", stateFile())).toBeNull();
+  });
+});
+
+describe("/armor template", () => {
+  const view = (file: string) => JSON.parse(handle("view", file)!);
+
+  test("one template stages its policy and applies it", () => {
+    const file = stateFile();
+    const text = handle("template balanced", file)!;
+    expect(text).toContain('Proposed: apply template "Balanced"');
+    handle("yes", file);
+    const policy = view(file);
+    expect(policy.defaults.decision).toBe("allow");
+    expect(policy.statements.find((statement: { id: string }) => statement.id === "hold-terminal-write").effect).toBe("require_approval");
+  });
+
+  test("several templates merge with the strictest result", () => {
+    const file = stateFile();
+    const text = handle("template all-allow,lockdown", file)!;
+    expect(text).toContain("Proposed: merge 2 bundles (most-restrictive) — All Allow, Lockdown");
+    handle("yes", file);
+    expect(view(file).defaults.decision).toBe("deny");
+    expect(view(file).metadata.name).toBe("custom-merged");
+  });
+
+  test("names can be separated by spaces", () => {
+    expect(handle("template balanced strict-read-only", stateFile())).toContain("merge 2 bundles");
+  });
+
+  test("an unknown template names the available ones", () => {
+    const text = handle("template nope", stateFile())!;
+    expect(text).toContain("Unknown template: nope");
+    expect(text).toContain("Available: all-allow, strict-read-only");
+  });
+
+  test("no name lists the templates without staging", () => {
+    const file = stateFile();
+    expect(handle("template", file)).toContain("No template specified.");
+    expect(() => readFileSync(pendingFile(file), "utf8")).toThrow();
   });
 });
 
