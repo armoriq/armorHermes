@@ -9,9 +9,11 @@ import {
 } from "../core/policy-proposal.ts";
 import type { ToolVocabulary } from "../core/product.ts";
 import { changePolicy, type PolicyState } from "../core/policy-state.ts";
+import { draftId, KNOWN_BASH_PROGRAMS, reviseDraft, validateDraftJson, type PolicyDraft } from "../core/policy-draft.ts";
 import { mergePolicies } from "../core/policy-merge.ts";
 import { getTemplate, getTemplateNames } from "../core/policy-templates.ts";
 import { clearProposal, loadProposal, proposalFile, writeProposal } from "../daemon/policy-proposal-file.ts";
+import { draftFile, loadDraft, saveDraft } from "../daemon/policy-draft-file.ts";
 import { loadPolicyStateFile, PolicyFileError, writePolicyStateFile } from "../daemon/policy-state-file.ts";
 
 export type PolicyCommandDeps = {
@@ -39,11 +41,6 @@ const PARSE_ERROR = [
   "Could not parse that policy request, so no policy was staged.",
   "Try: /armor add allow read_file and search_files, deny terminal, hold write_file",
 ].join("\n");
-
-const KNOWN_BASH_PROGRAMS: ReadonlySet<string> = new Set([
-  "awk", "cat", "curl", "find", "grep", "head", "jq", "less", "lf", "ls", "lsof", "nc", "netstat", "nmap", "sed",
-  "ss", "tail", "tree", "psql", "gcloud", "kubectl", "aws", "az",
-]);
 
 type CommandRule = { readonly action: "allow" | "deny" | "require_approval"; readonly tool: string };
 
@@ -108,8 +105,25 @@ export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): stri
       return stageProposal(deps, state, removeStatementFromPolicy(state.policy, id, deps.tools), `remove ${id}`);
     }
 
-    const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);
-    if (templateMatch) {
+    if (lower === "draft") return "Use /armor draft validate <json> or /armor draft edit <draft-id> <json>.";
+
+    const draftValidate = rest.match(/^draft\s+validate\s+([\s\S]+)$/i);
+    if (draftValidate) return saveNewDraft(deps, draftValidate[1] ?? "", "pasted-json");
+
+    const draftEdit = rest.match(/^draft\s+edit\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
+    if (draftEdit) {
+      const id = draftEdit[1] ?? "";
+      if (!loadDraft(draftFile(deps.stateFile), id)) return `Draft not found: ${id}`;
+      return saveNewDraft(deps, draftEdit[2] ?? "", "manual_json_draft_edit", id);
+    }
+
+    const reviseMatch = rest.match(/^(?:draft\s+)?revise\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
+    if (reviseMatch) return reviseSavedDraft(deps, reviseMatch[1] ?? "", reviseMatch[2] ?? "");
+
+    const stageMatch = rest.match(/^stage\s+([\s\S]+)$/i);
+    if (stageMatch) return stageValue(deps, (stageMatch[1] ?? "").trim());
+
+    const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);    if (templateMatch) {
       const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);
       if (!names.length) return `No template specified. Available: ${getTemplateNames().join(", ")}`;
       const resolved = [];
@@ -277,6 +291,70 @@ function appendRuleToPolicy(policy: unknown, rule: CommandRule & { readonly id: 
 function removeStatementFromPolicy(policy: unknown, id: string, tools: ToolVocabulary): unknown {
   const current = normalizePolicyIr(policy, tools.native);
   return normalizePolicyIr({ ...current, statements: current.statements.filter((statement) => statement.id !== id) }, tools.native);
+}
+
+function saveNewDraft(deps: PolicyCommandDeps, text: string, sourceType: string, previousId?: string): string {
+  const result = validateDraftJson(text, deps.tools);
+  if (!result.ok) return `Draft validation failed:\n${result.errors.map((error) => `- ${error}`).join("\n")}`;
+  const draft: PolicyDraft = {
+    draftId: draftId(),
+    createdAt: nowOf(deps).toISOString(),
+    source: { type: sourceType, input: "pasted-json" },
+    policy: result.policy,
+  };
+  saveDraft(draftFile(deps.stateFile), draft);
+  const note = previousId ? `Replaces ${previousId}. No active policy changed.` : "No active policy changed.";
+  return `${formatDraft(draft, deps)}\n\n${note}`;
+}
+
+function reviseSavedDraft(deps: PolicyCommandDeps, id: string, instruction: string): string {
+  const existing = loadDraft(draftFile(deps.stateFile), id);
+  if (!existing) return `Draft not found: ${id}`;
+  const revised = reviseDraft(existing.policy, instruction, deps.tools);
+  if (!revised.ok) return revised.error;
+  const draft: PolicyDraft = {
+    draftId: draftId(),
+    createdAt: nowOf(deps).toISOString(),
+    source: { type: "deterministic_draft_revision", input: instruction },
+    policy: revised.policy,
+  };
+  saveDraft(draftFile(deps.stateFile), draft);
+  return [
+    formatDraft(draft, deps),
+    `Replaces ${id}. Removed: ${revised.removedIds.length ? revised.removedIds.join(", ") : "(none)"}. No active policy changed.`,
+  ].join("\n\n");
+}
+
+function stageValue(deps: PolicyCommandDeps, value: string): string {
+  const state = loadState(deps);
+  if (/^draft_[A-Za-z0-9_-]+$/.test(value)) {
+    const draft = loadDraft(draftFile(deps.stateFile), value);
+    if (!draft) return `Draft not found: ${value}`;
+    return stageProposal(deps, state, draft.policy, `stage ${value}`, "Staged validated policy draft:");
+  }
+  const result = validateDraftJson(value, deps.tools);
+  if (!result.ok) return `Stage failed validation:\n${result.errors.map((error) => `- ${error}`).join("\n")}`;
+  return stageProposal(deps, state, result.policy, "stage pasted policy", "Staged validated policy draft:");
+}
+
+function formatDraft(draft: PolicyDraft, deps: PolicyCommandDeps): string {
+  return [
+    `Draft ${draft.draftId}`,
+    "",
+    "Review:",
+    defaultDecisionText(draft.policy, deps.tools),
+    summarizePolicyReview(draft.policy, deps.tools),
+    "",
+    "Risk warnings:",
+    formatOptionalList(riskWarningsForPolicy(draft.policy, deps.tools)),
+    "",
+    "JSON:",
+    JSON.stringify(draft.policy, null, 2),
+    "",
+    "Next:",
+    `  /armor stage ${draft.draftId}`,
+    `  /armor revise ${draft.draftId} "remove <statement-id>"`,
+  ].join("\n");
 }
 
 export function defaultDecisionText(policy: unknown, tools: ToolVocabulary): string {

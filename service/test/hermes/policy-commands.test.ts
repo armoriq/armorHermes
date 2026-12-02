@@ -254,8 +254,7 @@ describe("/armor remove", () => {
   });
 });
 
-describe("add and remove parse errors", () => {
-  test("an unknown effect stages nothing", () => {
+describe("add and remove parse errors", () => {  test("an unknown effect stages nothing", () => {
     const file = stateFile();
     expect(handle("add maybe read_file", file)).toContain("Could not parse");
     expect(() => readFileSync(pendingFile(file), "utf8")).toThrow();
@@ -367,5 +366,61 @@ describe("proposal guards", () => {
     writeFileSync(pendingFile(file), JSON.stringify(pending));
     expect(handle("yes", file)).toContain("hash mismatch");
     expect(handle("list", file)).toContain("DEFAULT ALLOW");
+  });
+});
+
+describe("/armor drafts", () => {
+  const view = (file: string) => JSON.parse(handle("view", file)!);
+  const policy = () => ir([statement("policy1", "permit", "read_file")], "allow");
+  const json = () => JSON.stringify(policy());
+
+  test("validate saves a draft, stage turns it into a proposal, yes applies it", () => {
+    const file = stateFile();
+    const text = handle(`draft validate ${json()}`, file)!;
+    expect(text).toContain("Draft draft_");
+    expect(text).toContain("No active policy changed.");
+    const id = text.match(/Draft (draft_[a-f0-9]{8})/)?.[1];
+    expect(handle(`stage ${id}`, file)).toContain("Staged validated policy draft:");
+    handle("yes", file);
+    expect(view(file).statements.find((s: { id: string }) => s.id === "policy1")).toMatchObject({ effect: "permit" });
+  });
+
+  test("draft edit replaces a draft and keeps the old one", () => {
+    const file = stateFile();
+    const first = handle(`draft validate ${json()}`, file)!;
+    const id = first.match(/Draft (draft_[a-f0-9]{8})/)?.[1];
+    const edited = handle(`draft edit ${id} {"schemaVersion":"armor.policy.v1","defaults":{"decision":"deny"},"statements":[]}`, file)!;
+    expect(edited).toContain(`Replaces ${id}`);
+    expect(handle(`stage ${id}`, file)).toContain("Staged validated policy draft:");
+  });
+
+  test("revise updates a draft with a deterministic instruction", () => {
+    const file = stateFile();
+    const first = handle(`draft validate ${json()}`, file)!;
+    const id = first.match(/Draft (draft_[a-f0-9]{8})/)?.[1];
+    const revised = handle(`revise ${id} "block gcloud and psql in terminal"`, file)!;
+    expect(revised).toContain("deny-gcloud-psql");
+    expect(revised).toContain(`Replaces ${id}`);
+  });
+
+  test("an unknown draft is refused on stage and revise", () => {
+    const file = stateFile();
+    expect(handle("stage draft_deadbeef", file)).toBe("Draft not found: draft_deadbeef");
+    expect(handle('revise draft_deadbeef "default deny"', file)).toBe("Draft not found: draft_deadbeef");
+  });
+
+  test("stage accepts pasted JSON", () => {
+    const file = stateFile();
+    expect(handle(`stage ${json()}`, file)).toContain("Staged validated policy draft:");
+  });
+
+  test("invalid draft JSON is reported", () => {
+    const file = stateFile();
+    expect(handle("draft validate { nope", file)).toContain("Draft validation failed:");
+    expect(handle("stage { nope", file)).toContain("Stage failed validation:");
+  });
+
+  test("draft alone shows usage", () => {
+    expect(handle("draft", stateFile())).toContain("draft validate");
   });
 });
