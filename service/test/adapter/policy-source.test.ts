@@ -252,3 +252,26 @@ describe("org policy from GET /policies/profiles/active", () => {
     expect(src.current().backendVersion).toBe(5);
   });
 });
+
+describe("remoteSource", () => {
+  test("keeps the raw org policy for an explicit sync", async () => {
+    const org = forbid("org-no-shell", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    expect(src.remoteSource()).toBeNull();
+    await src.refresh();
+    expect(src.remoteSource()).toEqual({ policy: org, version: 3 });
+  });
+
+  test("drops it when the org has no confirmed policy", async () => {
+    let policy: unknown = forbid("org", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });
+    cleanups.push(backend.stop);
+    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    await src.refresh();
+    policy = null;
+    await src.refresh();
+    expect(src.remoteSource()).toBeNull();
+  });
+});

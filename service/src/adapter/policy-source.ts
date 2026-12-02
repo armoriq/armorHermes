@@ -32,6 +32,8 @@ export interface PolicySource {
   refresh(): Promise<RefreshOutcome>;
   // The org policy seen but not applied because the local policy was changed by the user.
   heldBack(): { readonly version: number } | null;
+  // The raw org policy last pulled, for an explicit /armor sync.
+  remoteSource(): { readonly policy: unknown; readonly version: number } | null;
   stop(): void;
 }
 
@@ -108,6 +110,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
   const fallback = mustCompile(options.defaultSource);
   let local: ActivePolicy;
   let remote: ActivePolicy | null = null;
+  let remoteRaw: { policy: unknown; version: number } | null = null;
   let localBlocksOrg = false;
 
   // The baseline is taken before the read, so an edit racing setup shows up
@@ -181,6 +184,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     if (!access) {
       if (remote) log.info("logged out; dropping the org policy");
       remote = null;
+      remoteRaw = null;
       return { kind: "skipped", reason: "not logged in" };
     }
     const res = await backendRequest(access, {
@@ -205,6 +209,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     if (body.policy === null || body.policy === undefined) {
       if (remote) log.info("org has no confirmed policy any more; using the local policy");
       remote = null;
+      remoteRaw = null;
       return { kind: "no_backend_policy" };
     }
     const compiled = compile(body.policy);
@@ -214,9 +219,11 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     }
     if (remote && remote.policy.hash === compiled.policy.hash && remote.policy.intentRequired === compiled.policy.intentRequired) {
       remote = { ...remote, backendVersion: version };
+      remoteRaw = { policy: body.policy, version };
       return { kind: "unchanged", version };
     }
     remote = { policy: compiled.policy, origin: "backend", backendVersion: version };
+    remoteRaw = { policy: body.policy, version };
     log.info(localBlocksOrg ? "org policy held back by a local policy change" : "org policy applied", { version, hash: compiled.policy.hash });
     return { kind: "applied", version, hash: compiled.policy.hash };
   };
@@ -230,6 +237,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
   return {
     current: () => (remote && !localBlocksOrg ? remote : local),
     heldBack: () => (remote && localBlocksOrg ? { version: remote.backendVersion ?? 0 } : null),
+    remoteSource: () => remoteRaw,
     refresh,
     stop() {
       stopped = true;

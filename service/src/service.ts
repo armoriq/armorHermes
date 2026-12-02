@@ -22,6 +22,7 @@ import { createSessionStore } from "./hermes/sessions.ts";
 import { drainSpool } from "./hermes/spool.ts";
 import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
 import { handlePolicyCommand } from "./hermes/policy-commands.ts";
+import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
 import { AGENT_ID } from "./intent/types.ts";
@@ -176,7 +177,16 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {
       const text = typeof body.text === "string" ? body.text.trim() : "";
-      if (text.split(/\s+/)[0]?.toLowerCase() === "status") return { text: statusText(view(conversationOf(body))) };
+      const word = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+      if (word === "status") return { text: statusText(view(conversationOf(body))) };
+      if (word === "sync") {
+        const result = await syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
+        return { text: result.text };
+      }
+      if (word === "rebind") {
+        sessions.clearPlan(conversationOf(body) as SessionID);
+        return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
+      }
       const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY });
       if (reply !== null) return { text: reply };
       return { text: "This ArmorHermes service answers `/armor status`; the policy commands come in a later release." };

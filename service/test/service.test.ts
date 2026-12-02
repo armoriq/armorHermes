@@ -79,3 +79,13 @@ describe("the service, signed out", () => {
     expect(await ask("event", { event: "post_tool_call", data: { ...ids, tool_name: "terminal", status: "ok" } })).toEqual({});
   });
 });
+
+describe("the service, command extras", () => {
+  test("/armor sync signed out says so", async () => {
+    expect(await ask("command", { text: "sync", ids })).toEqual({ text: expect.stringContaining("not signed in") });
+  });
+
+  test("/armor rebind clears the conversation token", async () => {
+    expect(await ask("command", { text: "rebind", ids })).toEqual({ text: expect.stringContaining("Intent token cleared") });
+  });
+});
