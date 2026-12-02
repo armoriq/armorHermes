@@ -1,0 +1,231 @@
+import { homedir } from "node:os";
+import path from "node:path";
+import pkg from "../package.json" with { type: "json" };
+import type { BackendAccess, Fetch } from "./adapter/backend-http.ts";
+import { createMcpGate } from "./adapter/mcp-gate.ts";
+import { createPolicySource } from "./adapter/policy-source.ts";
+import { createPolicyBundle } from "./adapter/policy-v2.ts";
+import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
+import type { Log, SessionID } from "./core/types.ts";
+import { createAuth, loginBinding } from "./daemon/auth.ts";
+import { readConfig } from "./daemon/config.ts";
+import { createHoldResolver } from "./daemon/hold.ts";
+import { fileLog } from "./daemon/log.ts";
+import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
+import { createReachability } from "./daemon/reachability.ts";
+import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
+import { createAuditPump } from "./evidence/audit-pump.ts";
+import { createHermesAudit } from "./hermes/audit.ts";
+import { createHermesDecider } from "./hermes/decide.ts";
+import { createIntentHandlers } from "./hermes/intent.ts";
+import { createSessionStore } from "./hermes/sessions.ts";
+import { drainSpool } from "./hermes/spool.ts";
+import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
+import { HERMES_VOCABULARY } from "./hermes/tools.ts";
+import { createSdkBackend } from "./intent/backend.ts";
+import { AGENT_ID } from "./intent/types.ts";
+import { resolvePaths, type Env, type Paths } from "./paths.ts";
+
+const ORG_MODE_WAIT_MS = 3_000;
+const DECIDE_BUDGET_MS = 9_500;
+const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeout]: the ArmorIQ check did not finish in time; try again." };
+const SPOOL_EVERY_MS = 60_000;
+const MCP_SYNC_EVERY_MS = 5 * 60_000;
+const OWN_MCP_SERVER = "armoriq";
+
+export interface ServiceOptions {
+  readonly env: Env;
+  readonly log?: Log;
+  readonly fetch?: Fetch;
+}
+
+export interface RunningService {
+  readonly paths: Paths;
+  stop(): Promise<void>;
+}
+
+async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([work.catch(() => undefined), new Promise((resolve) => (timer = setTimeout(resolve, ms)))]);
+  clearTimeout(timer);
+}
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+export async function startService(options: ServiceOptions): Promise<RunningService> {
+  const { env } = options;
+  const paths = resolvePaths(env);
+  const home = env.HOME || homedir();
+  const log = options.log ?? fileLog(path.join(paths.stateDir, "logs", "service.log"), false);
+  const config = readConfig(path.join(paths.stateDir, "config.json"), log);
+  const auth = createAuth(log, { env, config, dataDir: paths.stateDir });
+  const access = (): BackendAccess | null => {
+    const login = auth.uploadLogin();
+    return login ? { login, client: `${auth.client.product}/${auth.client.version}` } : null;
+  };
+  const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
+  const policy = createPolicySource({
+    path: path.join(paths.stateDir, "policy.json"),
+    compile: (raw) => compilePolicy(raw, HERMES_VOCABULARY),
+    defaultSource: DEFAULT_POLICY_SOURCE,
+    access,
+    log,
+    ...fetchOpt,
+    onOrgMode: (mode) => auth.orgMode.set(mode),
+  });
+  const bundle = createPolicyBundle({ access, log, ...fetchOpt });
+  const mcpGate = createMcpGate({ access, log, ownServer: OWN_MCP_SERVER, ...fetchOpt });
+  const reachability = createReachability({
+    log,
+    headers: auth.headers,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    onResponse: (probed, status, body) => {
+      const state = auth.state();
+      if ("login" in state && loginBinding(state.login) === loginBinding(probed)) auth.reportStatus(status, body, "probe");
+    },
+  });
+  const sessions = createSessionStore();
+  const uploads = { client: auth.client, headers: auth.headers, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
+  const auditPump = createAuditPump({ dataDir: paths.stateDir, uploads, log });
+  const identity = () => {
+    const login = auth.uploadLogin();
+    return login ? { userId: login.userId, email: login.email } : null;
+  };
+  const audit = createHermesAudit({ enqueue: (row) => auditPump.enqueue(row), sessions, identity, log, now: Date.now });
+
+  const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
+  let firstBundlePull: Promise<unknown> = Promise.resolve();
+  const failClosed = async () => {
+    if (auth.failClosed()?.code === "org_mode_unknown") await withinMs(policy.refresh(), ORG_MODE_WAIT_MS);
+    if (auth.uploadLogin() && bundle.current() === null) await withinMs(firstBundlePull, ORG_MODE_WAIT_MS);
+    const state = auth.state();
+    if (state.kind === "local_only") void reachability.check(state.login).catch(() => undefined);
+    return failClosedRules();
+  };
+  const signedPlan = (conversationId: string) => {
+    const { root } = sessions.pair(conversationId as SessionID);
+    const token = root.token;
+    if (!root.plan?.id || token?.status !== "active" || !token.jwt) return null;
+    return { planId: root.plan.id, jwt: token.jwt };
+  };
+  const decide = createHermesDecider({
+    policy,
+    bundle,
+    mcpGate,
+    sessions: (id) => sessions.pair(id),
+    home,
+    mode: () => auth.mode(),
+    orgMonitor: () => {
+      const current = auth.orgMode.current();
+      return auth.uploadLogin() ? { monitor: auth.orgMonitor(), notices: current?.notices ?? false } : null;
+    },
+    failClosed,
+    userEmail: () => auth.uploadLogin()?.email || undefined,
+    log,
+    now: Date.now,
+    onDecision: (record) => audit.onDecision(record),
+    onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
+    resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
+  });
+
+  const view = (conversation: string): StatusView => {
+    const login = auth.uploadLogin();
+    const active = policy.current();
+    const agent = bundle.current();
+    const statuses = [...mcpGate.statuses().values()];
+    const { root } = sessions.pair(conversation as SessionID);
+    const token = root.token?.status === "active" ? root.token : null;
+    return {
+      version: pkg.version,
+      signedIn: login ? { email: login.email, orgId: login.orgId, backend: login.backend } : null,
+      mode: auth.mode(),
+      orgMode: auth.orgMode.current(),
+      failClosed: auth.failClosed()?.reason ?? null,
+      policy: { origin: active.origin, version: active.backendVersion, hash: active.policy.hash },
+      v2: { active: agent?.policies.filter((p) => p.status === "active").length ?? 0, shadow: agent?.policies.filter((p) => p.status === "shadow").length ?? 0 },
+      mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
+      plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
+    };
+  };
+  const conversationOf = (body: Readonly<Record<string, unknown>>) => {
+    const ids = isRecord(body.ids) ? body.ids : {};
+    return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
+  };
+
+  const intent = createIntentHandlers({
+    sessions,
+    backend: createSdkBackend({ client: auth.client, mintPolicy: () => undefined }),
+    login: () => auth.uploadLogin(),
+    policy: () => policy.current().policy,
+    describePolicy: () => statusText(view("")).split("\n").filter((l) => /^(Mode|Policy|Workspace v2|MCP servers):/.test(l)).join("\n"),
+    audit: (row) => auditPump.enqueue(row),
+    log,
+    now: Date.now,
+    onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
+  });
+
+  const handlers: Record<string, Handler> = {
+    decide: (body) => {
+      const ids = isRecord(body.ids) ? body.ids : {};
+      if (typeof ids.session_id === "string" && typeof ids.conversation_id === "string" && ids.conversation_id) sessions.link(ids.session_id, ids.conversation_id as SessionID);
+      return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
+    },
+    ...intent,
+    banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
+    command: async (body) => {
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (text.split(/\s+/)[0]?.toLowerCase() === "status") return { text: statusText(view(conversationOf(body))) };
+      return { text: "This ArmorHermes service answers `/armor status`; the policy commands come in a later release." };
+    },
+    event: async (body) => {
+      audit.onEvent(body);
+      return {};
+    },
+  };
+
+  const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));
+  const syncOrg = () => {
+    void quietly(policy.refresh(), "policy refresh");
+    firstBundlePull = quietly(bundle.refresh(), "bundle refresh");
+    void quietly(mcpGate.sync(), "MCP registry sync");
+  };
+  const publish = () => publishPosture(paths, auth, log);
+  let server: RunningServer;
+  try {
+    server = await startServer({ paths, handlers, log, version: pkg.version });
+  } catch (error) {
+    policy.stop();
+    bundle.stop();
+    auth.stop();
+    throw error;
+  }
+  publish();
+  const unsubscribe = auth.onChange(() => {
+    publish();
+    syncOrg();
+    auditPump.kick();
+  });
+  const stopOrgMode = auth.orgMode.onChange(publish);
+  const drain = () => void drainSpool(paths.spool, (event) => audit.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
+  const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS)];
+  for (const t of timers) t.unref?.();
+  syncOrg();
+  drain();
+  auditPump.start();
+
+  let stopping: Promise<void> | null = null;
+  return {
+    paths,
+    stop: () =>
+      (stopping ??= (async () => {
+        for (const t of timers) clearInterval(t);
+        unsubscribe();
+        stopOrgMode();
+        await server.stop();
+        await auditPump.stop();
+        policy.stop();
+        bundle.stop();
+        auth.stop();
+      })()),
+  };
+}

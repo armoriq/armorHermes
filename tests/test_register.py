@@ -57,6 +57,7 @@ def env(tmp_path):
 def test_settings_defaults(tmp_path):
     settings = Settings.from_env({"HOME": str(tmp_path)}, plugin_dir=PLUGIN_DIR)
     assert settings.socket_path == tmp_path / ".armoriq/armorhermes/daemon.sock"
+    assert settings.key_path == tmp_path / ".armoriq/armorhermes/daemon.key"
     assert settings.posture_path == tmp_path / ".armoriq/armorhermes/posture.json"
     assert settings.spool_path == tmp_path / ".armoriq/armorhermes/spool/events.jsonl"
     assert settings.hermes_home == tmp_path / ".hermes"
@@ -219,3 +220,132 @@ def test_guard_protects_the_default_hermes_home_in_profile_mode(env, monkeypatch
     guard = build_guard(settings)
     assert guard.default_hermes_home == tmp_path / "hermes"
     assert guard.check("read_file", {"path": str(tmp_path / "hermes" / "auth.json")}, tmp_path)
+
+
+def test_session_cwd_prefers_the_live_terminal_directory(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    class Ctx:
+        def session_cwd(self):
+            return str(tmp_path / "workspace")
+
+    (tmp_path / "moved").mkdir()
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(tmp_path / "moved") if key == "task-1" else None
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+    assert _session_cwd(Ctx(), "task-1") == tmp_path / "moved"
+    assert _session_cwd(Ctx(), "task-2") == tmp_path / "workspace"
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", None)
+    assert _session_cwd(Ctx(), "task-1") == tmp_path / "workspace"
+
+
+def test_decide_context_carries_the_declared_workspace_apart_from_the_live_cwd(tmp_path):
+    from armorhermes.runtime import _session_context
+
+    class Ctx:
+        def session_cwd(self):
+            return str(tmp_path / "workspace")
+
+        def session_surface(self):
+            return "cli"
+
+        def in_delegated_child(self):
+            return False
+
+        def fork_origin(self):
+            return None
+
+    assert _session_context(Ctx())["workspace"] == str(tmp_path / "workspace")
+
+
+class _Ctx:
+    def __init__(self, cwd):
+        self._cwd = cwd
+
+    def session_cwd(self):
+        return self._cwd
+
+    def session_surface(self):
+        return "cli"
+
+    def in_delegated_child(self):
+        return False
+
+    def fork_origin(self):
+        return None
+
+
+def test_workspace_falls_back_to_the_process_directory_at_call_time(monkeypatch, tmp_path):
+    from armorhermes import runtime
+
+    monkeypatch.chdir(tmp_path)
+    assert runtime._session_context(_Ctx(""))["workspace"] == str(tmp_path)
+    assert runtime._session_context(_Ctx("relative/dir"))["workspace"] == str(tmp_path)
+
+
+def test_live_cwd_must_be_an_absolute_directory_on_this_host(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    for value in ("/workspace/not-on-this-host", "~/x", "relative"):
+        live = types.ModuleType("tools.terminal_tool")
+        live.get_session_cwd = lambda key, v=value: v
+        monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+        assert _session_cwd(_Ctx(str(tmp_path)), "t") == tmp_path
+
+
+def test_live_cwd_uses_the_gateway_session_key_first(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    approval = types.ModuleType("tools.approval")
+    approval.get_current_session_key = lambda default="": "chat-key"
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(moved) if key == "chat-key" else None
+    monkeypatch.setitem(sys.modules, "tools.approval", approval)
+    monkeypatch.setitem(sys.modules, "tools.terminal_tool", live)
+    assert _session_cwd(_Ctx(str(tmp_path)), "task-1") == moved
+
+
+def test_decide_context_sends_the_hermes_home_hermes_uses_and_the_process_directory(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes import runtime
+
+    constants = types.ModuleType("hermes_constants")
+    constants.get_hermes_home = lambda: str(tmp_path / "profile-home")
+    monkeypatch.setitem(sys.modules, "hermes_constants", constants)
+    monkeypatch.chdir(tmp_path)
+    settings = runtime.Settings.from_env({"HOME": str(tmp_path)}, tmp_path / "plugin")
+    context = runtime._decide_context(_Ctx(str(tmp_path)), settings)
+    assert context["hermes_home"] == str(tmp_path / "profile-home")
+    assert context["process_cwd"] == str(tmp_path)
+
+
+def test_live_cwd_of_a_delegated_child_uses_its_task_id(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from armorhermes.runtime import _session_cwd
+
+    child_dir = tmp_path / "child"
+    child_dir.mkdir()
+    approval = types.ModuleType("tools.approval")
+    approval.get_current_session_key = lambda default="": "parent-key"
+    delegation = types.ModuleType("agent.delegation_context")
+    delegation.is_delegated_child_context = lambda: True
+    live = types.ModuleType("tools.terminal_tool")
+    live.get_session_cwd = lambda key: str(child_dir) if key == "child-task" else str(tmp_path)
+    for name, module in (("tools.approval", approval), ("agent.delegation_context", delegation), ("tools.terminal_tool", live)):
+        monkeypatch.setitem(sys.modules, name, module)
+    assert _session_cwd(_Ctx(str(tmp_path)), "child-task") == child_dir

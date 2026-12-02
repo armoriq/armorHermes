@@ -59,6 +59,7 @@ SPECS = (
                     "anyOf": [PLAN, {"type": "string"}],
                     "description": "Alternative: the whole plan as an object or JSON string",
                 },
+                "reason": {"type": "string", "description": "Required when replacing a plan: why it changed"},
             },
         ),
     ),
@@ -67,7 +68,7 @@ SPECS = (
         "policy_read",
         _schema(
             "armoriq_policy_read",
-            "Read the active ArmorIQ policy, or one rule by id. Read-only.",
+            "Read the active ArmorIQ policy (a summary; reading one rule by id comes later). Read-only.",
             {"id": {"type": "string", "description": "Rule id to read"}},
         ),
     ),

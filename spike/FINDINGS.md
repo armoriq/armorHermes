@@ -32,7 +32,7 @@ Not tested: browser tools (no browser in the harness), `/btw` and background-rev
 - Main agent path: `tool_execution` middleware wraps the authorization gate, so our middleware runs first and `pre_tool_call` runs inside `next_call` (`agent/tool_executor.py:826-843`; `basic_tools.jsonl` shows `middleware` then `pre_tool_call` for every call).
 - `execute_code` nested path: `pre_tool_call` runs first, then middleware (`model_tools.py:810-826, 885-891`; `execute_code.jsonl`).
 
-**Design change.** The middleware cannot re-check args after another plugin's `modify`, because on the main path it runs before the merge. Instead, the gate decision is computed once per call and enforced in **both** places: `pre_tool_call` and `tool_execution` middleware call the same `decide()`, cached per call (`session_id` + `tool_call_id`, or an args hash when `tool_call_id` is empty). Whichever runs first asks the daemon. The middleware returns an error result on deny, so a dispatcher error that drops `pre_tool_call` still cannot let a denied call run.
+**Design change.** The middleware cannot re-check args after another plugin's `modify`, because on the main path it runs before the merge. Instead, the gate decision is computed once per call and enforced in **both** places: `pre_tool_call` and `tool_execution` middleware call the same `decide()`, cached per call (`session_id` + `tool_call_id`; a call with an empty `tool_call_id`, such as one inside `execute_code`, is never cached and asks the daemon each time). Whichever runs first asks the daemon. The middleware returns an error result on deny, so a dispatcher error that drops `pre_tool_call` still cannot let a denied call run.
 
 ### F3. Block contract (`block_paths.jsonl`, `block_paths.tool_results.json`)
 

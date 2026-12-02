@@ -1,0 +1,77 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHmac, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import path from "node:path";
+import { startService, type RunningService } from "../src/service.ts";
+import { memoryLog } from "./adapter/support/log.ts";
+
+let dir: string;
+let service: RunningService;
+
+beforeAll(async () => {
+  dir = mkdtempSync("/tmp/ah-svc-");
+  const state = path.join(dir, ".armoriq", "armorhermes");
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(state, "policy.json"), JSON.stringify({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "no-curl", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "curl" }] }] }));
+  service = await startService({ env: { HOME: dir }, log: memoryLog(), fetch: async () => { throw new Error("no network in tests"); } });
+});
+
+afterAll(async () => {
+  await service.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function ask(kind: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const id = randomBytes(8).toString("hex");
+  return new Promise((resolve, reject) => {
+    const sock = connect(service.paths.socket);
+    let data = "";
+    sock.setEncoding("utf8");
+    sock.on("data", (c) => (data += c));
+    sock.on("error", reject);
+    sock.on("close", () => {
+      const reply = JSON.parse(data);
+      const key = Buffer.from(readFileSync(service.paths.key, "utf8").trim(), "hex");
+      expect(reply.mac).toBe(createHmac("sha256", key).update(`${id}\n${reply.body}`).digest("hex"));
+      resolve(JSON.parse(reply.body));
+    });
+    sock.write(`${JSON.stringify({ ...body, v: 1, id, kind })}\n`);
+  });
+}
+
+const ids = { session_id: "s1", conversation_id: "c1", task_id: "t1", turn_id: "u1", tool_call_id: "call_1" };
+const decide = (tool: string, args: Record<string, unknown>) => ask("decide", { tool, toolset: "", capability: "", args, ids, cwd: dir, workspace: dir });
+
+describe("the service, signed out", () => {
+  test("writes the posture and install files the plugin reads", () => {
+    expect(JSON.parse(readFileSync(service.paths.posture, "utf8"))).toEqual({ mode: "monitor", signed_in: false });
+    expect(existsSync(service.paths.install)).toBe(true);
+  });
+
+  test("lets ordinary calls run", async () => {
+    expect(await decide("terminal", { command: "ls" })).toEqual({ verdict: "allow" });
+  });
+
+  test("keeps ~/.armoriq protected", async () => {
+    expect(await decide("read_file", { path: "~/.armoriq/credentials.json" })).toMatchObject({ verdict: "deny" });
+  });
+
+  test("applies the local policy file to each shell segment", async () => {
+    const v = await decide("terminal", { command: "ls && curl https://x.example" });
+    expect(v).toMatchObject({ verdict: "deny", message: expect.stringContaining("no-curl") });
+  });
+
+  test("answers banner and status", async () => {
+    expect(await ask("banner", { ids, platform: "cli" })).toEqual({ text: expect.stringContaining("monitor mode") });
+    expect(await ask("command", { text: "status", ids })).toEqual({ text: expect.stringContaining("Mode: Monitor (signed out)") });
+  });
+
+  test("records a plan locally", async () => {
+    expect(await ask("register_plan", { args: { goal: "g", steps: [{ action: "Bash" }] }, ids })).toMatchObject({ ok: true, text: expect.stringContaining("recorded locally") });
+  });
+
+  test("takes events", async () => {
+    expect(await ask("event", { event: "post_tool_call", data: { ...ids, tool_name: "terminal", status: "ok" } })).toEqual({});
+  });
+});

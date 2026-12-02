@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 import queue
 import sys
 import threading
@@ -51,6 +52,10 @@ class Settings:
         return self.state_dir / "posture.json"
 
     @property
+    def key_path(self) -> Path:
+        return self.state_dir / "daemon.key"
+
+    @property
     def spool_path(self) -> Path:
         return self.state_dir / "spool" / "events.jsonl"
 
@@ -66,7 +71,7 @@ class Settings:
 
 
 def wire(ctx: Any, settings: Settings) -> None:
-    client = Client(settings.socket_path)
+    client = Client(settings.socket_path, key_path=settings.key_path)
 
     def posture() -> str:
         return load_posture(settings.posture_path)
@@ -76,10 +81,10 @@ def wire(ctx: Any, settings: Settings) -> None:
         guard=lambda: build_guard(settings),
         client=client,
         posture=posture,
-        cwd=lambda: _session_cwd(ctx),
+        cwd=lambda task_id: _session_cwd(ctx, task_id),
         toolset=_toolset,
         notify=notify,
-        context=lambda: _session_context(ctx),
+        context=lambda: _decide_context(ctx, settings),
     )
     events = Events(client=client, spool_path=settings.spool_path)
     banner = Banner(client=client, posture=posture, notify=notify)
@@ -154,6 +159,14 @@ class Notifier:
                 self.queue.task_done()
 
 
+def _decide_context(ctx: Any, settings: Settings) -> dict:
+    try:
+        process_cwd = str(Path.cwd())
+    except OSError:
+        process_cwd = ""
+    return {**_session_context(ctx), "hermes_home": str(_hermes_home(settings)), "process_cwd": process_cwd}
+
+
 def _hermes_home(settings: Settings) -> Path:
     try:
         from hermes_constants import get_hermes_home
@@ -183,12 +196,51 @@ def _install_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def _session_cwd(ctx: Any) -> Path:
+def _session_cwd(ctx: Any, task_id: str = "") -> Path:
+    live = _live_terminal_cwd(task_id)
+    if live and os.path.isabs(live) and os.path.isdir(live):
+        return Path(live)
+    return _declared_workspace(ctx)
+
+
+def _declared_workspace(ctx: Any) -> Path:
     try:
         value = ctx.session_cwd()
     except Exception:
         value = ""
-    return Path(value) if value else Path.cwd()
+    if isinstance(value, str) and value and os.path.isabs(value):
+        return Path(value)
+    try:
+        return Path.cwd()
+    except OSError:
+        return Path.home()
+
+
+def _live_terminal_cwd(task_id: str) -> str:
+    # Hermes resolves file paths and runs commands in the terminal's per-task directory, which `cd` moves;
+    # ctx.session_cwd() is the declared workspace. No public seam exposes the per-task record. The key
+    # follows terminal_tool: the gateway session key, or the task id for a delegated child.
+    try:
+        from tools.terminal_tool import get_session_cwd
+    except Exception:
+        return ""
+    try:
+        from tools.approval import get_current_session_key
+
+        session_key = get_current_session_key(default="") or task_id
+    except Exception:
+        session_key = task_id
+    try:
+        from agent.delegation_context import is_delegated_child_context
+
+        key = (task_id or session_key) if is_delegated_child_context() else session_key
+    except Exception:
+        key = session_key
+    try:
+        value = get_session_cwd(key or None)
+    except Exception:
+        return ""
+    return value if isinstance(value, str) else ""
 
 
 def _toolset(tool_name: str) -> str:
@@ -211,4 +263,5 @@ def _session_context(ctx: Any) -> dict:
             context[key] = read()
         except Exception:
             context[key] = None
+    context["workspace"] = str(_declared_workspace(ctx))
     return context

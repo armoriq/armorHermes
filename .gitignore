@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 *.egg-info/
 dist/
+!armorhermes/dashboard/dist/
 build/
 .pytest_cache/
 node_modules/

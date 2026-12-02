@@ -24,6 +24,12 @@ CACHE_TTL_SECONDS = 10.0
 CACHE_MAX_ENTRIES = 2048
 PROCESS_BUFFER_CHARS = 4096
 PROCESS_SESSIONS_MAX = 256
+STDIN_ACTIONS = ("write", "submit")
+OTHER_ACTIONS = ("list", "poll", "log", "wait", "kill", "close", "handoff")
+UNKNOWN_ACTION = "ArmorIQ blocked this call: unknown process_manage action."
+MIN_PREFIX_CHARS = 4
+NO_CALL_ID = "ArmorIQ blocked this call: process input with no tool call id cannot be checked."
+AMBIGUOUS_PROCESS = "ArmorIQ blocked this call: the process id matches more than one process with pending input; use the full id."
 PROCESSES_PER_SESSION_MAX = 64
 
 DEFAULT_DENY = "ArmorIQ blocked this call by policy."
@@ -97,7 +103,7 @@ class Gate:
     def _cached_decide(self, tool_name: str, args: dict, kwargs: dict) -> Decision:
         ids = {key: str(kwargs.get(key) or "") for key in ID_KEYS}
         guard = self.guard()
-        cwd = self._safe_cwd(guard)
+        cwd = self._safe_cwd(guard, ids)
         key = _cache_key(tool_name, args, ids, cwd) if ids["tool_call_id"] else None
         if key:
             with self._lock:
@@ -127,40 +133,51 @@ class Gate:
         if cap in EXEMPT:
             decision = Decision(True)
         else:
-            decision = self._daemon_decision(tool_name, toolset, cap, args, ids, pending)
+            decision = self._daemon_decision(tool_name, toolset, cap, args, ids, pending, cwd)
         if decision.allow and pending:
             self._remember(pending)
         return decision
 
     def _daemon_decision(
-        self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, pending: PendingInput | None
+        self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, pending: PendingInput | None, cwd: Path
     ) -> Decision:
-        extra = {"combined_input": pending.combined} if pending else {}
+        extra = {"cwd": str(cwd), **({"combined_input": pending.combined} if pending else {})}
         try:
             return self._ask(tool_name, toolset, cap, args, ids, extra)
         except Exception as exc:
             LOG.warning("armorhermes: daemon gave no decision for %s (%s)", tool_name, type(exc).__name__)
             return self._fallback(cap, exc)
 
-    def _safe_cwd(self, guard: Guard) -> Path:
+    def _safe_cwd(self, guard: Guard, ids: dict) -> Path:
         try:
-            return Path(self.cwd())
+            return Path(self.cwd(ids.get("task_id") or ""))
         except Exception:
             return guard.home
 
     def _process_input(self, tool_name: str, args: dict, ids: dict) -> PendingInput | str | None:
-        data = args.get("data")
-        if tool_name != "process_manage" or not isinstance(data, str):
+        action = args.get("action")
+        if tool_name != "process_manage" or action in OTHER_ACTIONS:
             return None
-        process = str(args.get("session_id", ""))
+        if action not in STDIN_ACTIONS:
+            return UNKNOWN_ACTION
+        if not ids["tool_call_id"]:
+            return NO_CALL_ID
+        raw = args.get("data", "")
+        data = raw if isinstance(raw, str) else str(raw)
+        text = data + "\n" if action == "submit" else data
+        process = _process_key(args.get("session_id"))
         with self._lock:
             session = self._buffers.pop(ids["session_id"], OrderedDict())
             self._buffers[ids["session_id"]] = session
             while len(self._buffers) > PROCESS_SESSIONS_MAX:
                 self._buffers.popitem(last=False)
+            aliases = [k for k in session if k == process or _aliases(k, process)]
+            if len(aliases) > 1:
+                return AMBIGUOUS_PROCESS
+            process = aliases[0] if aliases else process
             if process not in session and len(session) >= PROCESSES_PER_SESSION_MAX:
                 return TOO_MANY_PROCESSES
-            combined = session.get(process, "") + data
+            combined = session.get(process, "") + text
         unfinished = combined.rsplit("\n", 1)[-1]
         if len(unfinished) > PROCESS_BUFFER_CHARS:
             return TOO_LONG_INPUT
@@ -169,8 +186,12 @@ class Gate:
     def _remember(self, pending: PendingInput) -> None:
         with self._lock:
             session = self._buffers.get(pending.session)
-            if session is not None:
+            if session is None:
+                return
+            if pending.unfinished:
                 session[pending.process] = pending.unfinished
+            else:
+                session.pop(pending.process, None)
 
     def _ask(self, tool_name: str, toolset: str, cap: str, args: dict, ids: dict, extra: dict) -> Decision:
         body = {
@@ -219,3 +240,13 @@ class Gate:
 def _cache_key(tool_name: str, args: dict, ids: dict, cwd: Path) -> str:
     digest = hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode("utf-8")).hexdigest()
     return "\x1f".join((ids["session_id"], ids["tool_call_id"], tool_name, digest, str(cwd)))
+
+
+def _process_key(value: object) -> str:
+    return str(value or "").strip().removeprefix("proc_")
+
+
+def _aliases(known: str, given: str) -> bool:
+    if len(known) < MIN_PREFIX_CHARS or len(given) < MIN_PREFIX_CHARS:
+        return False
+    return known.startswith(given) or given.startswith(known)

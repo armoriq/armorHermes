@@ -3,6 +3,8 @@
 Date: 2026-12-01. Status: proposal, not built. v2 of this doc: adds full feature parity with the other Armor plugins.
 Scope decision (2026-12-01): **keep every feature in §6** — no cuts.
 Telemetry decision (2026-12-01): **opt-in everywhere, one build** — see §6.6a.
+Independence decision (2026-12-01): **ArmorHermes is a standalone product** — its own local service, release, login and install; no runtime or build dependency on any other ArmorIQ plugin. See §4a.
+Service decisions (2026-12-01): runtime, SDK pin, 401 handling and v1 surfaces — see §4b.
 Target: Nous Research Hermes Agent v0.23.5 (local install `~/.hermes/hermes-agent`, commit a428f53; upstream stable is the same version).
 Hermes paths below are relative to `~/.hermes/hermes-agent`.
 
@@ -24,7 +26,7 @@ Hermes has the best plugin seam of any harness we support:
 - A plugin can talk to the human directly (`ctx.post_message`), add slash commands with button pickers (`ctx.register_command`, `ctx.ask_choice`), register its own tools that receive the session id, and read per-call token usage (`post_api_request`). Every surface (CLI, TUI, desktop, Telegram/Slack/Discord gateway, cron) loads plugins.
 
 **Recommendation:** a **thin Python plugin** plus a **local Node daemon** reached over a unix socket.
-- The daemon reuses the armorAntigravity stack (`packages/{core,adapter,daemon,protocol}`) with a new `hermes` adapter.
+- The service is ArmorHermes' own: it lives in this repo, ships with this plugin and depends on no other ArmorIQ plugin (§4a). Its policy logic is copied from the armorAntigravity stack (`packages/{core,adapter,daemon}`), not imported.
 - It ports armorClaude's policy-command module (`armor-policy-commands.mjs`), which Antigravity does not have.
 - `@armoriq/sdk` (v2 credentials, `PolicyBundleCache`, intent tokens, telemetry) and `@armoriq/policy-ir` stay the single source of policy truth.
 
@@ -77,7 +79,7 @@ Hermes has the best plugin seam of any harness we support:
 
 ## 4. Options
 
-### Option A (recommended): Python plugin + shared Node daemon
+### Option A (recommended): Python plugin + its own Node service
 
 ```
 Hermes process (Python)                           armoriq daemon (Node, long-lived)
@@ -93,9 +95,31 @@ Hermes process (Python)                           armoriq daemon (Node, long-liv
 └─────────────────────────────────┘               └──────────────────────────────────────┘
 ```
 
-- Reuses the policy logic that ships on Antigravity and the same SDK as armorClaude.
+- Starts from the policy logic that ships on Antigravity (copied into this repo) and the same SDK as armorClaude.
 - Python side: about 800–1,000 lines with the full command and observer surface. No ArmorIQ Python dependency.
-- Cost: the user needs Node 22+ and a daemon service (launchd / systemd). Antigravity already ships both.
+- Cost: the user needs Node 22+ and a background service (launchd / systemd), installed by the ArmorHermes installer.
+
+### 4a. Standalone: no dependency on other ArmorIQ plugins
+
+A user may run Hermes without any other ArmorIQ plugin, and other plugins may change on their own schedule. So:
+
+| Shared | Not shared |
+|---|---|
+| Published platform libraries every plugin uses: `@armoriq/sdk` (login, policy bundle, intent token, telemetry) and `@armoriq/policy-ir` (policy evaluation), pinned by version | Running processes: ArmorHermes runs its own service (`~/.armoriq/armorhermes/`), never another plugin's |
+| The ArmorIQ backend APIs | Source imports: no package, path or git reference to armorAntigravity, armorOpenCode or armorClaude |
+| | Release, version, installer, self-update and product login (`armoriq login --product armorhermes`) |
+
+Logic taken from another plugin (decision core, audit outbox, policy commands) is **copied** into `service/`, with a record of where it came from in `service/UPSTREAM.md` (repo, commit, file). Upstream fixes are pulled in deliberately with a review, never automatically, and ArmorHermes keeps its own tests for every copied behaviour (parity tests against recorded payloads).
+
+### 4b. Service decisions (2026-12-01)
+
+| Decision | Choice | Reason |
+|---|---|---|
+| Runtime | `service/` is TypeScript, bundled by bun into one JS file that runs on **Node 22+**, behind a small shell wrapper | Same shape as Antigravity, so copied code runs unchanged; a compiled binary is about 60 MB per OS and arch |
+| SDK | `@armoriq/sdk` **0.8.24** and `@armoriq/policy-ir` **0.1.9**, exact pins | The published production package; both export `PolicyBundleCache` |
+| Tests | `bun test` under a temporary `HOME` | Copied tests use `bun:test`; e2e tests run the built bundle on Node |
+| 401 from the backend | Deny non-read calls, reads run | Same as Codex, OpenCode and Antigravity. ArmorClaude falls back to monitor; that gap is tracked in its own repo |
+| v1 surfaces | CLI, TUI, gateway chats (Telegram, Slack, Discord) and a desktop status-bar item | The gate already runs on every surface; the service words notices to fit chat, and the status bar reads `status` |
 
 ### Option B: pure Python
 
@@ -120,7 +144,7 @@ armorHermes/
     commands.py        /armor grammar, ask_choice pickers
     notices.py         banner, Show-in-chat, update and nudge messages (post_message)
     observe.py         post_tool_call, post_api_request, subagent, session hooks → daemon
-  packages/hermes-adapter/   TS adapter for the shared daemon (payload, tool map, MCP gate)
+  service/                   ArmorHermes' own local service (TypeScript): protocol server, Hermes tool map, copied decision core, audit outbox
   install_armorhermes.sh     install / --dev / --org / --uninstall [--purge]
   tests/                     pytest (Python), node --test (adapter), e2e with FakeLLMServer
   README.md CHANGELOG.md QUICKSTART.md POLICY_GUIDE.md SECURITY.md DATA_RETENTION.md HERMES_HARNESS_LIMITATIONS.md
@@ -154,26 +178,26 @@ Legend for **Source**: C = armorClaude, X = armorCodex, O = armorOpenCode, A = a
 | Pre-call deny | ≥3 | `pre_tool_call` → `{"action":"block","message"}` |
 | Gate order | C `engine.mjs:857` | Same 23 steps, with Hermes names: missing name → own tools (exact name **and** toolset `armoriq`) → `/armor` → protected paths → shell guard → coordination tools (`todo_list`, `clarify`) skip → v2 bundle → read fast path → MCP gate → pending plan + auto-ReAnchor → v1 policy + crypto digest → token cache invalidation → silent refresh → plan check → mint → backend plan-check → CSRG proofs → verify-step → expiry → step args → intent required → hold / ask |
 | Workspace modes Quiet / Show in chat / Block + `ARMORIQ_ORG_MODE=enforce` | ≥3 | Daemon syncs `/policies/profiles/active`; Show in chat = `ctx.post_message` from `pre_tool_call` (on a thread with copied contextvars, so the 30 s hook timeout is never at risk) |
-| `would_be` / `would_be_code` / `would_be_reason` audit fields, `X-ArmorIQ-Monitor-Aware: 1` | ≥3 | Daemon (shared core) |
-| v2 bundle: org floor + agent layer, shadow policies logged; strictest of v1 + v2; v1 fallback on 403/404 | ≥3 | Daemon (shared core) |
+| `would_be` / `would_be_code` / `would_be_reason` audit fields, `X-ArmorIQ-Monitor-Aware: 1` | ≥3 | Service (copied core) |
+| v2 bundle: org floor + agent layer, shadow policies logged; strictest of v1 + v2; v1 fallback on 403/404 | ≥3 | Service (copied core) |
 | Fail closed: bundle unavailable or stale, `agent_inactive`, internal error, bad payload, unknown mode | ≥3 | Daemon verdicts + Python client: any socket error / timeout (connect 1.5 s, reply 10 s) / bad reply → block non-read in enforce |
-| `backend_unreachable` (2 s probe, 30 s recheck, reads run) | ≥3 | Daemon (shared posture state) |
+| `backend_unreachable` (2 s probe, 30 s recheck, reads run) | ≥3 | Service (posture state) |
 | 401 → `login_required`, 402 → `billing_blocked` (block non-read) | X, O, A (C differs) | Follow the majority. armorClaude's 401 = local-only is the outlier |
-| `account_revoked`, `relogin_required` (403) pauses pumps | O, A | Daemon (shared core) |
+| `account_revoked`, `relogin_required` (403) pauses pumps | O, A | Service (copied core) |
 | v2 hold → workspace approval request (`/iap/sdk/enforce` + `/delegation/request`) | ≥3 | Always **block** with the hold message, never a host prompt (OpenCode rule: auto-accept clients would approve it). `/armor status` shows pending holds |
 | `require_approval` (ask) | C, X | **Block** with a clear message and file a workspace approval request, like a hold. Never return `approve`: YOLO, `approvals.mode: off` and unattended turns approve it silently, and no public API detects them (phase 0 F7) |
 | MCP deny-by-default: unknown server → ask once, auto-register with backend; denied server → `mcp_server_denied` | C, X | Server from `registry.get_toolset_for_tool(name)` (`mcp-<server>`). Inventory from `load_config_readonly()["mcp_servers"]` + registry. Call-time gate only: Hermes has no seam to veto server startup |
-| `reviewRequired` MCP tool hold | X, O, A | Daemon (shared core) |
+| `reviewRequired` MCP tool hold | X, O, A | Service (copied core) |
 | Workspace folder policy for file tools **and** shell operands | X, O, A | Hermes adapter extracts paths from `write_file`, `patch`, `read_file`, `search_files`, `terminal`, `process_manage`, and from `execute_code` code bodies (best effort) |
 | Intent plan required, drift deny, plan check before mint | ≥3 | Plan tool `armoriq_register_intent_plan` (receives `session_id` / `conversation_id`); plan keyed by `conversation_id`; daemon mints **before** the tool returns |
 | Token mint with compiled policy, silent refresh near expiry, revoke at session end | ≥3 | Daemon. Revoke runs in the background after `on_session_finalize` |
 | Subagent plan inheritance, `delegateSubtree` | O, A, C | Children share `conversation_id`; `subagent_start` (with `parent_session_id`, `child_session_id`) tells the daemon to scope a subtree |
-| Auto-ReAnchor of plan deltas; max 2 plan revisions per message | C; O, A | Daemon (shared core) |
-| CSRG proofs, remote verify-step | C, A | Daemon (shared core) |
+| Auto-ReAnchor of plan deltas; max 2 plan revisions per message | C; O, A | Service (copied core) |
+| CSRG proofs, remote verify-step | C, A | Service (copied core) |
 | Allow-all policy = `intent=capture` (never blocks) | C | Daemon |
 | Read-only fast path | ≥3 | Adapter capability map (§6.9) |
 | Second gate | O (`deepFreeze`) | `pre_tool_call` and `tool_execution` middleware call the same `decide()`, cached per call (`session_id` + `tool_call_id`, or an args hash when `tool_call_id` is empty). Whichever runs first asks the daemon; middleware denies with an error result (never raises) (phase 0 F2) |
-| Linear-time regex for user patterns | O, A | Daemon (shared core) |
+| Linear-time regex for user patterns | O, A | Service (copied core) |
 
 ### 6.2 Policy management (human-only)
 
@@ -202,7 +226,7 @@ Model-facing tools (registered with `ctx.register_tool`, toolset `armoriq`): `ar
 |---|---|
 | `armoriq login --product armorhermes`, v2 credential store, dev login for staging | Installer runs it; daemon reads with the SDK `loadLoginContext` |
 | Device id (`~/.armoriq/device-id`), `X-ArmorIQ-Client: armorhermes/<ver>` | Daemon |
-| Org-mode sync and cache bound to login; per-login state binding | Daemon (shared core) |
+| Org-mode sync and cache bound to login; per-login state binding | Service (copied core) |
 | Credentials directory watcher (login change without restart) | Daemon (from A) |
 | Signed out = monitor; not-connected notice | Banner (§6.5) |
 
@@ -229,17 +253,17 @@ Use a real lexer: port armorClaude `shell-guard.mjs` (redirects, `rm`, `mv`, `cp
 | Show-in-chat notice: `ArmorIQ would block this call in Enforce (<reason>). Monitor let it run.` | `post_message` from `pre_tool_call`. Classic CLI shows it at the end of the turn (Hermes limit) |
 | Allow-path notice naming the matched policy (Gemini) | Optional, Show-in-chat mode only |
 | Plan directive | Stable rules: `ctx.register_system_prompt_section` (≤4,000 chars, frozen per session). Per-session state: `pre_llm_call` context (re-inject each turn) |
-| Standard deny / hold / unreachable / login / billing wording | Copy the shared core strings exactly |
+| Standard deny / hold / unreachable / login / billing wording | Same wording as the other plugins, copied into the service |
 | Self-update notice, 402 upgrade nudge, usage-sync-off notice | `post_message`, once per session |
 | Exit summary | Return a string from `on_session_finalize` (shown to the human) |
-| Status line | No CLI/TUI seam. Use `/armor status` plus a keyed `post_message` that is edited in place (TUI/desktop). Desktop status-bar item via `desktop/plugin.js` in a later phase |
+| Status line | No CLI/TUI seam. Use `/armor status` plus a keyed `post_message` that is edited in place (TUI/desktop). Desktop status-bar item via `desktop/plugin.js` (phase 2, §4b) |
 
 ### 6.6 Audit, observability, usage
 
 | Feature | ArmorHermes implementation |
 |---|---|
 | Durable outbox → `/iap/audit/batch`, per-row ack, `client_row_id`, a row for every block, rows linked to plan step (`step_index -1` off-plan) | `post_tool_call` + gate verdicts → daemon outbox |
-| Deciding-policy attribution with shadow verdicts, `local_overrides`, param sanitization | Daemon (shared core) |
+| Deciding-policy attribution with shadow verdicts, `local_overrides`, param sanitization | Service (copied core) |
 | OTel traces: root, policy, tool and generation spans; durable trace spool + lease shipper | Build spans from hooks: turn (`pre_llm_call` → `post_llm_call`), generation (`pre/post_api_request`, `api_request_error`), tool (`pre/post_tool_call` with `duration_ms`, `status`), subagent links (`subagent_start/stop`). Correlate on `session_id`, `conversation_id`, `turn_id`, `api_request_id`, `tool_call_id`. Shipping via the SDK telemetry runtime in the daemon |
 | Hourly usage sync with per-call records, token counts, cost | `post_api_request.usage` (+ `post_auxiliary_call`); cost from `agent.usage_pricing.estimate_usage_cost` (public `CostResult`) or the SDK price table |
 | Session titles, turn latency | `post_llm_call` / `on_session_*` metadata |
@@ -304,7 +328,12 @@ This differs from armorClaude, armorCodex and armorOpenCode, which turn traces a
 | toolset `mcp-<server>` | `mcp__<server>__<tool>` | mcp |
 | toolset `armoriq` | own tools | exempt |
 
-The map lives in the TS adapter. armorGemini's CHANGELOG 0.3.2 notes it belongs on the backend long-term.
+The map lives in `service/src/hermes/tools.ts`. armorGemini's CHANGELOG 0.3.2 notes it belongs on the backend long-term. Rules for how the service reads a call:
+
+- Relative paths and `~` in `path` and `workdir` are resolved against the session `cwd` the plugin sends; `search_files` with no path searches the `cwd`.
+- A `Write` rule also reaches `patch`, because a V4A patch can add files. Each file a patch touches is judged as its own write.
+- `web_extract` with several URLs is judged once per URL; the strictest verdict wins.
+- `process_manage` input is judged as the shell command it completes (`combined_input`), never a `command` the model supplies.
 
 ### 6.10 Testing and CI
 
@@ -350,7 +379,7 @@ The map lives in the TS adapter. armorGemini's CHANGELOG 0.3.2 notes it belongs 
 |---|---|---|
 | 0. Spike (1–2 days) | Record real hook payloads for every tool kind (incl. MCP, `delegate_task`, `execute_code`, side agents); confirm `plugins.enabled` can be pinned in managed scope; confirm `rule_key` uniqueness defeats "always"; confirm `tool_execution` middleware runs for `ctx.dispatch_tool`; run the install scanner on a skeleton plugin | Payloads in `spike/payloads/`; findings in `spike/FINDINGS.md` |
 | 1. Python plugin core | `register()`, gate + middleware, fail-closed client, self-protection prefilter, plan + trust tools, banner, `/armor status` | `doctor --ci` + `validate` pass; pytest green, no network |
-| 2. Hermes adapter on the daemon | Tool map, MCP gate, folder + shell-operand policy, plan/token, holds, audit outbox | Parity tests against armorClaude verdicts on recorded payloads |
+| 2. ArmorHermes service | `service/` (§4a, §4b): socket server with reply MAC, tool map, v2 bundle, MCP gate, folder + shell-operand policy, plan/token, holds, audit outbox, gateway notices, desktop status-bar item | Parity tests against armorClaude verdicts on recorded payloads; e2e against the real service |
 | 3. Policy UX | Port `armor-policy-commands.mjs` into the daemon; full `/armor` grammar, 8 templates, draft/stage/confirm, profiles, first-run picker | Each subcommand has a test |
 | 4. Observability + usage | Spans from hooks, trace spool, usage sync, backfill, usage ping | Traces visible in the console for one real session |
 | 5. Install + org lock | Installer (`--dev`, `--org`, `--uninstall`, `--purge`), self-update, product registration across repos | Fresh machine: install → monitor; login → workspace mode; uninstall keeps login |
@@ -360,6 +389,6 @@ Phases 1–2 and 3–4 can run in parallel once phase 0 is done.
 
 ## 9. Open questions
 
-1. One shared `armoriq-agd` daemon for Antigravity **and** Hermes, or a separate copy per product? Shared = less code, coupled release trains.
-2. 401 handling: follow the majority (block non-read) as proposed, and also fix armorClaude to match?
-3. v1 scope for gateway chat surfaces (Telegram/Slack) and the desktop status-bar item.
+1. ~~One shared daemon for Antigravity and Hermes, or a separate copy per product?~~ Decided: separate. ArmorHermes has its own service and depends on no other plugin (§4a).
+2. ~~401 handling~~ Decided: deny non-read, reads run (§4b).
+3. ~~v1 surfaces~~ Decided: CLI, TUI, gateway chats and the desktop status-bar item (§4b).

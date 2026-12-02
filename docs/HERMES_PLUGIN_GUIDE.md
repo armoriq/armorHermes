@@ -39,7 +39,7 @@ A ctx method is "public API" because `PluginContext` is listed in `plugin_api.js
 | Git install | `hermes plugins install <owner/repo \| url \| catalog-name>` | Clones into `~/.hermes/plugins/`. Records provenance in `plugins/.install-metadata.json`. |
 | Nix | `services.hermes-agent.extraPlugins` / `extraPythonPackages` | Best effort only; Nix is "no longer explicitly supported" (DG:3005). |
 | Portable Agent Plugins v1 | root `plugin.json` + `skills/` + `mcp.json` | No Python, no hooks. Installs disabled. Not useful for enforcement (DG:59-233). |
-| Desktop / unified package | `desktop/plugin.js` inside the same folder as `plugin.yaml` | Desktop half is copied to `$HERMES_HOME/desktop-plugins/<id>/`. Needs its own enable switch (DG desktop-plugin-sdk.md:2201-2290). Out of scope for v1 of ArmorHermes. |
+| Desktop / unified package | `desktop/plugin.js` inside the same folder as `plugin.yaml` | Desktop half is copied to `$HERMES_HOME/desktop-plugins/<id>/`. Needs its own enable switch (DG desktop-plugin-sdk.md:2201-2290). ArmorHermes ships one: a status-bar item fed by `dashboard/plugin_api.py`. |
 
 Later sources override earlier ones on a name clash (UG:156). Memory providers are the reverse (UG:172).
 If the same plugin is both a directory and an entry point, the directory wins (PL:592).

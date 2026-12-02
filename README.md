@@ -113,6 +113,10 @@ Command output goes to you, never to the model.
 
 If Hermes defers plugin tools behind Tool Search, the plan directive tells the model to find them with `tool_search`.
 
+### Desktop status bar
+
+In the Hermes desktop app, ArmorHermes adds a status-bar item: `ArmorIQ: Block`, `ArmorIQ: Quiet (monitor)`, `ArmorIQ: Show in chat (monitor)`, `ArmorIQ: Monitor (signed out)`, or a warning when the service is not running. Hover or click it for the full `/armor status`. Desktop plugins have their own switch: turn ArmorHermes on in **Capabilities → Plugins**. The item reads `/api/plugins/armorhermes/status`, served by `armorhermes/dashboard/plugin_api.py`.
+
 ### Without the service
 
 | State | Calls that change things | Reads |
@@ -159,11 +163,24 @@ uv pip install --python .venv/bin/python pytest==9.1.1 ruff
 .venv/bin/ruff check armorhermes tests
 ```
 
-End-to-end tests run real Hermes with a scripted model and a stub service. They need a local Hermes checkout (default `~/.hermes/hermes-agent`, or set `HERMES_AGENT_DIR`):
+End-to-end tests run real Hermes with a scripted model, against the real service and a stub service. They need a local Hermes checkout (default `~/.hermes/hermes-agent`, or set `HERMES_AGENT_DIR`):
 
 ```bash
 .venv/bin/python -m pytest -m e2e
 ```
+
+The local service (`service/`, TypeScript) needs [bun](https://bun.sh) to build and test, and Node 22+ to run:
+
+```bash
+cd service && bun install
+bun run test                 # unit tests under a temporary HOME, no network
+bun run typecheck
+bun run build                # dist/armorhermes-service (shell wrapper) + dist/armorhermes-service.js (Node bundle)
+```
+
+Run the service by hand with `service/dist/armorhermes-service` (it needs Node 22+; set `ARMORHERMES_NODE` to use another Node). It listens on `~/.armoriq/armorhermes/daemon.sock`, logs to `~/.armoriq/armorhermes/logs/service.log` and stops on SIGTERM. A local v1 policy can go in `~/.armoriq/armorhermes/policy.json`. The installer and the background service registration come in phase 5.
+
+The end-to-end tests build the service and run real Hermes against it, and against a stub service for the plugin's own plumbing.
 
 Check the plugin the way Hermes and its catalog do:
 
@@ -181,6 +198,7 @@ hermes plugins validate ./armorhermes
 | `armorhermes/guard.py`, `programs.py`, `shell_syntax.py` | Self-protection guard |
 | `armorhermes/gate.py`, `client.py`, `posture.py` | Decision gate, service client, fallback when the service is not running |
 | `armorhermes/agent_tools.py`, `commands.py`, `notices.py`, `observe.py` | Model tools, `/armor`, banner and directive, events |
+| `service/` | The local ArmorHermes service; `service/UPSTREAM.md` lists code copied from other ArmorIQ plugins |
 | `tests/` | Unit tests; `tests/integration/` drives real Hermes |
 | `spike/` | Phase 0 recorder and real Hermes hook payloads |
 
@@ -192,7 +210,7 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 |---|---|---|
 | 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
 | 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
-| 2 | Local ArmorIQ service with a Hermes adapter: policy, plan and token, holds, MCP gate, folder rules, audit outbox | next |
+| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | in progress |
 | 3 | Full `/armor` policy commands | planned |
 | 4 | Traces, usage and cost reporting (opt-in) | planned |
 | 5 | Installer, org lock, self-update, product registration | planned |

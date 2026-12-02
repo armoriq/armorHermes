@@ -51,3 +51,11 @@ def test_unreadable_file_means_enforce(tmp_path):
     path = tmp_path / "posture.json"
     path.mkdir()
     assert load_posture(path) == "enforce"
+
+
+def test_a_fifo_posture_file_does_not_hang(tmp_path):
+    import os
+
+    path = tmp_path / "posture.json"
+    os.mkfifo(path, 0o600)
+    assert load_posture(path) == "enforce"

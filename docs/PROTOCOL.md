@@ -9,17 +9,19 @@ Socket: `~/.armoriq/armorhermes/daemon.sock` (override with `ARMORHERMES_SOCKET`
 - The socket must be a socket owned by the current user, in a directory owned by the current user that no other user can write. Otherwise the plugin treats the daemon as unavailable.
 - Where the OS supports it (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS), the peer must run as the current user.
 - Connect timeout 1.5 s. The whole reply must arrive within 10 s (a total deadline, not per read). Replies over 1 MiB are refused.
-- Phase 2 adds a reply MAC: the daemon signs each reply with a key in `~/.armoriq/armorhermes/daemon.key` (mode 0600) and the plugin refuses unsigned replies once that key exists.
+- Reply MAC: the service keeps a 32-byte key, hex-encoded, in `~/.armoriq/armorhermes/daemon.key` (a regular file owned by the user, mode 0600, never a symlink). The service creates the key before it listens and signs every reply. The plugin refuses any reply that is unsigned or wrongly signed, and treats a missing key as "daemon unavailable", so deleting the key cannot turn the check off. A key that other users can read makes the service unavailable to the plugin; the service replaces it at its next start.
 
 ## Envelope
 
-Every request has `v` (always `1`), `id` (random hex) and `kind`. The plugin sets these three last, so a body field cannot replace them. A reply must carry the same `v` and `id`; anything else counts as "daemon unavailable".
+Every request has `v` (always `1`), `id` (random hex, at most 64 characters) and `kind`. The plugin sets these three last, so a body field cannot replace them. The service answers a request it cannot parse by closing the connection.
+
+A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>, "mac": <hex>}`, where `mac` is HMAC-SHA256 with the key over the UTF-8 bytes of `id + "\n" + body`. Signing the exact `body` text means neither side re-serializes JSON, and including `id` ties a reply to its request. A reply with another `v` or `id`, no `body`, a `body` that is not a JSON object, or a bad `mac` counts as "daemon unavailable". The reply fields in the tables below are the fields of `body`. A request of an unknown kind, or one the service fails to answer, gets `{"error": "..."}`.
 
 ## Requests
 
 | `kind` | Sent when | Body | Reply |
 |---|---|---|---|
-| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, session context (`surface`, `in_child`, `fork_origin`) | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
+| `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (live working directory), session context (`surface`, `in_child`, `fork_origin`, `workspace`, `hermes_home`, `process_cwd`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
 | `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
 | `policy_read` | Model calls `armoriq_policy_read` | `args` (`id` optional), `ids` | `ok`, `text` |
 | `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
@@ -35,6 +37,8 @@ Every request has `v` (always `1`), `id` (random hex) and `kind`. The plugin set
 
 `capability` is one of `shell`, `write`, `read`, `web`, `mcp`, `other`.
 
+`cwd` is absolute: the terminal's live per-task directory (moved by `cd`), or the session workspace when there is none. The service resolves relative paths in `args` against it, so folder rules and the `~/.armoriq` protection see the real target. `workspace` is the session's declared workspace (`ctx.session_cwd()`, or the Hermes process directory when the session has none, as Hermes' own file tools fall back); folder rules (`withinWorkspace`) are checked against it, never against `cwd`, so a `cd` cannot move the boundary. The live `cwd` is used only when it is an absolute directory on this host (a container path is ignored); it is read under the same key Hermes' terminal uses (the gateway session key, or the task id for a delegated child). `hermes_home` is Hermes' own `get_hermes_home()` (profile-aware), so the service judges cron scripts where Hermes runs them (`HERMES_HOME/scripts`). `process_cwd` is the Hermes process directory, which Hermes uses for relative media paths; the service judges a relative media path against `cwd`, `workspace` and `process_cwd`. `combined_input` is the text a `process_manage` `write` or `submit` would complete on the process's stdin: earlier unfinished input plus `args.data` (stringified as Hermes does: a missing `data` is empty, `null` becomes `None`; `submit` adds the Enter Hermes sends). Process ids are matched like Hermes (`proc_` prefix, unique prefixes of at least 4 characters). The service judges it as a shell command. Process input with no `tool_call_id` is blocked by the plugin, since it cannot be tracked between the two hooks.
+
 Exempt (decided by the plugin, never sent): `armoriq_register_intent_plan` and `armoriq_policy_read` in toolset `armoriq`, and coordination tools (`todo_list`, `clarify`, `tool_search`, `tool_describe`). Every other tool, including other `armoriq_*` tools, is sent.
 
 Reply:
@@ -46,6 +50,16 @@ Reply:
 | `notice` | For `allow`: optional text shown to the user only (Show-in-chat mode) |
 
 Holds and `require_approval` rules are a `deny` whose message tells the model the call is waiting for approval. The plugin never uses the Hermes native approval prompt.
+
+How the service decides, in order:
+
+1. A malformed request (no tool, arguments not an object, no absolute `cwd` or `workspace`, `ids` not an object) is denied in every mode. A missing `session_id` falls back to `conversation_id`, then `task_id`; a request with none of them gets its own one-off session.
+2. While the backend forces fail-closed (401, 402, unreachable backend, unknown workspace mode, unloadable bundle), every call that is not a read is denied; reads go on.
+3. A call whose paths cannot be resolved the way Hermes resolves them (`~user`, a symlink loop) is denied in every mode.
+4. Each mapped call (one per `web_extract` URL) is judged by the decision core (`~/.armoriq` protection, v1 policy with every shell segment judged, plan and token), then the MCP server gate, then the v2 workspace bundle; the strictest result wins.
+5. Workspace Monitor (Quiet, Show in chat) answers `allow` and records what Enforce would do; Show in chat adds `notice`. The `~/.armoriq` protection, uncheckable calls and malformed requests stay denied under Monitor.
+
+Deny messages start with `ArmorIQ blocked this call [<code>]: `; holds, `require_approval` rules and unapproved MCP servers start with `ArmorIQ blocked this call until it is approved [approval_required]: `.
 
 The plugin caches one decision per `(session_id, tool_call_id, tool, args, cwd)` for 10 s so `pre_tool_call` and the `tool_execution` middleware share it. Calls with no `tool_call_id` (calls inside `execute_code`) are never cached, and decisions made while the daemon is unavailable are never cached.
 
@@ -74,5 +88,9 @@ The plugin reads `~/.armoriq/armorhermes/posture.json`, which the daemon writes:
 | `signed_in: false` | allow | allow |
 | `mode: monitor` | allow | allow |
 | `mode: enforce`, unknown mode, unreadable, corrupt, symlink or wrong owner | **block** | allow |
+
+"Read call" above means the service is not running (no socket, or connection refused). When a socket answers but its reply is refused (wrong or missing MAC, missing or shared key, a timeout, a reply over 1 MiB, a request over 1 MiB), the service is there but cannot be trusted, so in every row that blocks non-read calls the plugin blocks reads too; in monitor rows everything still runs.
+
+The service writes `posture.json` at start and whenever sign-in or the workspace mode changes: `signed_in` is false only when no ArmorHermes login exists; `mode` is `monitor` when signed out, when the workspace is in Quiet or Show in chat, or when the service config forces monitor, and `enforce` otherwise (including after a 401, so a rejected key keeps blocking changes while the service is down).
 
 `install.json` is written by the installer and the daemon. The self-protection guard runs before the daemon is asked and blocks in every mode.

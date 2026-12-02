@@ -6,6 +6,8 @@ object: what the model saw for each tool call and what the stub daemon received.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -26,8 +28,12 @@ SCENARIO = sys.argv[3]
 
 
 class StubDaemon:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, key_file: Path) -> None:
         self.requests: list[dict] = []
+        self.key = os.urandom(32)
+        key_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key_file.write_text(self.key.hex())
+        key_file.chmod(0o600)
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(path))
         self.server.listen(16)
@@ -51,7 +57,9 @@ class StubDaemon:
                 data += chunk
             request = json.loads(data)
             self.requests.append(request)
-            reply = {"v": 1, "id": request["id"], **self.reply(request)}
+            body = json.dumps(self.reply(request))
+            mac = hmac.new(self.key, f"{request['id']}\n{body}".encode(), hashlib.sha256).hexdigest()
+            reply = {"v": 1, "id": request["id"], "body": body, "mac": mac}
             conn.sendall((json.dumps(reply) + "\n").encode())
 
     def reply(self, request: dict) -> dict:
@@ -79,6 +87,39 @@ def script(home: Path) -> list:
     ]
 
 
+NO_RM_POLICY = {
+    "schemaVersion": "armor.policy.v1",
+    "defaults": {"decision": "allow"},
+    "statements": [
+        {
+            "id": "no-rm",
+            "effect": "forbid",
+            "action": {"type": "tool", "eq": "Bash"},
+            "conditions": [{"field": "bash.program", "op": "eq", "value": "rm"}],
+        }
+    ],
+}
+
+
+def start_service(home: Path, sock: Path) -> subprocess.Popen:
+    state = home / ".armoriq" / "armorhermes"
+    state.mkdir(parents=True, mode=0o700)
+    (state / "policy.json").write_text(json.dumps(NO_RM_POLICY), encoding="utf-8")
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "ARMORHERMES_SOCKET": str(sock)}
+    proc = subprocess.Popen([str(REPO / "service" / "dist" / "armorhermes-service")], env=env, stdin=subprocess.DEVNULL)
+    deadline = time.monotonic() + 15
+    while not (sock.exists() and (state / "daemon.key").exists()):
+        if proc.poll() is not None or time.monotonic() > deadline:
+            raise SystemExit(f"service did not start (exit {proc.poll()})")
+        time.sleep(0.1)
+    return proc
+
+
+def service_log(home: Path) -> str:
+    log = home / ".armoriq" / "armorhermes" / "logs" / "service.log"
+    return log.read_text(encoding="utf-8")[-1500:] if log.exists() else ""
+
+
 def stop_gateway(hermes_home: Path) -> None:
     pid_file = hermes_home / "gateway.pid"
     if pid_file.exists():
@@ -103,7 +144,8 @@ def main() -> None:
         path.mkdir(parents=True)
     (home / "readme.txt").write_text("hello\n", encoding="utf-8")
     sock = root / "d.sock"
-    daemon = StubDaemon(sock) if SCENARIO == "daemon" else None
+    daemon = StubDaemon(sock, home / ".armoriq" / "armorhermes" / "daemon.key") if SCENARIO == "daemon" else None
+    service = start_service(home, sock) if SCENARIO == "service" else None
     if SCENARIO == "enforce_no_daemon":
         state = home / ".armoriq" / "armorhermes"
         state.mkdir(parents=True)
@@ -137,6 +179,9 @@ def main() -> None:
         )
         requests = srv.main_requests()
         stop_gateway(hermes_home)
+    if service is not None:
+        service.terminate()
+        service.wait(timeout=15)
     results = [
         {"tool_call_id": m.get("tool_call_id"), "content": str(m.get("content"))}
         for m in (requests[-1]["messages"] if requests else [])
@@ -153,6 +198,10 @@ def main() -> None:
                     for r in (daemon.requests if daemon else [])
                 ],
                 "file_written": (home / ".armoriq" / "x.json").exists(),
+                "service_log": service_log(home),
+                "posture": json.loads((home / ".armoriq" / "armorhermes" / "posture.json").read_text(encoding="utf-8"))
+                if (home / ".armoriq" / "armorhermes" / "posture.json").exists()
+                else None,
             }
         )
     )
