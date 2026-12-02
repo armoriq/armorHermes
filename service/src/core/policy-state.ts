@@ -5,6 +5,7 @@ export type PolicyHistoryEntry = {
   readonly updatedAt: string;
   readonly updatedBy: string;
   readonly reason: string;
+  readonly proposalId?: string;
   readonly policy: unknown;
 };
 
@@ -64,6 +65,7 @@ function readHistory(value: unknown): PolicyHistoryEntry[] {
         updatedAt: typeof entry.updatedAt === "string" ? entry.updatedAt : "",
         updatedBy: typeof entry.updatedBy === "string" ? entry.updatedBy : "",
         reason: typeof entry.reason === "string" ? entry.reason : "",
+        ...(typeof entry.proposalId === "string" ? { proposalId: entry.proposalId } : {}),
         policy: entry.policy,
       },
     ];
@@ -78,9 +80,20 @@ export function serverOwned(history: readonly unknown[], currentHash: string, ha
   return matching.every((entry) => isRecord(entry) && typeof entry.updatedBy === "string" && SERVER_WRITERS.has(entry.updatedBy));
 }
 
-export function changePolicy(state: PolicyState, policy: unknown, options: { readonly updatedBy: string; readonly reason: string; readonly now?: Date }): PolicyState {
+export function changePolicy(
+  state: PolicyState,
+  policy: unknown,
+  options: { readonly updatedBy: string; readonly reason: string; readonly proposalId?: string; readonly now?: Date },
+): PolicyState {
   const updatedAt = (options.now ?? new Date()).toISOString();
   const version = state.version + 1;
-  const entry: PolicyHistoryEntry = { version, updatedAt, updatedBy: options.updatedBy, reason: options.reason, policy };
+  const entry: PolicyHistoryEntry = {
+    version,
+    updatedAt,
+    updatedBy: options.updatedBy,
+    reason: options.reason,
+    ...(options.proposalId ? { proposalId: options.proposalId } : {}),
+    policy,
+  };
   return { version, updatedAt, updatedBy: options.updatedBy, policy, history: [...state.history, entry] };
 }

@@ -80,7 +80,7 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/log.ts` | `src/daemon/log.ts` | af497dba1888a2fe64bebc4a0d7db3e7fd7a773d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/armoriq.ts` | `src/service.ts (composition: access, org-mode wait, reachability recovery, signed plans)` | 602267512de05bfaf7583228051fb6bfd4ac08a5 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy.mjs` | `src/core/policy-state.ts`, `src/daemon/policy-state-file.ts` (state, history, server ownership; a bad file is an error, not an allow-all reset) | 450e59e34ff8f9c5279aef576c96e0686a609dcd |
-| armoriq/armorClaude | dev | ede564e | `scripts/lib/armor-policy-commands.mjs` | `src/hermes/policy-commands.ts` (list, view, export and the review lines) | 849436a3c49297a94dd858cb5f57c8e9f8374693 |
+| armoriq/armorClaude | dev | ede564e | `scripts/lib/armor-policy-commands.mjs` | `src/hermes/policy-commands.ts`, `src/core/policy-proposal.ts` (list, view, export, staged proposals, review diff and risk lines, in Hermes tool names) | 849436a3c49297a94dd858cb5f57c8e9f8374693 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
 
