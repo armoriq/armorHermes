@@ -67,6 +67,10 @@ describe("the service, signed out", () => {
     expect(await ask("command", { text: "status", ids })).toEqual({ text: expect.stringContaining("Mode: Monitor (signed out)") });
   });
 
+  test("shows the local policy with /armor list", async () => {
+    expect(await ask("command", { text: "list", ids })).toEqual({ text: expect.stringContaining("no-curl") });
+  });
+
   test("records a plan locally", async () => {
     expect(await ask("register_plan", { args: { goal: "g", steps: [{ action: "Bash" }] }, ids })).toMatchObject({ ok: true, text: expect.stringContaining("recorded locally") });
   });

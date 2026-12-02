@@ -2,6 +2,7 @@ import { readFileSync, statSync, type Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { backendRequest, type BackendAccess, type Fetch } from "./backend-http.ts";
 import type { CompileResult } from "../core/policy.ts";
+import { readPolicyState, serverOwned } from "../core/policy-state.ts";
 import type { CompiledPolicy, Log } from "../core/types.ts";
 import { isRecord } from "./json.ts";
 
@@ -29,6 +30,8 @@ export interface PolicySource {
   current(): ActivePolicy;
   // Pulls the org policy. Called at session start and on a timer; never on the hook path.
   refresh(): Promise<RefreshOutcome>;
+  // The org policy seen but not applied because the local policy was changed by the user.
+  heldBack(): { readonly version: number } | null;
   stop(): void;
 }
 
@@ -50,7 +53,7 @@ export type PolicySourceOptions = {
 // all-allow default would let a corrupted policy file disable enforcement.
 const FAIL_CLOSED_SOURCE = { schemaVersion: "armor.policy.v1", defaults: { decision: "deny" }, statements: [] };
 
-type Loaded = { kind: "missing" } | { kind: "ok"; policy: CompiledPolicy } | { kind: "invalid"; error: string };
+type Loaded = { kind: "missing" } | { kind: "ok"; policy: CompiledPolicy; blocksOrg: boolean } | { kind: "invalid"; error: string };
 
 function isMissing(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
@@ -61,9 +64,11 @@ function fingerprint(s: Stats | null): string {
 }
 
 // Local file layer ported from armorOpenCode src/state/policy-source.ts; the
-// backend layer from armorClaude syncActivePolicyFromBackend. The org policy,
-// when the backend has a confirmed one, wins over the file. A failed or
-// invalid pull keeps whatever was enforced before; it never loosens.
+// backend layer from armorClaude syncActivePolicyFromBackend. The local file is
+// the enforced policy; the org policy replaces it only when the file was last
+// written by a sync (or is missing). A local change holds the org policy back
+// until /armor sync. A failed or invalid pull keeps whatever was enforced
+// before; it never loosens.
 export function createPolicySource(options: PolicySourceOptions): PolicySource {
   const { path, compile, log } = options;
 
@@ -71,6 +76,15 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     const result = compile(raw);
     if (!result.ok) throw new Error(`built-in policy failed to compile: ${result.error}`);
     return result.policy;
+  };
+  // A policy the user changed locally owns the file until a sync writes over it.
+  const blocksOrg = (text: string, hash: string): boolean => {
+    const parsed = readPolicyState(text);
+    if (!parsed.ok) return false;
+    return !serverOwned(parsed.state.history, hash, (policy) => {
+      const result = compile(policy);
+      return result.ok ? result.policy.hash : null;
+    });
   };
   const compileText = (text: string): Loaded => {
     let raw: unknown;
@@ -80,7 +94,8 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       return { kind: "invalid", error: `policy is not valid JSON: ${String(error)}` };
     }
     const result = compile(raw);
-    return result.ok ? { kind: "ok", policy: result.policy } : { kind: "invalid", error: result.error };
+    if (!result.ok) return { kind: "invalid", error: result.error };
+    return { kind: "ok", policy: result.policy, blocksOrg: blocksOrg(text, result.policy.hash) };
   };
   const statOrNull = (): Stats | null => {
     try {
@@ -93,6 +108,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
   const fallback = mustCompile(options.defaultSource);
   let local: ActivePolicy;
   let remote: ActivePolicy | null = null;
+  let localBlocksOrg = false;
 
   // The baseline is taken before the read, so an edit racing setup shows up
   // as a change on the first poll instead of being folded into the baseline.
@@ -109,6 +125,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     log.error("policy rejected at startup; denying all tools until it is fixed", { path, error: initial.error });
     local = { policy: mustCompile(FAIL_CLOSED_SOURCE), origin: "fail_closed", backendVersion: null };
   }
+  if (initial.kind === "ok") localBlocksOrg = initial.blocksOrg;
 
   let polling = false;
   let stopped = false;
@@ -122,8 +139,10 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       return;
     }
     const policy = next.kind === "ok" ? next.policy : fallback;
-    if (policy.hash !== local.policy.hash || policy.intentRequired !== local.policy.intentRequired || local.origin === "fail_closed") {
+    const nextBlocksOrg = next.kind === "ok" ? next.blocksOrg : false;
+    if (policy.hash !== local.policy.hash || policy.intentRequired !== local.policy.intentRequired || local.origin === "fail_closed" || nextBlocksOrg !== localBlocksOrg) {
       local = { policy, origin: next.kind === "ok" ? "file" : "default", backendVersion: null };
+      localBlocksOrg = nextBlocksOrg;
       log.info("policy reloaded", { path, hash: policy.hash, source: next.kind });
     }
   };
@@ -198,7 +217,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       return { kind: "unchanged", version };
     }
     remote = { policy: compiled.policy, origin: "backend", backendVersion: version };
-    log.info("org policy applied", { version, hash: compiled.policy.hash });
+    log.info(localBlocksOrg ? "org policy held back by a local policy change" : "org policy applied", { version, hash: compiled.policy.hash });
     return { kind: "applied", version, hash: compiled.policy.hash };
   };
 
@@ -209,7 +228,8 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
   refreshTimer.unref?.();
 
   return {
-    current: () => remote ?? local,
+    current: () => (remote && !localBlocksOrg ? remote : local),
+    heldBack: () => (remote && localBlocksOrg ? { version: remote.backendVersion ?? 0 } : null),
     refresh,
     stop() {
       stopped = true;

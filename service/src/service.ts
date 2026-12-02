@@ -21,6 +21,7 @@ import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
 import { drainSpool } from "./hermes/spool.ts";
 import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
+import { handlePolicyCommand } from "./hermes/policy-commands.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
 import { AGENT_ID } from "./intent/types.ts";
@@ -64,8 +65,9 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? { login, client: `${auth.client.product}/${auth.client.version}` } : null;
   };
   const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
+  const policyFile = path.join(paths.stateDir, "policy.json");
   const policy = createPolicySource({
-    path: path.join(paths.stateDir, "policy.json"),
+    path: policyFile,
     compile: (raw) => compilePolicy(raw, HERMES_VOCABULARY),
     defaultSource: DEFAULT_POLICY_SOURCE,
     access,
@@ -141,7 +143,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       mode: auth.mode(),
       orgMode: auth.orgMode.current(),
       failClosed: auth.failClosed()?.reason ?? null,
-      policy: { origin: active.origin, version: active.backendVersion, hash: active.policy.hash },
+      policy: { origin: active.origin, version: active.backendVersion, hash: active.policy.hash, heldBack: policy.heldBack()?.version ?? null },
       v2: { active: agent?.policies.filter((p) => p.status === "active").length ?? 0, shadow: agent?.policies.filter((p) => p.status === "shadow").length ?? 0 },
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
@@ -175,6 +177,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     command: async (body) => {
       const text = typeof body.text === "string" ? body.text.trim() : "";
       if (text.split(/\s+/)[0]?.toLowerCase() === "status") return { text: statusText(view(conversationOf(body))) };
+      const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY });
+      if (reply !== null) return { text: reply };
       return { text: "This ArmorHermes service answers `/armor status`; the policy commands come in a later release." };
     },
     event: async (body) => {

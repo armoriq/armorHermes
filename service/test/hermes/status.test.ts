@@ -7,7 +7,7 @@ const base: StatusView = {
   mode: "enforce",
   orgMode: { mode: "enforce", notices: false },
   failClosed: null,
-  policy: { origin: "backend", version: 7, hash: "abcdef0123456789" },
+  policy: { origin: "backend", version: 7, hash: "abcdef0123456789", heldBack: null },
   v2: { active: 2, shadow: 1 },
   mcp: { approved: 3, pending: 1, denied: 0 },
   plan: { id: "plan-1", steps: 4, expiresAt: Date.UTC(2026, 11, 2, 12, 0) },
@@ -53,9 +53,16 @@ describe("status", () => {
   });
 
   test("signed out and no plan", () => {
-    const text = statusText({ ...base, signedIn: null, mode: "monitor", orgMode: null, policy: { origin: "default", version: null, hash: "0123456789ab" }, plan: null });
+    const text = statusText({ ...base, signedIn: null, mode: "monitor", orgMode: null, policy: { origin: "default", version: null, hash: "0123456789ab", heldBack: null }, plan: null });
     expect(text).toContain("Mode: Monitor (signed out)");
     expect(text).toContain("Signed in: no");
     expect(text).toContain("Plan: none in this conversation");
+  });
+
+  test("a workspace policy held back by a local change is named", () => {
+    const text = statusText({ ...base, policy: { origin: "file", version: null, hash: "abcdef0123456789", heldBack: 9 } });
+    expect(text).toContain("Policy: local policy file (abcdef012345)");
+    expect(text).toContain("Workspace policy: v9 is not applied");
+    expect(text).toContain("/armor sync");
   });
 });

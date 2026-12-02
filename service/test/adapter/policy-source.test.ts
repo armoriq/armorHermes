@@ -134,6 +134,48 @@ describe("org policy from GET /policies/profiles/active", () => {
     expect(src.current().origin).toBe("file");
   });
 
+  test("a local change in the policy state file holds the org policy back until a sync", async () => {
+    const org = forbid("org-no-shell", "terminal");
+    const local = forbid("local-no-writes", "write_file");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const file = {
+      version: 1,
+      updatedAt: "x",
+      updatedBy: "command",
+      policy: local,
+      history: [{ version: 1, updatedAt: "x", updatedBy: "command", reason: "add deny write_file", policy: local }],
+    };
+    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+
+    expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
+    expect(src.current().origin).toBe("file");
+    expect(src.current().policy.evaluate(call("write_file")).ruleId).toBe("local-no-writes");
+    expect(src.current().policy.evaluate(call("terminal")).effect).toBe("permit");
+    expect(src.heldBack()).toEqual({ version: 3 });
+  });
+
+  test("a state file last written by a sync takes the org policy", async () => {
+    const synced = forbid("from-org", "terminal");
+    const org = forbid("org-no-shell", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const file = {
+      version: 1,
+      updatedAt: "x",
+      updatedBy: "dashboard-sync",
+      policy: synced,
+      history: [{ version: 1, updatedAt: "x", updatedBy: "dashboard-sync", reason: "pulled", policy: synced }],
+    };
+    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+
+    expect(src.heldBack()).toBeNull();
+    expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
+    expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
+    expect(src.current().policy.evaluate(call("terminal")).ruleId).toBe("org-no-shell");
+    expect(src.heldBack()).toBeNull();
+  });
+
   test("an admin unpublishing the policy drops it on the next refresh", async () => {
     let policy: unknown = forbid("org", "terminal");
     const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });

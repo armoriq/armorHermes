@@ -7,7 +7,7 @@ export interface StatusView {
   readonly mode: Mode;
   readonly orgMode: OrgMode | null;
   readonly failClosed: string | null;
-  readonly policy: { readonly origin: PolicyOrigin; readonly version: number | null; readonly hash: string };
+  readonly policy: { readonly origin: PolicyOrigin; readonly version: number | null; readonly hash: string; readonly heldBack: number | null };
   readonly v2: { readonly active: number; readonly shadow: number };
   readonly mcp: { readonly approved: number; readonly pending: number; readonly denied: number };
   readonly plan: { readonly id: string; readonly steps: number; readonly expiresAt: number | null } | null;
@@ -44,6 +44,7 @@ export function statusText(view: StatusView): string {
     ...(view.signedIn ? [`Backend: ${view.signedIn.backend}`] : []),
     ...(view.failClosed ? [`Fail-closed: ${view.failClosed}`] : []),
     `Policy: ${policy}`,
+    ...(view.policy.heldBack !== null ? [`Workspace policy: v${view.policy.heldBack} is not applied; run /armor sync to use it`] : []),
     `Workspace v2 policies: ${view.v2.active} active, ${view.v2.shadow} shadow`,
     `MCP servers: ${view.mcp.approved} approved, ${view.mcp.pending} pending, ${view.mcp.denied} denied`,
     `Plan: ${plan}`,
