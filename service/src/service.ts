@@ -185,13 +185,16 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
   });
 
+  // As on ArmorClaude, a pulled org policy is also written into the local file,
+  // so a start without a network still enforces it.
+  const pullOrgPolicy = () => syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
+
   const runCommand = async (body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> => {
     const text = typeof body.text === "string" ? body.text.trim().replace(/^policy\s+/i, "") : "";
     const word = text.split(/\s+/)[0]?.toLowerCase() ?? "";
     if (word === "status") return { text: statusText(view(conversationOf(body))) };
     if (word === "sync") {
-      const result = await syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
-      return { text: result.text };
+      return { text: (await pullOrgPolicy()).text };
     }
     if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
     const profilePush = text.match(/^profile\s+push\s+(\S+)$/i);
@@ -240,7 +243,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
 
   const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));
   const syncOrg = () => {
-    void quietly(policy.refresh(), "policy refresh");
+    void quietly(pullOrgPolicy(), "policy refresh");
     firstBundlePull = quietly(bundle.refresh(), "bundle refresh");
     void quietly(mcpGate.sync(), "MCP registry sync");
   };

@@ -312,7 +312,8 @@ def test_a_command_request_is_signed_with_the_key(sock_path):
     finally:
         daemon.close()
     command, decide = daemon.requests
-    expected = hmac.new(bytes.fromhex(KEY), f"request\n{command['id']}\ncommand\ndefault allow\ns1".encode(), hashlib.sha256).hexdigest()
+    message = json.dumps(["request", command["id"], "command", "default allow", "s1", ""], ensure_ascii=False, separators=(",", ":"))
+    expected = hmac.new(bytes.fromhex(KEY), message.encode(), hashlib.sha256).hexdigest()
     assert command["auth"] == expected
     assert "auth" not in decide
 

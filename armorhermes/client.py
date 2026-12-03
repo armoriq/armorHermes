@@ -91,10 +91,16 @@ class Client:
 
 
 def _request_mac(key: bytes, request_id: str, kind: str, body: dict) -> str:
-    ids = body.get("ids")
-    session_id = ids.get("session_id") if isinstance(ids, dict) else None
-    text = body.get("text")
-    message = f"request\n{request_id}\n{kind}\n{text if isinstance(text, str) else ''}\n{session_id if isinstance(session_id, str) else ''}"
+    ids = body.get("ids") if isinstance(body.get("ids"), dict) else {}
+
+    def field(value: object) -> str:
+        return value if isinstance(value, str) else ""
+
+    message = json.dumps(
+        ["request", request_id, kind, field(body.get("text")), field(ids.get("session_id")), field(ids.get("conversation_id"))],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     return hmac.new(key, message.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
 

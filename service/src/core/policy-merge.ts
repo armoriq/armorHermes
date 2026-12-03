@@ -13,39 +13,52 @@ function ruleKey(statement: Statement): string {
 
 type Bundle = { readonly ir: PolicyIr; readonly compiled: CompiledPolicy };
 
-// True only when the bundle permits the tool wherever the permit does: by an
-// unconditional permit, a permit with the same conditions, or an allow default
-// that no rule turns down.
-function permitsWherever(bundle: Bundle, permit: Statement, tool: string, tools: ToolVocabulary): boolean {
-  if (bundle.ir.defaults.decision === "allow" && bundle.compiled.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect === "permit") return true;
+// A bundle's default lets a statement's effect through: allow for a permit, allow or hold for a hold.
+function defaultLets(bundle: Bundle, effect: Statement["effect"]): boolean {
+  const decision = bundle.ir.defaults.decision;
+  return decision === "allow" || (effect === "require_approval" && decision === "hold");
+}
+
+// True only when the bundle lets the tool through at least as far as the
+// statement does, wherever the statement applies: by a statement with no
+// conditions or the same conditions, or by a default that no rule turns down.
+function letsThrough(bundle: Bundle, statement: Statement, tool: string, tools: ToolVocabulary): boolean {
+  const hold = statement.effect === "require_approval";
+  const verdict = bundle.compiled.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect;
+  if (defaultLets(bundle, statement.effect) && (hold ? verdict !== "forbid" : verdict === "permit")) return true;
   const target = tools.canonical(tool);
-  const wanted = JSON.stringify(permit.conditions);
+  const wanted = JSON.stringify(statement.conditions);
   return bundle.ir.statements.some(
     ({ effect, conditions, action }) =>
-      effect === "permit" &&
+      (effect === "permit" || (hold && effect === "require_approval")) &&
       (conditions.length === 0 || JSON.stringify(conditions) === wanted) &&
       action.type === "tool" &&
       (action.eq === "*" || (action.eq !== undefined && tools.canonical(action.eq) === target) || (action.in ?? []).some((name) => tools.canonical(name) === target)),
   );
 }
 
-// A permit keeps only the tools every other bundle always permits, so a broad
-// permit in one bundle cannot open what another bundle denies. A permit this
-// cannot check (not a tool selector, no target) is kept only when every other
-// bundle allows by default.
-function narrowPermit(statement: Statement, others: readonly Bundle[], tools: ToolVocabulary): Statement | null {
-  if (statement.effect !== "permit") return statement;
+// A permit or hold keeps only the tools every other bundle lets through as
+// far, so one bundle cannot open or soften what another denies. `*` stays `*`
+// only when every other default lets unknown tools through; otherwise it
+// becomes the list of native tools kept. A statement this cannot check (not a
+// tool selector) is kept only when every other default lets it through.
+function narrowStatement(statement: Statement, others: readonly Bundle[], decision: string, tools: ToolVocabulary): Statement | null {
+  if (statement.effect === "forbid") return statement;
+  // A hold dropped for a tool falls to the merged default, so only a deny default may replace it.
+  if (statement.effect === "require_approval" && decision !== "deny") return statement;
   const { type, eq, in: list } = statement.action;
-  const targets = type !== "tool" ? [] : (list ?? (eq === "*" ? [...tools.native] : eq ? [eq] : []));
-  if (targets.length === 0) return others.every((other) => other.ir.defaults.decision === "allow") ? statement : null;
-  const kept = targets.filter((tool) => others.every((other) => permitsWherever(other, statement, tool, tools)));
-  if (kept.length === targets.length) return statement;
+  const openDefaults = others.every((other) => defaultLets(other, statement.effect));
+  if (type !== "tool" || (!list && !eq)) return openDefaults ? statement : null;
+  const wildcard = !list && eq === "*";
+  const targets = list ?? (wildcard ? [...tools.native] : [eq ?? ""]);
+  const kept = targets.filter((tool) => others.every((other) => letsThrough(other, statement, tool, tools)));
+  if (kept.length === targets.length && (!wildcard || openDefaults)) return statement;
   const [only] = kept;
   if (only === undefined) return null;
   return { ...statement, action: kept.length === 1 ? { type, eq: only } : { type, in: kept } };
 }
 
-// ArmorClaude scripts/lib/policy-merge.mjs at ede564e, plus narrowPermit.
+// ArmorClaude scripts/lib/policy-merge.mjs at ede564e, plus narrowStatement.
 export function mergePolicies(policies: readonly unknown[], options: { readonly name?: string; readonly description?: string }, tools: ToolVocabulary): unknown {
   if (policies.length === 0) throw new Error("mergePolicies requires at least one policy");
   const normalized = policies.map((policy) => normalizePolicyIr(policy, tools.native));
@@ -64,7 +77,7 @@ export function mergePolicies(policies: readonly unknown[], options: { readonly 
   for (const [index, policy] of normalized.entries()) {
     const others = bundles.filter((_, other) => other !== index);
     for (const original of policy.statements) {
-      const statement = narrowPermit(original, others, tools);
+      const statement = narrowStatement(original, others, decision, tools);
       if (!statement) continue;
       const key = ruleKey(statement);
       const existing = byKey.get(key);

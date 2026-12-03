@@ -61,10 +61,10 @@ function parseRequest(line: string): Parsed | null {
 const SIGNED_KINDS: ReadonlySet<string> = new Set(["command"]);
 
 export function requestMac(key: Buffer, id: string, kind: string, body: Readonly<Record<string, unknown>>): string {
-  const ids = body.ids;
-  const sessionId = typeof ids === "object" && ids !== null && typeof (ids as { session_id?: unknown }).session_id === "string" ? (ids as { session_id: string }).session_id : "";
-  const text = typeof body.text === "string" ? body.text : "";
-  return createHmac("sha256", key).update(`request\n${id}\n${kind}\n${text}\n${sessionId}`).digest("hex");
+  const ids = typeof body.ids === "object" && body.ids !== null ? (body.ids as Record<string, unknown>) : {};
+  const field = (value: unknown): string => (typeof value === "string" ? value : "");
+  const message = JSON.stringify(["request", id, kind, field(body.text), field(ids.session_id), field(ids.conversation_id)]);
+  return createHmac("sha256", key).update(message).digest("hex");
 }
 
 function signedByPlugin(key: Buffer, request: Parsed): boolean {

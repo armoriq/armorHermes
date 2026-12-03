@@ -24,8 +24,8 @@ afterAll(async () => {
 
 function commandAuth(id: string, body: Record<string, unknown>): string {
   const key = Buffer.from(readFileSync(service.paths.key, "utf8").trim(), "hex");
-  const sessionId = (body.ids as { session_id?: string } | undefined)?.session_id ?? "";
-  return createHmac("sha256", key).update(`request\n${id}\ncommand\n${String(body.text ?? "")}\n${sessionId}`).digest("hex");
+  const ids = (body.ids ?? {}) as { session_id?: string; conversation_id?: string };
+  return createHmac("sha256", key).update(JSON.stringify(["request", id, "command", String(body.text ?? ""), ids.session_id ?? "", ids.conversation_id ?? ""])).digest("hex");
 }
 
 function ask(kind: string, body: Record<string, unknown> = {}, signed = true): Promise<Record<string, unknown>> {
@@ -100,6 +100,20 @@ describe("the service, command extras", () => {
     expect(await ask("command", { text: "default allow", ids }, false)).toEqual({ error: "the command request is not signed by the plugin" });
     expect(await ask("command", { text: "default allow", ids, auth: "0".repeat(64) })).toEqual({ error: "the command request is not signed by the plugin" });
     expect(existsSync(pending)).toBe(false);
+  });
+
+  test("a signed command cannot be pointed at another conversation", async () => {
+    const id = randomBytes(8).toString("hex");
+    const signedFor = { text: "rebind", ids: { session_id: "s1" } };
+    const auth = commandAuth(id, signedFor);
+    const reply = await new Promise<string>((resolve) => {
+      const sock = connect(service.paths.socket);
+      let data = "";
+      sock.on("data", (c) => (data += c));
+      sock.on("close", () => resolve(JSON.parse(data).body));
+      sock.write(`${JSON.stringify({ ...signedFor, ids: { session_id: "s1", conversation_id: "other" }, auth, v: 1, id, kind: "command" })}\n`);
+    });
+    expect(JSON.parse(reply)).toEqual({ error: "the command request is not signed by the plugin" });
   });
 
   test("every command in /armor help is answered, and an unknown one points to help", async () => {

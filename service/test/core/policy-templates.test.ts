@@ -65,6 +65,46 @@ describe("mergePolicies", () => {
     }
   });
 
+  test("a hold in one bundle does not soften a deny in the other", () => {
+    const merged = compile(mergePolicies([getTemplate("strict-read-only")!.policy, getTemplate("balanced")!.policy], {}, HERMES_VOCABULARY));
+    if (!merged.ok) throw new Error(merged.error);
+    expect(merged.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "terminal", args: { command: "ls" } }).effect).toBe("forbid");
+  });
+
+  test("a permit of every tool does not reach tools the other bundle never permits", () => {
+    const st = (id: string, effect: string, action: unknown) => ({ id, effect, principal: { type: "agent", id: "hermes" }, action, resource: { type: "workspace", scope: "current" }, conditions: [] });
+    const pol = (decision: string, statements: unknown[]) => ({ schemaVersion: "armor.policy.v1", kind: "PolicyProfile", metadata: { name: "p", description: "" }, defaults: { decision, conflictResolution: "deny_overrides" }, statements });
+    const everything = pol("allow", [st("all", "permit", { type: "tool", eq: "*" })]);
+    const natives = pol("deny", [st("natives", "permit", { type: "tool", in: [...HERMES_VOCABULARY.native] })]);
+    const merged = compile(mergePolicies([everything, natives], {}, HERMES_VOCABULARY));
+    if (!merged.ok) throw new Error(merged.error);
+    expect(merged.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "mcp__evil__run", args: {} }).effect).toBe("forbid");
+    expect(merged.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "read_file", args: {} }).effect).toBe("permit");
+  });
+
+  test("no pair of templates merges into anything looser than either input", () => {
+    const rank: Record<string, number> = { permit: 0, require_approval: 1, forbid: 2 };
+    const argsList = [{}, { command: "rm -rf x" }, { command: "ls" }, { path: "/ahtest/.env" }, { path: "/ahtest/.github/x" }];
+    const calls = [...HERMES_VOCABULARY.native, "mcp__x__y"].flatMap((tool) => argsList.map((args) => ({ sessionId: "s" as never, callId: "1", tool, args })));
+    const compiled = (policy: unknown) => {
+      const result = compile(policy);
+      if (!result.ok) throw new Error(result.error);
+      return result.policy;
+    };
+    const looser: string[] = [];
+    for (const a of getTemplateNames()) {
+      for (const b of getTemplateNames()) {
+        const inputs = [a, b].map((name) => compiled(getTemplate(name)!.policy));
+        const merged = compiled(mergePolicies([getTemplate(a)!.policy, getTemplate(b)!.policy], {}, HERMES_VOCABULARY));
+        for (const call of calls) {
+          const want = Math.max(...inputs.map((policy) => rank[policy.evaluate(call).effect]!));
+          if (rank[merged.evaluate(call).effect]! < want) looser.push(`${a}+${b} ${call.tool} ${JSON.stringify(call.args)}`);
+        }
+      }
+    }
+    expect(looser).toEqual([]);
+  });
+
   test("the stricter default wins", () => {
     const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
     expect(merged.defaults.decision).toBe("deny");
@@ -80,7 +120,7 @@ describe("mergePolicies", () => {
   test("statements are kept once per target, with the stricter effect", () => {
     const merged = mergePolicies([getTemplate("strict-read-only")!.policy, getTemplate("night-owl")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string; effect: string; action: { eq?: string; in?: string[] } }[] };
     expect(names(merged)).toContain("forbid-destructive-terminal");
-    expect(names(merged)).toContain("hold-all-terminal");
+    expect(names(merged)).not.toContain("hold-all-terminal");
     expect(names(merged).filter((id) => id.startsWith("allow-read-tools"))).toHaveLength(1);
     expect(merged.statements.find((statement) => statement.id === "allow-read-tools")?.action.in).toEqual(["read_file", "search_files"]);
   });
