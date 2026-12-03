@@ -105,6 +105,16 @@ describe("mergePolicies", () => {
     expect(looser).toEqual([]);
   });
 
+  test("a hold is never dropped so that another bundle's permit wins", () => {
+    const st = (id: string, effect: string, action: unknown, conditions: unknown[] = []) => ({ id, effect, principal: { type: "agent", id: "hermes" }, action, resource: { type: "workspace", scope: "current" }, conditions });
+    const pol = (decision: string, statements: unknown[]) => ({ schemaVersion: "armor.policy.v1", kind: "PolicyProfile", metadata: { name: "p", description: "" }, defaults: { decision, conflictResolution: "deny_overrides" }, statements });
+    const held = pol("deny", [st("hold-shell", "require_approval", { type: "tool", eq: "terminal" }), st("shell", "permit", { type: "tool", eq: "terminal" })]);
+    const lsOnly = pol("deny", [st("ls", "permit", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "eq", value: "ls" }])]);
+    const merged = compile(mergePolicies([held, lsOnly], {}, HERMES_VOCABULARY));
+    if (!merged.ok) throw new Error(merged.error);
+    expect(merged.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "terminal", args: { command: "ls" } }).effect).toBe("require_approval");
+  });
+
   test("the stricter default wins", () => {
     const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
     expect(merged.defaults.decision).toBe("deny");
