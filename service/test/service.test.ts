@@ -22,8 +22,15 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function ask(kind: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+function commandAuth(id: string, body: Record<string, unknown>): string {
+  const key = Buffer.from(readFileSync(service.paths.key, "utf8").trim(), "hex");
+  const sessionId = (body.ids as { session_id?: string } | undefined)?.session_id ?? "";
+  return createHmac("sha256", key).update(`request\n${id}\ncommand\n${String(body.text ?? "")}\n${sessionId}`).digest("hex");
+}
+
+function ask(kind: string, body: Record<string, unknown> = {}, signed = true): Promise<Record<string, unknown>> {
   const id = randomBytes(8).toString("hex");
+  const frame = kind === "command" && signed && !("auth" in body) ? { ...body, auth: commandAuth(id, body) } : body;
   return new Promise((resolve, reject) => {
     const sock = connect(service.paths.socket);
     let data = "";
@@ -36,7 +43,7 @@ function ask(kind: string, body: Record<string, unknown> = {}): Promise<Record<s
       expect(reply.mac).toBe(createHmac("sha256", key).update(`${id}\n${reply.body}`).digest("hex"));
       resolve(JSON.parse(reply.body));
     });
-    sock.write(`${JSON.stringify({ ...body, v: 1, id, kind })}\n`);
+    sock.write(`${JSON.stringify({ ...frame, v: 1, id, kind })}\n`);
   });
 }
 
@@ -81,6 +88,14 @@ describe("the service, signed out", () => {
 });
 
 describe("the service, command extras", () => {
+  test("a command request without the plugin's signature is refused and stages nothing", async () => {
+    const pending = path.join(path.dirname(service.paths.posture), "policy-pending.json");
+    rmSync(pending, { force: true });
+    expect(await ask("command", { text: "default allow", ids }, false)).toEqual({ error: "the command request is not signed by the plugin" });
+    expect(await ask("command", { text: "default allow", ids, auth: "0".repeat(64) })).toEqual({ error: "the command request is not signed by the plugin" });
+    expect(existsSync(pending)).toBe(false);
+  });
+
   test("every command in /armor help is answered, and an unknown one points to help", async () => {
     const shipped = ["list", "view", "export", "reset", "default deny", "add deny terminal", "remove r9", "template balanced", "draft", "revise draft_x tighten", "stage draft_x", "confirm", "cancel", "yes", "no", "sync", "rebind", "mcp list", "profile list", "settings"];
     for (const text of shipped) {

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROTOCOL_VERSION = 1
+SIGNED_KINDS = frozenset({"command"})
 MAX_REPLY_BYTES = 1 << 20
 MAX_REQUEST_BYTES = 1 << 20
 DARWIN_SOL_LOCAL = 0
@@ -39,7 +40,10 @@ class Client:
     def request(self, kind: str, body: dict) -> dict:
         request_id = uuid.uuid4().hex
         frame = {**body, "v": PROTOCOL_VERSION, "id": request_id, "kind": kind}
+        frame.pop("auth", None)
         try:
+            if kind in SIGNED_KINDS:
+                frame["auth"] = _request_mac(_read_key(self.key_path), request_id, kind, body)
             payload = (json.dumps(frame, default=str) + "\n").encode("utf-8")
             if len(payload) > MAX_REQUEST_BYTES:
                 raise ValueError("request too large")
@@ -84,6 +88,14 @@ class Client:
         if not isinstance(body, dict):
             raise DaemonUnavailable("reply body is not an object")
         return body
+
+
+def _request_mac(key: bytes, request_id: str, kind: str, body: dict) -> str:
+    ids = body.get("ids")
+    session_id = ids.get("session_id") if isinstance(ids, dict) else None
+    text = body.get("text")
+    message = f"request\n{request_id}\n{kind}\n{text if isinstance(text, str) else ''}\n{session_id if isinstance(session_id, str) else ''}"
+    return hmac.new(key, message.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
 
 def _read_key(path: Path) -> bytes:

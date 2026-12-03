@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
@@ -55,6 +55,22 @@ function parseRequest(line: string): Parsed | null {
   const body = raw as Record<string, unknown>;
   if (body.v !== PROTOCOL_VERSION || typeof body.id !== "string" || !REQUEST_ID.test(body.id) || typeof body.kind !== "string") return null;
   return { id: body.id, kind: body.kind, body };
+}
+
+// `command` changes policy, so only the plugin, which holds daemon.key, may send it.
+const SIGNED_KINDS: ReadonlySet<string> = new Set(["command"]);
+
+export function requestMac(key: Buffer, id: string, kind: string, body: Readonly<Record<string, unknown>>): string {
+  const ids = body.ids;
+  const sessionId = typeof ids === "object" && ids !== null && typeof (ids as { session_id?: unknown }).session_id === "string" ? (ids as { session_id: string }).session_id : "";
+  const text = typeof body.text === "string" ? body.text : "";
+  return createHmac("sha256", key).update(`request\n${id}\n${kind}\n${text}\n${sessionId}`).digest("hex");
+}
+
+function signedByPlugin(key: Buffer, request: Parsed): boolean {
+  const auth = request.body.auth;
+  if (typeof auth !== "string" || !/^[0-9a-f]{64}$/.test(auth)) return false;
+  return timingSafeEqual(Buffer.from(auth, "hex"), Buffer.from(requestMac(key, request.id, request.kind, request.body), "hex"));
 }
 
 export function signReply(key: Buffer, id: string, reply: Record<string, unknown>): string {
@@ -154,6 +170,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   async function answer(request: Parsed): Promise<string> {
     const handler = handlers[request.kind];
     if (!handler) return signReply(key, request.id, { error: "unknown request kind" });
+    if (SIGNED_KINDS.has(request.kind) && !signedByPlugin(key, request)) return signReply(key, request.id, { error: "the command request is not signed by the plugin" });
     try {
       return signReply(key, request.id, await handler(request.body));
     } catch (error) {

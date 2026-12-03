@@ -302,3 +302,35 @@ def test_a_deeply_nested_reply_is_unavailable(sock_path, tmp_path):
     key = write_key(tmp_path / "daemon.key")
     with pytest.raises(DaemonUnavailable):
         ask(sock_path, lambda r: ("[" * 200_000 + "]" * 200_000 + "\n").encode(), key)
+
+
+def test_a_command_request_is_signed_with_the_key(sock_path):
+    daemon = StubDaemon(sock_path, echo_reply)
+    try:
+        Client(sock_path, key_path=KEY_PATH).request("command", {"text": "default allow", "ids": {"session_id": "s1"}})
+        Client(sock_path, key_path=KEY_PATH).request("decide", {"tool": "terminal"})
+    finally:
+        daemon.close()
+    command, decide = daemon.requests
+    expected = hmac.new(bytes.fromhex(KEY), f"request\n{command['id']}\ncommand\ndefault allow\ns1".encode(), hashlib.sha256).hexdigest()
+    assert command["auth"] == expected
+    assert "auth" not in decide
+
+
+def test_a_command_body_cannot_supply_its_own_auth(sock_path):
+    daemon = StubDaemon(sock_path, echo_reply)
+    try:
+        Client(sock_path, key_path=KEY_PATH).request("command", {"text": "yes", "auth": "0" * 64})
+    finally:
+        daemon.close()
+    assert daemon.requests[0]["auth"] != "0" * 64
+
+
+def test_a_command_with_no_key_is_not_sent(sock_path, tmp_path):
+    daemon = StubDaemon(sock_path, echo_reply)
+    try:
+        with pytest.raises(DaemonUnavailable):
+            Client(sock_path, key_path=tmp_path / "missing.key").request("command", {"text": "yes"})
+    finally:
+        daemon.close()
+    assert daemon.requests == []
