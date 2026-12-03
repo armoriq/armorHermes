@@ -300,6 +300,15 @@ describe("/armor default and reset stage a proposal", () => {
 });
 
 describe("/armor yes, no, confirm and cancel", () => {
+  test("yes says when a confirmed workspace policy is enforced instead", () => {
+    const file = stateFile();
+    const deps = { stateFile: file, tools: HERMES_VOCABULARY };
+    handlePolicyCommand("reset", deps);
+    expect(handlePolicyCommand("yes", { ...deps, orgPolicyActive: () => true })).toContain("Your workspace policy is enforced instead");
+    handlePolicyCommand("reset", deps);
+    expect(handlePolicyCommand("yes", { ...deps, orgPolicyActive: () => false })).not.toContain("workspace policy");
+  });
+
   test("yes applies the staged change and records history", () => {
     const file = stateFile();
     handle("reset", file);

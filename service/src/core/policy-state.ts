@@ -22,7 +22,6 @@ export type PolicyState = {
 export type PolicyStateRead = { readonly ok: true; readonly state: PolicyState } | { readonly ok: false; readonly error: string };
 
 // Changes the org pull may overwrite. Anything else is the user's own policy.
-export const SERVER_WRITERS: ReadonlySet<string> = new Set(["dashboard-sync", "monitor-restore"]);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -70,14 +69,6 @@ function readHistory(value: unknown): PolicyHistoryEntry[] {
       },
     ];
   });
-}
-
-// True when the current policy may be replaced by the workspace policy: either
-// no history entry produced it, or every such entry came from a sync.
-export function serverOwned(history: readonly unknown[], currentHash: string, hashOf: (policy: unknown) => string | null): boolean {
-  const matching = history.filter((entry) => isRecord(entry) && "policy" in entry && hashOf(entry.policy) === currentHash);
-  if (matching.length === 0) return true;
-  return matching.every((entry) => isRecord(entry) && typeof entry.updatedBy === "string" && SERVER_WRITERS.has(entry.updatedBy));
 }
 
 export function changePolicy(

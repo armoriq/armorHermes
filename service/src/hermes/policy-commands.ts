@@ -22,6 +22,7 @@ export type PolicyCommandDeps = {
   readonly stateFile: string;
   readonly tools: ToolVocabulary;
   readonly now?: () => Date;
+  readonly orgPolicyActive?: () => boolean;
 };
 
 const YES: ReadonlySet<string> = new Set(["yes", "y", "approve", "ok"]);
@@ -214,7 +215,8 @@ function confirm(deps: PolicyCommandDeps, idArg: string): string {
   const next = changePolicy(state, policy, { updatedBy: "user", reason: pending.reason, proposalId: pending.proposalId, now });
   writePolicyStateFile(deps.stateFile, next);
   clearProposal(file);
-  return `Policy updated to v${next.version}. ${pending.reason} This applies on this device until /armor sync.`;
+  const enforced = deps.orgPolicyActive?.() ? " Your workspace policy is enforced instead while your org has a confirmed policy." : "";
+  return `Policy updated to v${next.version}. ${pending.reason}${enforced}`;
 }
 
 function cancel(deps: PolicyCommandDeps, idArg: string): string {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { changePolicy, defaultPolicyState, readPolicyState, serverOwned } from "../../src/core/policy-state.ts";
+import { changePolicy, defaultPolicyState, readPolicyState } from "../../src/core/policy-state.ts";
 
 const now = () => new Date("2026-12-02T10:00:00.000Z");
 const allowAll = defaultPolicyState(now()).policy;
@@ -51,26 +51,5 @@ describe("policy state", () => {
     expect(after.policy).toEqual(denyAll);
     expect(before.version).toBe(0);
     expect(before.history).toEqual([]);
-  });
-
-  test("a policy is server-owned only when every entry with its hash came from a sync", () => {
-    const hash = hashOf(denyAll);
-    expect(serverOwned([], hash, hashOf)).toBe(true);
-    expect(serverOwned([{ updatedBy: "dashboard-sync", policy: denyAll }], hash, hashOf)).toBe(true);
-    expect(serverOwned([{ updatedBy: "monitor-restore", policy: denyAll }], hash, hashOf)).toBe(true);
-    expect(serverOwned([{ updatedBy: "command", policy: denyAll }], hash, hashOf)).toBe(false);
-    expect(
-      serverOwned(
-        [
-          { updatedBy: "dashboard-sync", policy: denyAll },
-          { updatedBy: "command", policy: denyAll },
-        ],
-        hash,
-        hashOf,
-      ),
-    ).toBe(false);
-    expect(serverOwned([{ updatedBy: "command", policy: allowAll }], hash, hashOf)).toBe(true);
-    expect(serverOwned([{ policy: denyAll }], hash, hashOf)).toBe(false);
-    expect(serverOwned([{ updatedBy: "dashboard-sync", policy: "not a policy" }], hash, () => null)).toBe(true);
   });
 });

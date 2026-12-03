@@ -156,7 +156,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       mode: auth.mode(),
       orgMode: auth.orgMode.current(),
       failClosed: auth.failClosed()?.reason ?? null,
-      policy: { origin: active.origin, version: active.backendVersion, hash: active.policy.hash, heldBack: policy.heldBack()?.version ?? null },
+      policy: { origin: active.origin, version: active.backendVersion, hash: active.policy.hash },
       v2: { active: agent?.policies.filter((p) => p.status === "active").length ?? 0, shadow: agent?.policies.filter((p) => p.status === "shadow").length ?? 0 },
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
@@ -212,7 +212,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         sessions.clearPlan(conversationOf(body) as SessionID);
         return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
       }
-      const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY });
+      const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
       if (reply !== null) return { text: reply };
       return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
     },

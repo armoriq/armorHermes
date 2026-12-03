@@ -34,7 +34,7 @@ function sourceOf(policy: Fixture["scenarios"][number]["policy"]): PolicySource 
   const compiled = compilePolicy(policy, HERMES_VOCABULARY);
   if (!compiled.ok) throw new Error(compiled.error);
   const active: ActivePolicy = { policy: compiled.policy, origin: "file", backendVersion: null };
-  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), heldBack: () => null, remoteSource: () => null, stop() {} };
+  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), remoteSource: () => null, stop() {} };
 }
 
 const session = (id: SessionID): Session => ({ id, parentId: null, mode: "monitor", plan: null, token: null, stepCursor: 0, revisionsThisMessage: 0, currentMessageId: null });
