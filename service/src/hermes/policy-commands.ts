@@ -12,6 +12,7 @@ import { changePolicy, type PolicyState } from "../core/policy-state.ts";
 import { draftId, KNOWN_BASH_PROGRAMS, reviseDraft, validateDraftJson, type PolicyDraft } from "../core/policy-draft.ts";
 import { mergePolicies } from "../core/policy-merge.ts";
 import { profileCommand } from "./profile-commands.ts";
+import { settingsCommand } from "./settings-commands.ts";
 import { getTemplate, getTemplateNames } from "../core/policy-templates.ts";
 import { clearProposal, loadProposal, proposalFile, writeProposal } from "../daemon/policy-proposal-file.ts";
 import { draftFile, loadDraft, saveDraft } from "../daemon/policy-draft-file.ts";
@@ -123,6 +124,9 @@ export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): stri
 
     const stageMatch = rest.match(/^stage\s+([\s\S]+)$/i);
     if (stageMatch) return stageValue(deps, (stageMatch[1] ?? "").trim());
+
+    const settingsReply = settingsCommand(rest, { stateFile: deps.stateFile });
+    if (settingsReply !== null) return settingsReply;
 
     const profileReply = profileCommand(rest, {
       stateFile: deps.stateFile,
