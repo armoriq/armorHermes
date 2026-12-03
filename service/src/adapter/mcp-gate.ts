@@ -125,6 +125,9 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       for (const name of fromOrg) if (!listed.has(name) && statuses.get(name) === "approved") set(name, "pending");
       fromOrg = listed;
       orgDenied = new Set(servers.filter((s) => s.status === "denied").map((s) => s.name));
+      const revoked = [...orgDenied].filter((name) => decisions.get(name) === "approved");
+      for (const name of revoked) decisions.delete(name);
+      if (revoked.length) options.onChange?.(decisions);
       return { kind: "synced", route, servers: servers.length };
     },
   };

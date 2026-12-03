@@ -72,6 +72,16 @@ describe("createMcpGate", () => {
     expect(saved).toEqual([]);
   });
 
+  test("an org denial drops a saved local approval, so a restart cannot bring it back", async () => {
+    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ servers: [{ mcpName: "linear", status: "denied" }] }) });
+    stops.push(backend.stop);
+    const saved: string[] = [];
+    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["linear", "approved"], ["mine", "approved"]]), onChange: (d) => saved.push(JSON.stringify([...d])) });
+    await gate.sync();
+    expect(gate.check("linear")).toEqual({ kind: "denied" });
+    expect(saved).toEqual(['[["mine","approved"]]']);
+  });
+
   test("an org approval is not saved, so after a restart it comes only from the org list", async () => {
     let list: unknown[] = [{ name: "github" }];
     const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ data: list }) });
