@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { PolicyDraft } from "../core/policy-draft.ts";
+import { PolicyFileError, readJsonFile } from "./policy-state-file.ts";
 import { writeAtomic } from "./state.ts";
 
 export function draftFile(stateFile: string): string {
@@ -10,24 +10,15 @@ export function draftFile(stateFile: string): string {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function readDrafts(file: string): Record<string, PolicyDraft> {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return {};
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return {};
-  }
-  if (!isRecord(raw) || !isRecord(raw.drafts)) return {};
-  return raw.drafts as Record<string, PolicyDraft>;
+  const raw = readJsonFile(file);
+  if (raw === undefined) return {};
+  if (!isRecord(raw) || !isRecord(raw.drafts)) throw new PolicyFileError(file, "does not hold a drafts object", "Nothing was changed. Fix or remove it.");
+  return { ...raw.drafts } as Record<string, PolicyDraft>;
 }
 
 export function loadDraft(file: string, id: string): PolicyDraft | null {
-  return readDrafts(file)[id] ?? null;
+  const drafts = readDrafts(file);
+  return Object.hasOwn(drafts, id) ? (drafts[id] ?? null) : null;
 }
 
 export function saveDraft(file: string, draft: PolicyDraft): void {

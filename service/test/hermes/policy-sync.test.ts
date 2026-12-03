@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RefreshOutcome } from "../../src/adapter/policy-source.ts";
@@ -41,6 +41,13 @@ const sync = (file: string, refresh: () => Promise<RefreshOutcome>, remote: () =
   syncPolicyFromWorkspace({ stateFile: file, tools: HERMES_VOCABULARY, refresh, remote });
 
 describe("/armor sync", () => {
+  test("an unreadable local policy file is reported, not thrown", async () => {
+    const file = stateFile();
+    writeFileSync(file, "{ broken");
+    const result = await sync(file, async () => applied(), () => ({ policy: ir([]), version: 4 }));
+    expect(result.text).toContain("not valid JSON");
+  });
+
   test("writes the workspace policy as a server-owned version", async () => {
     const file = stateFile();
     const workspace = ir([statement("org-no-shell", "forbid", "terminal")]);

@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { getTemplateNames, getTemplate } from "../core/policy-templates.ts";
+import { PolicyFileError, readJsonFile } from "./policy-state-file.ts";
 import { writeAtomic } from "./state.ts";
 
 export type SavedProfile = {
@@ -18,20 +18,10 @@ export function profileFile(stateFile: string): string {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 function readAll(file: string): Record<string, SavedProfile> {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return {};
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return {};
-  }
-  if (!isRecord(raw) || !isRecord(raw.profiles)) return {};
-  return raw.profiles as Record<string, SavedProfile>;
+  const raw = readJsonFile(file);
+  if (raw === undefined) return {};
+  if (!isRecord(raw) || !isRecord(raw.profiles)) throw new PolicyFileError(file, "does not hold a profiles object", "Nothing was changed. Fix or remove it.");
+  return { ...raw.profiles } as Record<string, SavedProfile>;
 }
 
 // The eight templates are also profiles, so `profile list` shows them from day one.
@@ -39,7 +29,7 @@ function seeded(file: string, now: Date): Record<string, SavedProfile> {
   const profiles = readAll(file);
   let changed = false;
   for (const name of getTemplateNames()) {
-    if (profiles[name]) continue;
+    if (Object.hasOwn(profiles, name)) continue;
     const template = getTemplate(name)!;
     profiles[name] = {
       profile: { name, description: template.description, createdAt: now.toISOString(), updatedAt: now.toISOString(), createdBy: "builtin" },
@@ -61,12 +51,13 @@ export function listProfiles(file: string, now: Date = new Date()): SavedProfile
 }
 
 export function loadProfile(file: string, name: string, now: Date = new Date()): SavedProfile | null {
-  return seeded(file, now)[name] ?? null;
+  const profiles = seeded(file, now);
+  return Object.hasOwn(profiles, name) ? (profiles[name] ?? null) : null;
 }
 
 export function saveProfile(file: string, name: string, description: string, policy: unknown, now: Date = new Date()): SavedProfile {
   const profiles = seeded(file, now);
-  const existing = profiles[name];
+  const existing = Object.hasOwn(profiles, name) ? profiles[name] : undefined;
   const at = now.toISOString();
   const saved: SavedProfile = {
     profile: {
@@ -86,7 +77,7 @@ export function saveProfile(file: string, name: string, description: string, pol
 
 export function deleteProfile(file: string, name: string, now: Date = new Date()): boolean {
   const profiles = seeded(file, now);
-  if (!profiles[name] || profiles[name]?.profile.createdBy === "builtin") return false;
+  if (!Object.hasOwn(profiles, name) || profiles[name]?.profile.createdBy === "builtin") return false;
   delete profiles[name];
   writeAll(file, profiles);
   return true;

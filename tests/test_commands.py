@@ -209,3 +209,8 @@ def test_pasted_json_keeps_its_spacing():
 
 def test_help_in_capitals_is_still_help():
     assert make(FakeClient()).handle("HELP").startswith("ArmorIQ commands")
+
+
+def test_a_service_error_is_shown_not_reported_as_done():
+    text = make(FakeClient({"error": "the command request is not signed by the plugin"})).handle("yes")
+    assert text == "ArmorIQ: the command request is not signed by the plugin"

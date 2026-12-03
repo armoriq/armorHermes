@@ -105,5 +105,5 @@ export function getTemplateNames(): string[] {
 }
 
 export function getTemplate(name: string): Template | null {
-  return POLICY_TEMPLATES[name] ?? null;
+  return Object.hasOwn(POLICY_TEMPLATES, name) ? (POLICY_TEMPLATES[name] ?? null) : null;
 }

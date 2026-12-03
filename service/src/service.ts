@@ -185,6 +185,37 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
   });
 
+  const runCommand = async (body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> => {
+    const text = typeof body.text === "string" ? body.text.trim().replace(/^policy\s+/i, "") : "";
+    const word = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (word === "status") return { text: statusText(view(conversationOf(body))) };
+    if (word === "sync") {
+      const result = await syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
+      return { text: result.text };
+    }
+    if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
+    const profilePush = text.match(/^profile\s+push\s+(\S+)$/i);
+    if (profilePush) {
+      if (!access()) return { text: "Profile push needs a sign-in. Run `armoriq login --product armorhermes`." };
+      const profile = loadProfile(profileFile(policyFile), profilePush[1] ?? "", new Date());
+      if (!profile) return { text: `Profile not found: ${profilePush[1] ?? ""}` };
+      return { text: (await pushProfileToBackend(access(), profile, options.fetch)).text };
+    }
+    if (/^profile\s+push$/i.test(text)) return { text: "Use /armor profile push <name>." };
+    if (/^profile\s+pull$/i.test(text)) {
+      const pulled = await pullProfileFromBackend(access(), options.fetch);
+      if (pulled.policy !== undefined) saveProfile(profileFile(policyFile), "active", "Active org policy", pulled.policy, new Date());
+      return { text: pulled.text };
+    }
+    if (word === "rebind") {
+      sessions.clearPlan(conversationOf(body) as SessionID);
+      return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
+    }
+    const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
+    if (reply !== null) return { text: reply };
+    return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
+  };
+
   const handlers: Record<string, Handler> = {
     decide: (body) => {
       const ids = isRecord(body.ids) ? body.ids : {};
@@ -194,33 +225,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     ...intent,
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {
-      const text = typeof body.text === "string" ? body.text.trim() : "";
-      const word = text.split(/\s+/)[0]?.toLowerCase() ?? "";
-      if (word === "status") return { text: statusText(view(conversationOf(body))) };
-      if (word === "sync") {
-        const result = await syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
-        return { text: result.text };
+      try {
+        return await runCommand(body);
+      } catch (error) {
+        log.error("command failed", { error: String(error) });
+        return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
       }
-      if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
-      const profilePush = text.match(/^profile\s+push\s+(\S+)$/i);
-      if (profilePush) {
-        if (!access()) return { text: "Profile push needs a sign-in. Run `armoriq login --product armorhermes`." };
-        const profile = loadProfile(profileFile(policyFile), profilePush[1] ?? "", new Date());
-        if (!profile) return { text: `Profile not found: ${profilePush[1] ?? ""}` };
-        return { text: (await pushProfileToBackend(access(), profile, options.fetch)).text };
-      }
-      if (/^profile\s+pull$/i.test(text)) {
-        const pulled = await pullProfileFromBackend(access(), options.fetch);
-        if (pulled.policy !== undefined) saveProfile(profileFile(policyFile), "active", "Active org policy", pulled.policy, new Date());
-        return { text: pulled.text };
-      }
-      if (word === "rebind") {
-        sessions.clearPlan(conversationOf(body) as SessionID);
-        return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
-      }
-      const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
-      if (reply !== null) return { text: reply };
-      return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
     },
     event: async (body) => {
       audit.onEvent(body);

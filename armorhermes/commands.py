@@ -104,6 +104,9 @@ class Commands:
             return None
         if not isinstance(reply, dict):
             return None
+        error = reply.get("error")
+        if isinstance(error, str) and error:
+            return f"ArmorIQ: {error}"
         body = reply.get("text")
         return body if isinstance(body, str) else ""
 

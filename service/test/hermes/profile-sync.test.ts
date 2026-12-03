@@ -57,6 +57,15 @@ describe("pullProfileFromBackend", () => {
     expect(result.policy).toEqual(profile.policy);
   });
 
+  test("a workspace policy that does not compile is not returned", async () => {
+    const backend = stubBackend({ "GET /policies/profiles/active": () => Response.json({ version: 2, policy: { defaults: { decision: "allow" }, statements: [] } }) });
+    const result = await pullProfileFromBackend(access(backend));
+    backend.stop();
+    expect(result.ok).toBe(false);
+    expect(result.policy).toBeUndefined();
+    expect(result.text).toContain("schemaVersion");
+  });
+
   test("an org with no policy says so", async () => {
     const backend = stubBackend({ "GET /policies/profiles/active": () => Response.json({ version: 0, policy: null }) });
     const result = await pullProfileFromBackend(access(backend));

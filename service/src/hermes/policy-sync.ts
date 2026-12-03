@@ -1,7 +1,7 @@
 import { canonicalPolicyHash, normalizePolicyIr } from "../core/policy.ts";
 import type { ToolVocabulary } from "../core/product.ts";
 import { changePolicy } from "../core/policy-state.ts";
-import { loadPolicyStateFile, writePolicyStateFile } from "../daemon/policy-state-file.ts";
+import { loadPolicyStateFile, PolicyFileError, writePolicyStateFile } from "../daemon/policy-state-file.ts";
 import type { RefreshOutcome } from "../adapter/policy-source.ts";
 
 export type PolicySyncDeps = {
@@ -27,7 +27,13 @@ export async function syncPolicyFromWorkspace(deps: PolicySyncDeps): Promise<{ r
   if (!remote) return { ok: false, text: "The workspace has no confirmed policy, so the local policy stays in place." };
 
   const now = deps.now ?? new Date();
-  const state = loadPolicyStateFile(deps.stateFile, now);
+  let state;
+  try {
+    state = loadPolicyStateFile(deps.stateFile, now);
+  } catch (error) {
+    if (error instanceof PolicyFileError) return { ok: false, text: error.message };
+    throw error;
+  }
   const localHash = canonicalPolicyHash(normalizePolicyIr(state.policy, deps.tools.native));
   const remoteHash = canonicalPolicyHash(normalizePolicyIr(remote.policy, deps.tools.native));
   if (localHash === remoteHash) return { ok: true, text: `The workspace policy v${remote.version} is already in place.` };

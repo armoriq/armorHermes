@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deleteProfile, listProfiles, loadProfile, profileFile, saveProfile } from "../../src/daemon/profile-file.ts";
-import { getTemplateNames } from "../../src/core/policy-templates.ts";
+import { getTemplate, getTemplateNames } from "../../src/core/policy-templates.ts";
+import { PolicyFileError } from "../../src/daemon/policy-state-file.ts";
 
 let dir = "";
 afterEach(() => {
@@ -47,5 +48,25 @@ describe("profile store", () => {
 
   test("an unknown profile is null", () => {
     expect(loadProfile(file(), "nope")).toBeNull();
+  });
+});
+
+describe("profile store safety", () => {
+  test("names inherited from Object are not profiles or templates", () => {
+    const f = file();
+    for (const name of ["__proto__", "constructor", "toString"]) {
+      expect(loadProfile(f, name)).toBeNull();
+      expect(deleteProfile(f, name)).toBe(false);
+      expect(getTemplate(name)).toBeNull();
+    }
+  });
+
+  test("a corrupt profiles file is an error and is never overwritten", () => {
+    const f = file();
+    const corrupt = '{"profiles":{"mine":{"profile":{"name":"mine"}} TRUNC';
+    writeFileSync(f, corrupt);
+    expect(() => listProfiles(f)).toThrow(PolicyFileError);
+    expect(() => saveProfile(f, "x", "", policy)).toThrow(PolicyFileError);
+    expect(readFileSync(f, "utf8")).toBe(corrupt);
   });
 });

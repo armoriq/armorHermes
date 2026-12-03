@@ -383,6 +383,18 @@ describe("/armor drafts", () => {
   const policy = () => ir([statement("policy1", "permit", "read_file")], "allow");
   const json = () => JSON.stringify(policy());
 
+  test("a corrupt drafts file is reported and never overwritten", () => {
+    const file = stateFile();
+    const drafts = join(dirname(file), "policy-drafts.json");
+    writeFileSync(drafts, '{"drafts": TRUNC');
+    expect(handle(`draft validate ${json()}`, file)).toContain("policy-drafts.json");
+    expect(readFileSync(drafts, "utf8")).toBe('{"drafts": TRUNC');
+  });
+
+  test("names inherited from Object are not templates", () => {
+    expect(handle("template constructor", stateFile())).toContain("Unknown template: constructor");
+  });
+
   test("validate saves a draft, stage turns it into a proposal, yes applies it", () => {
     const file = stateFile();
     const text = handle(`draft validate ${json()}`, file)!;

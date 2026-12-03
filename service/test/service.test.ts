@@ -88,6 +88,12 @@ describe("the service, signed out", () => {
 });
 
 describe("the service, command extras", () => {
+  test("the policy prefix works for every command, and profile push without a name shows usage", async () => {
+    expect(await ask("command", { text: "policy mcp list", ids })).toEqual({ text: expect.stringContaining("MCP") });
+    expect(await ask("command", { text: "policy status", ids })).toEqual({ text: expect.stringContaining("Mode:") });
+    expect(await ask("command", { text: "profile push", ids })).toEqual({ text: "Use /armor profile push <name>." });
+  });
+
   test("a command request without the plugin's signature is refused and stages nothing", async () => {
     const pending = path.join(path.dirname(service.paths.posture), "policy-pending.json");
     rmSync(pending, { force: true });
