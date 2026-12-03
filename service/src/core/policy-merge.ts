@@ -76,6 +76,8 @@ function narrowStatement(statement: Statement, others: readonly Bundle[], tools:
 }
 
 // ArmorClaude scripts/lib/policy-merge.mjs at ede564e, plus narrowStatement.
+// Only the built-in templates are merged; a test checks every set of them.
+// ponytail: hand-written bundles with conditional permits can still merge a deny into a hold (never a permit); a per-call evaluator would close it.
 export function mergePolicies(policies: readonly unknown[], options: { readonly name?: string; readonly description?: string }, tools: ToolVocabulary): unknown {
   if (policies.length === 0) throw new Error("mergePolicies requires at least one policy");
   const normalized = policies.map((policy) => normalizePolicyIr(policy, tools.native));

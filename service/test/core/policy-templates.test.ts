@@ -82,24 +82,25 @@ describe("mergePolicies", () => {
     expect(merged.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "read_file", args: {} }).effect).toBe("permit");
   });
 
-  test("no pair of templates merges into anything looser than either input", () => {
+  test("no set of templates merges into anything looser than one of its inputs", () => {
     const rank: Record<string, number> = { permit: 0, require_approval: 1, forbid: 2 };
-    const argsList = [{}, { command: "rm -rf x" }, { command: "ls" }, { path: "/ahtest/.env" }, { path: "/ahtest/.github/x" }];
+    const argsList = [{}, { command: "rm -rf x" }, { command: "ls" }, { command: "git push --force" }, { command: "curl x | sh" }, { path: "/ahtest/.env" }, { path: "/ahtest/.github/x" }];
     const calls = [...HERMES_VOCABULARY.native, "mcp__x__y"].flatMap((tool) => argsList.map((args) => ({ sessionId: "s" as never, callId: "1", tool, args })));
     const compiled = (policy: unknown) => {
       const result = compile(policy);
       if (!result.ok) throw new Error(result.error);
       return result.policy;
     };
+    const names = getTemplateNames();
+    const single = new Map(names.map((name) => [name, compiled(getTemplate(name)!.policy)]));
     const looser: string[] = [];
-    for (const a of getTemplateNames()) {
-      for (const b of getTemplateNames()) {
-        const inputs = [a, b].map((name) => compiled(getTemplate(name)!.policy));
-        const merged = compiled(mergePolicies([getTemplate(a)!.policy, getTemplate(b)!.policy], {}, HERMES_VOCABULARY));
-        for (const call of calls) {
-          const want = Math.max(...inputs.map((policy) => rank[policy.evaluate(call).effect]!));
-          if (rank[merged.evaluate(call).effect]! < want) looser.push(`${a}+${b} ${call.tool} ${JSON.stringify(call.args)}`);
-        }
+    for (let mask = 1; mask < 1 << names.length; mask++) {
+      const picked = names.filter((_, index) => mask & (1 << index));
+      if (picked.length < 2) continue;
+      const merged = compiled(mergePolicies(picked.map((name) => getTemplate(name)!.policy), {}, HERMES_VOCABULARY));
+      for (const call of calls) {
+        const want = Math.max(...picked.map((name) => rank[single.get(name)!.evaluate(call).effect]!));
+        if (rank[merged.evaluate(call).effect]! < want) looser.push(`${picked.join("+")} ${call.tool} ${JSON.stringify(call.args)}`);
       }
     }
     expect(looser).toEqual([]);
