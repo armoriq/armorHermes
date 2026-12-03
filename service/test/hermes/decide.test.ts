@@ -27,7 +27,7 @@ function gate(statuses: Record<string, McpVerdict["kind"]> = {}): McpGate {
       const kind = statuses[server] ?? "unapproved";
       return kind === "unapproved" ? { kind, firstSeen: false } : { kind };
     },
-    approve() {},
+    approve: () => true,
     deny() {},
     sync: async () => ({ kind: "skipped", reason: "test" }),
     statuses: () => new Map(),

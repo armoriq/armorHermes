@@ -88,7 +88,13 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     ownServer: OWN_MCP_SERVER,
     ...fetchOpt,
     initial: loadMcpStatus(paths.mcpStatus),
-    onChange: () => void saveMcpStatus(paths.mcpStatus, mcpGate.statuses()).catch((error) => log.warn("MCP status write failed", { error: String(error) })),
+    onChange: (decisions) => {
+      try {
+        saveMcpStatus(paths.mcpStatus, decisions);
+      } catch (error) {
+        log.warn("MCP status write failed", { error: String(error) });
+      }
+    },
   });
   const reachability = createReachability({
     log,

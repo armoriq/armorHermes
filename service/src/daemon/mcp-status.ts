@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { McpServerStatus } from "../adapter/mcp-gate.ts";
+import { ensurePrivateDir, writeAtomic } from "./state.ts";
 
 const STATUSES: ReadonlySet<string> = new Set(["approved", "denied", "pending"]);
 
@@ -30,11 +30,9 @@ export function loadMcpStatus(file: string): Map<string, McpServerStatus> {
   return out;
 }
 
-// Called from the hook path, so it never blocks the decision.
-export async function saveMcpStatus(file: string, statuses: ReadonlyMap<string, McpServerStatus>): Promise<void> {
-  const servers = Object.fromEntries([...statuses].sort(([a], [b]) => a.localeCompare(b)));
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, `${JSON.stringify({ servers })}\n`, { mode: 0o600 });
-  await rename(tmp, file);
+// Called from /armor mcp approve and deny only, never from the hook path.
+export function saveMcpStatus(file: string, decisions: ReadonlyMap<string, McpServerStatus>): void {
+  const servers = Object.fromEntries([...decisions].sort(([a], [b]) => a.localeCompare(b)));
+  ensurePrivateDir(path.dirname(file));
+  writeAtomic(file, `${JSON.stringify({ servers })}\n`);
 }

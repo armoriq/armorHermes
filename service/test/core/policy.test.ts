@@ -49,7 +49,7 @@ describe("compilePolicy", () => {
       error: "unsupported schemaVersion armor.policy.v2; expected armor.policy.v1",
     });
     expect(compilePolicy({ rules: "deny all" })).toEqual({ ok: false, error: "rules must be an array" });
-    const missing = { ok: false, error: "schemaVersion armor.policy.v1 is required with statements or defaults" };
+    const missing = { ok: false as const, error: "schemaVersion armor.policy.v1 is required with statements or defaults" };
     expect(compilePolicy({ defaults: { decision: "deny" }, statements: [{ id: "x", effect: "forbid", action: { type: "tool", eq: "terminal" } }] })).toEqual(missing);
     expect(compilePolicy({ version: 1, policy: { defaults: { decision: "deny" } } })).toEqual(missing);
     expect(

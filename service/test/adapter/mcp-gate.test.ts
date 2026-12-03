@@ -21,7 +21,7 @@ describe("parseServerList", () => {
   test("armorClaude shapes with explicit statuses", () => {
     expect(parseServerList({ servers: [{ mcpName: "linear", status: "denied" }, { mcpName: "x", status: "weird" }] })).toEqual([
       { name: "linear", status: "denied" },
-      { name: "x", status: "approved" },
+      { name: "x", status: "denied" },
     ]);
     expect(parseServerList([{ mcpName: "a", status: "pending" }])).toEqual([{ name: "a", status: "pending" }]);
   });
@@ -49,14 +49,44 @@ describe("createMcpGate", () => {
     expect(gate.statuses().size).toBe(0);
   });
 
-  test("approve and deny are local decisions reported through onChange", () => {
-    const changes: string[] = [];
-    const gate = createMcpGate({ access: () => null, log: memoryLog(), ownServer: "armoriq", onChange: (s, st) => changes.push(`${s}:${st}`) });
-    gate.approve("github");
+  test("only the user's approve and deny are reported for saving", () => {
+    const saved: string[] = [];
+    const gate = createMcpGate({ access: () => null, log: memoryLog(), ownServer: "armoriq", onChange: (decisions) => saved.push(JSON.stringify([...decisions])) });
+    gate.check("seen");
+    expect(gate.approve("github")).toBe(true);
     gate.deny("evil");
     expect(gate.check("github")).toEqual({ kind: "approved" });
     expect(gate.check("evil")).toEqual({ kind: "denied" });
-    expect(changes).toEqual(["github:approved", "evil:denied"]);
+    expect(saved).toEqual(['[["github","approved"]]', '[["github","approved"],["evil","denied"]]']);
+  });
+
+  test("a server the org denied cannot be approved locally", async () => {
+    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ servers: [{ mcpName: "linear", status: "denied" }, { mcpName: "odd", status: "rejected" }] }) });
+    stops.push(backend.stop);
+    const saved: unknown[] = [];
+    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
+    await gate.sync();
+    expect(gate.approve("linear")).toBe(false);
+    expect(gate.approve("odd")).toBe(false);
+    expect(gate.check("linear")).toEqual({ kind: "denied" });
+    expect(saved).toEqual([]);
+  });
+
+  test("an org approval is not saved, so after a restart it comes only from the org list", async () => {
+    let list: unknown[] = [{ name: "github" }];
+    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ data: list }) });
+    stops.push(backend.stop);
+    const saved: unknown[] = [];
+    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
+    await gate.sync();
+    expect(gate.check("github")).toEqual({ kind: "approved" });
+    expect(saved).toEqual([]);
+    list = [];
+    const restarted = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["kept", "approved"], ["stale", "pending"]]) });
+    await restarted.sync();
+    expect(restarted.check("github").kind).toBe("unapproved");
+    expect(restarted.check("kept")).toEqual({ kind: "approved" });
+    expect(restarted.statuses().get("stale")).toBe("pending");
   });
 
   test("sync falls back to /mcp/my-servers when /mcp/servers refuses the API key, and keeps local denies", async () => {

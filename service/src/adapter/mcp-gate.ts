@@ -11,7 +11,8 @@ export type SyncOutcome = { kind: "synced"; route: string; servers: number } | {
 export interface McpGate {
   // Memory only; safe on the hook path. The first sight of a server registers it in the background.
   check(server: string): McpVerdict;
-  approve(server: string): void;
+  // False when the org denied the server: a local approval cannot override that.
+  approve(server: string): boolean;
   deny(server: string): void;
   // Pulls the org's registered servers. Session start and timer only.
   sync(): Promise<SyncOutcome>;
@@ -24,9 +25,10 @@ export type McpGateOptions = {
   // ArmorIQ's own server is always approved.
   readonly ownServer: string;
   readonly fetch?: Fetch;
-  // Seeds for statuses persisted by the daemon.
+  // The user's own approve and deny, persisted by the daemon. Org statuses are
+  // never saved: they come back from the first sync after a restart.
   readonly initial?: ReadonlyMap<string, McpServerStatus>;
-  readonly onChange?: (server: string, status: McpServerStatus) => void;
+  readonly onChange?: (decisions: ReadonlyMap<string, McpServerStatus>) => void;
 };
 
 const STATUSES: ReadonlySet<string> = new Set<McpServerStatus>(["approved", "denied", "pending"]);
@@ -34,7 +36,7 @@ const isStatus = (v: unknown): v is McpServerStatus => typeof v === "string" && 
 
 // armorClaude reads `{servers}` or a bare array; conmap-auto answers `{success, data}`
 // with `{mcpId, name, url}` rows. A server the org registered counts as approved
-// unless the row says otherwise.
+// when the row has no status; a status this code does not know counts as denied.
 export function parseServerList(data: unknown): { name: string; status: McpServerStatus }[] {
   const rows: unknown[] = Array.isArray(data)
     ? data
@@ -47,7 +49,7 @@ export function parseServerList(data: unknown): { name: string; status: McpServe
   for (const row of rows) {
     if (!isRecord(row)) continue;
     const name = typeof row.mcpName === "string" ? row.mcpName : typeof row.name === "string" ? row.name : "";
-    if (name) out.push({ name, status: isStatus(row.status) ? row.status : "approved" });
+    if (name) out.push({ name, status: row.status === undefined ? "approved" : isStatus(row.status) ? row.status : "denied" });
   }
   return out;
 }
@@ -56,11 +58,14 @@ export function parseServerList(data: unknown): { name: string; status: McpServe
 export function createMcpGate(options: McpGateOptions): McpGate {
   const { log } = options;
   const statuses = new Map<string, McpServerStatus>(options.initial ?? []);
+  const decisions = new Map([...(options.initial ?? [])].filter(([, status]) => status !== "pending"));
   let fromOrg = new Set<string>();
-  const set = (server: string, status: McpServerStatus) => {
-    if (statuses.get(server) === status) return;
-    statuses.set(server, status);
-    options.onChange?.(server, status);
+  let orgDenied = new Set<string>();
+  const set = (server: string, status: McpServerStatus) => void statuses.set(server, status);
+  const decide = (server: string, status: McpServerStatus) => {
+    set(server, status);
+    decisions.set(server, status);
+    options.onChange?.(decisions);
   };
   const request = { ...(options.fetch ? { fetch: options.fetch } : {}) };
 
@@ -90,8 +95,12 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       }
       return { kind: "unapproved", firstSeen: false };
     },
-    approve: (server) => set(server, "approved"),
-    deny: (server) => set(server, "denied"),
+    approve(server) {
+      if (orgDenied.has(server)) return false;
+      decide(server, "approved");
+      return true;
+    },
+    deny: (server) => decide(server, "denied"),
     statuses: () => statuses,
     async sync() {
       const access = options.access();
@@ -115,6 +124,7 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       const listed = new Set(servers.map((s) => s.name));
       for (const name of fromOrg) if (!listed.has(name) && statuses.get(name) === "approved") set(name, "pending");
       fromOrg = listed;
+      orgDenied = new Set(servers.filter((s) => s.status === "denied").map((s) => s.name));
       return { kind: "synced", route, servers: servers.length };
     },
   };

@@ -12,7 +12,7 @@ export function mcpCommand(text: string, gate: McpCommandGate): string | null {
   const approve = rest.match(/^approve\s+(\S+)$/i);
   if (approve) {
     const server = approve[1] ?? "";
-    gate.approve(server);
+    if (!gate.approve(server)) return `MCP server "${server}" is denied by your workspace, so it stays blocked.`;
     return `MCP server "${server}" approved. Its tools will now be allowed.`;
   }
   const deny = rest.match(/^deny\s+(\S+)$/i);

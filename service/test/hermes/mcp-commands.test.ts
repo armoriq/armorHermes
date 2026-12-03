@@ -6,12 +6,16 @@ function gate(initial: [string, McpServerStatus][] = []) {
   const statuses = new Map<string, McpServerStatus>(initial);
   return {
     statuses: () => statuses,
-    approve: (server: string) => statuses.set(server, "approved"),
+    approve: (server: string) => (server === "blocked" ? false : (statuses.set(server, "approved"), true)),
     deny: (server: string) => statuses.set(server, "denied"),
   };
 }
 
 describe("/armor mcp", () => {
+  test("approve says when the workspace denied the server", () => {
+    expect(mcpCommand("mcp approve blocked", gate())).toBe('MCP server "blocked" is denied by your workspace, so it stays blocked.');
+  });
+
   test("an empty registry says so", () => {
     expect(mcpCommand("mcp list", gate())).toBe("No MCP servers detected yet.");
     expect(mcpCommand("mcp", gate())).toBe("No MCP servers detected yet.");

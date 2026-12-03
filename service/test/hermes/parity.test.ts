@@ -44,7 +44,7 @@ describe(`parity with ${fixture.armorClaude.repo}@${fixture.armorClaude.commit.s
     const decide = createHermesDecider({
       policy: sourceOf(scenario.policy),
       bundle: null,
-      mcpGate: { check: () => ({ kind: "unapproved", firstSeen: false }), approve() {}, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
+      mcpGate: { check: () => ({ kind: "unapproved", firstSeen: false }), approve: () => true, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
       sessions: (id) => ({ session: session(id), root: session(id) }),
       home: fixture.home,
       mode: () => "monitor",
