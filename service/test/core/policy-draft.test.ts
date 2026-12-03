@@ -54,6 +54,23 @@ describe("validateDraftJson", () => {
 describe("reviseDraft", () => {
   const base = normalized(ir([statement("policy1", "permit", "read_file")], "allow"));
 
+  test("allow by default changes the default and adds no rule", () => {
+    const result = reviseDraft(normalized(ir([])), "allow by default", tools);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(normalized(result.policy)).toMatchObject({ defaults: { decision: "allow" }, statements: [] });
+  });
+
+  test("allow needs a known tool", () => {
+    expect(reviseDraft(base, "allow frobnicator", tools)).toEqual({ ok: false, error: "Unknown tool: frobnicator. No revision was made." });
+  });
+
+  test("remove prefers an exact id over ids that contain it", () => {
+    const two = normalized(ir([statement("policy1", "permit", "read_file"), statement("policy10", "permit", "search_files")]));
+    const result = reviseDraft(two, "remove policy1", tools);
+    expect(result.ok && result.removedIds).toEqual(["policy1"]);
+  });
+
   test("remove drops a statement by id", () => {
     const result = reviseDraft(base, "remove policy1", tools);
     expect(result.ok).toBe(true);

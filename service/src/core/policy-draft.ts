@@ -60,6 +60,12 @@ export function validateDraftJson(text: string, tools: ToolVocabulary): DraftVal
   return { ok: true, policy: normalizePolicyIr(parsed, tools.native) };
 }
 
+// A tool name /armor add or revise may target: a Hermes tool or alias, an MCP tool, `*`, or a known shell program.
+export function isKnownTool(tool: string, tools: ToolVocabulary): boolean {
+  const value = tool.trim();
+  return value === "*" || value.startsWith("mcp__") || tools.native.has(tools.canonical(value)) || KNOWN_BASH_PROGRAMS.has(value.toLowerCase());
+}
+
 function mentionedPrograms(text: string): string[] {
   const words = text.toLowerCase().match(/[a-z][a-z0-9_-]*/g) ?? [];
   return [...new Set(words.filter((word) => KNOWN_BASH_PROGRAMS.has(word)))];
@@ -84,9 +90,10 @@ export function reviseDraft(policy: unknown, instruction: string, tools: ToolVoc
   if (removeMatch) {
     const requested = (removeMatch[1] ?? "").toLowerCase();
     const before = statements.length;
+    const exact = statements.some((entry) => entry.id.toLowerCase() === requested);
     statements = statements.filter((entry) => {
       const id = entry.id.toLowerCase();
-      const matches = id === requested || id.includes(requested) || requested.includes(id);
+      const matches = exact ? id === requested : id.includes(requested) || requested.includes(id);
       if (matches) removedIds.push(entry.id);
       return !matches;
     });
@@ -94,15 +101,16 @@ export function reviseDraft(policy: unknown, instruction: string, tools: ToolVoc
   } else if (denyPrograms.length) {
     const id = `deny-${denyPrograms.join("-")}`;
     statements = [...statements, statement(id, "forbid", "terminal", [{ field: "bash.program", op: "in", value: denyPrograms }])];
-  } else if (allowMatch) {
-    const tool = allowMatch[1] ?? "";
-    statements = [...statements, statement(`allow-${tool}`, "permit", tool)];
   } else if (/\bdefault\s+allow\b|\ballow\s+by\s+default\b/i.test(raw)) {
     decision = "allow";
   } else if (/\bdefault\s+deny\b|\bdeny\s+by\s+default\b/i.test(raw)) {
     decision = "deny";
   } else if (/\bdefault\s+hold\b|\bhold\s+by\s+default\b|\bdefault\s+ask\b|\brequire\s+approval\s+by\s+default\b/i.test(raw)) {
     decision = "hold";
+  } else if (allowMatch) {
+    const tool = allowMatch[1] ?? "";
+    if (!isKnownTool(tool, tools)) return { ok: false, error: `Unknown tool: ${tool}. No revision was made.` };
+    statements = [...statements, statement(`allow-${tool}`, "permit", tool)];
   } else {
     return {
       ok: false,

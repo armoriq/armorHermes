@@ -163,6 +163,24 @@ describe("/armor add", () => {
     return staged;
   };
 
+  test("a comma list after one action names several tools", () => {
+    const file = stateFile();
+    const text = apply(file, "add allow read_file,search_files, deny terminal");
+    expect(text).toContain("+ ALLOW policy1: read_file");
+    expect(text).toContain("+ ALLOW policy2: search_files");
+    expect(text).toContain("+ BLOCK policy3: terminal");
+  });
+
+  test("an unknown tool is refused and nothing is staged", () => {
+    const file = stateFile();
+    expect(handle("add deny terminl", file)).toBe("Unknown tool: terminl. No policy was staged.");
+    expect(handle("yes", file)).toContain("Nothing staged");
+  });
+
+  test("a bare default shows how to use it", () => {
+    expect(handle("default", stateFile())).toContain("Use: /armor default allow");
+  });
+
   test("add allow stages a permit rule for the tool", () => {
     const file = stateFile();
     const text = apply(file, "add allow read_file");

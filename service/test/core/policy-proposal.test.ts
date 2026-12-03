@@ -66,6 +66,11 @@ describe("proposalProblem", () => {
     expect(proposalProblem(proposal, state, tools, at)).toBeNull();
   });
 
+  test("refuses a proposal with no base hash", () => {
+    const proposal = { ...buildProposal(state, proposed, { reason: "r", source: "deterministic", now: at }, tools), basePolicyHash: "" };
+    expect(proposalProblem(proposal, state, tools, at)?.code).toBe("base_hash");
+  });
+
   test("refuses an expired proposal", () => {
     const proposal = buildProposal(state, proposed, { reason: "r", source: "deterministic", now: at }, tools);
     expect(proposalProblem(proposal, state, tools, new Date(at.getTime() + PROPOSAL_TTL_MS + 1))?.error).toContain("expired");

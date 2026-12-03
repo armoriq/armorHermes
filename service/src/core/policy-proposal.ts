@@ -99,7 +99,7 @@ export function proposalProblem(proposal: PolicyProposal, state: PolicyState, to
     };
   }
   const currentHash = canonicalPolicyHash(normalizePolicyIr(state.policy, tools.native));
-  if (proposal.basePolicyHash && proposal.basePolicyHash !== currentHash) {
+  if (proposal.basePolicyHash !== currentHash) {
     return { code: "base_hash", error: "Policy changed since proposal was staged. Please review and stage again." };
   }
   if (!proposal.proposedPolicy || proposal.proposalHash !== hashJson(proposal.proposedPolicy)) {

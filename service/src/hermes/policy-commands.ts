@@ -9,7 +9,7 @@ import {
 } from "../core/policy-proposal.ts";
 import type { ToolVocabulary } from "../core/product.ts";
 import { changePolicy, type PolicyState } from "../core/policy-state.ts";
-import { draftId, KNOWN_BASH_PROGRAMS, reviseDraft, validateDraftJson, type PolicyDraft } from "../core/policy-draft.ts";
+import { draftId, isKnownTool, KNOWN_BASH_PROGRAMS, reviseDraft, validateDraftJson, type PolicyDraft } from "../core/policy-draft.ts";
 import { mergePolicies } from "../core/policy-merge.ts";
 import { profileCommand } from "./profile-commands.ts";
 import { settingsCommand } from "./settings-commands.ts";
@@ -49,122 +49,125 @@ type CommandRule = { readonly action: "allow" | "deny" | "require_approval"; rea
 
 const nowOf = (deps: PolicyCommandDeps): Date => deps.now?.() ?? new Date();
 
-// /armor policy commands. Returns null for a command a later part owns.
+type CommandHandler = (rest: string, lower: string, deps: PolicyCommandDeps) => string | null;
+
+// /armor policy commands. Returns null for text that is not one of them.
 export function handlePolicyCommand(text: string, deps: PolicyCommandDeps): string | null {
   const rest = text.trim().replace(/^policy\s+/i, "");
   if (!rest) return null;
   const lower = rest.toLowerCase();
   try {
-    if (READ.has(lower)) return readCommand(lower, deps);
-    if (YES.has(lower)) return confirm(deps, "");
-    if (NO.has(lower)) return cancel(deps, "");
-
-    const defaultMatch = rest.match(/^default\s+(\S+)$/i);
-    if (defaultMatch || lower.startsWith("default ")) {
-      const decision = normalizeDefaultDecision(defaultMatch?.[1] ?? rest.slice(8).trim());
-      if (!decision) return DEFAULT_ERROR;
-      const state = loadState(deps);
-      const behavior = { allow: "unmatched tools will be allowed", deny: "unmatched tools will be blocked", hold: "unmatched tools will ask for approval" }[decision];
-      return stageProposal(deps, state, withDefaultDecision(state.policy, decision, deps.tools), `default ${decision}`, `Proposed: set default policy decision to ${decision} (${behavior}).`);
+    for (const handler of HANDLERS) {
+      const reply = handler(rest, lower, deps);
+      if (reply !== null) return reply;
     }
-
-    if (lower === "reset") {
-      const state = loadState(deps);
-      const name = typeof state.policy === "object" && state.policy !== null && "metadata" in state.policy ? String((state.policy as { metadata?: { name?: string } }).metadata?.name || "current") : "current";
-      const proposal = stage(deps, state, emptyPolicy(name, deps.tools), "reset policy statements");
-      return [
-        "Proposed: reset active policy to an empty default-deny policy.",
-        `Proposal: ${proposal.proposalId}`,
-        formatPolicyReviewDiff(state.policy, proposal.proposedPolicy, deps.tools),
-        "",
-        "Next:",
-        `  /armor yes                         apply ${proposal.proposalId}`,
-        `  /armor no                          discard ${proposal.proposalId}`,
-        `  /armor confirm ${proposal.proposalId}`,
-        `  /armor cancel ${proposal.proposalId}`,
-      ].join("\n");
-    }
-
-    const confirmMatch = rest.match(/^confirm(?:\s+(\S+))?$/i);
-    if (confirmMatch) return confirm(deps, confirmMatch[1] ?? "");
-    const cancelMatch = rest.match(/^cancel(?:\s+(\S+))?$/i);
-    if (cancelMatch) return cancel(deps, cancelMatch[1] ?? "");
-
-    if (lower === "add" || lower.startsWith("add ")) {
-      const parsed = parseAdd(rest);
-      if ("error" in parsed) return PARSE_ERROR;
-      const state = loadState(deps);
-      let proposed = state.policy;
-      for (const rule of parsed.rules) proposed = appendRuleToPolicy(proposed, { ...rule, id: nextPolicyId(proposed, deps.tools) }, deps.tools);
-      return stageProposal(deps, state, proposed, rest, parsed.rules.length > 1 ? "Proposed policy changes:" : "Proposed policy change:");
-    }
-
-    const removeMatch = rest.match(/^remove\s+(\S+)$/i);
-    if (removeMatch) {
-      const state = loadState(deps);
-      const id = removeMatch[1] ?? "";
-      const exists = normalizePolicyIr(state.policy, deps.tools.native).statements.some((statement) => statement.id === id);
-      if (!exists) return `Rule not found: ${id}`;
-      return stageProposal(deps, state, removeStatementFromPolicy(state.policy, id, deps.tools), `remove ${id}`);
-    }
-
-    if (lower === "draft") return "Use /armor draft validate <json> or /armor draft edit <draft-id> <json>.";
-
-    const draftValidate = rest.match(/^draft\s+validate\s+([\s\S]+)$/i);
-    if (draftValidate) return saveNewDraft(deps, draftValidate[1] ?? "", "pasted-json");
-
-    const draftEdit = rest.match(/^draft\s+edit\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
-    if (draftEdit) {
-      const id = draftEdit[1] ?? "";
-      if (!loadDraft(draftFile(deps.stateFile), id)) return `Draft not found: ${id}`;
-      return saveNewDraft(deps, draftEdit[2] ?? "", "manual_json_draft_edit", id);
-    }
-
-    const reviseMatch = rest.match(/^(?:draft\s+)?revise\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
-    if (reviseMatch) return reviseSavedDraft(deps, reviseMatch[1] ?? "", reviseMatch[2] ?? "");
-
-    const stageMatch = rest.match(/^stage\s+([\s\S]+)$/i);
-    if (stageMatch) return stageValue(deps, (stageMatch[1] ?? "").trim());
-
-    const settingsReply = settingsCommand(rest, { stateFile: deps.stateFile });
-    if (settingsReply !== null) return settingsReply;
-
-    const profileReply = profileCommand(rest, {
-      stateFile: deps.stateFile,
-      tools: deps.tools,
-      now: () => nowOf(deps),
-      state: () => loadState(deps),
-      stage: (state, proposed, reason, title) => stageProposal(deps, state, proposed, reason, title),
-    });
-    if (profileReply !== null) return profileReply;
-
-    const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);    if (templateMatch) {
-      const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);
-      if (!names.length) return `No template specified. Available: ${getTemplateNames().join(", ")}`;
-      const resolved = [];
-      const unknown: string[] = [];
-      for (const name of names) {
-        const template = getTemplate(name);
-        if (template) resolved.push(template);
-        else unknown.push(name);
-      }
-      if (unknown.length) return `Unknown template${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}\nAvailable: ${getTemplateNames().join(", ")}`;
-      const state = loadState(deps);
-      if (resolved.length === 1) {
-        const template = resolved[0]!;
-        return stageProposal(deps, state, template.policy, `template ${template.name}`, `Proposed: apply template "${template.name}" — ${template.description}`);
-      }
-      const picked = resolved.map((template) => template.name).join(", ");
-      const merged = mergePolicies(resolved.map((template) => template.policy), { name: "custom-merged", description: `Most-restrictive merge of: ${picked}` }, deps.tools);
-      return stageProposal(deps, state, merged, `template merge ${resolved.map((template) => template.name).join("+")}`, `Proposed: merge ${resolved.length} bundles (most-restrictive) — ${picked}`);
-    }
-
     return null;
   } catch (error) {
     if (error instanceof PolicyFileError) return error.message;
     throw error;
   }
 }
+
+const answerCommand: CommandHandler = (rest, lower, deps) => {
+  if (READ.has(lower)) return readCommand(lower, deps);
+  if (YES.has(lower)) return confirm(deps, "");
+  if (NO.has(lower)) return cancel(deps, "");
+  const confirmMatch = rest.match(/^confirm(?:\s+(\S+))?$/i);
+  if (confirmMatch) return confirm(deps, confirmMatch[1] ?? "");
+  const cancelMatch = rest.match(/^cancel(?:\s+(\S+))?$/i);
+  if (cancelMatch) return cancel(deps, cancelMatch[1] ?? "");
+  return null;
+};
+
+const defaultCommand: CommandHandler = (rest, lower, deps) => {
+  if (lower !== "default" && !lower.startsWith("default ")) return null;
+  const decision = normalizeDefaultDecision(rest.slice(7).trim());
+  if (!decision) return DEFAULT_ERROR;
+  const state = loadState(deps);
+  const behavior = { allow: "unmatched tools will be allowed", deny: "unmatched tools will be blocked", hold: "unmatched tools will ask for approval" }[decision];
+  return stageProposal(deps, state, withDefaultDecision(state.policy, decision, deps.tools), `default ${decision}`, `Proposed: set default policy decision to ${decision} (${behavior}).`);
+};
+
+const resetCommand: CommandHandler = (_rest, lower, deps) => {
+  if (lower !== "reset") return null;
+  const state = loadState(deps);
+  const proposal = stage(deps, state, emptyPolicy(normalizePolicyIr(state.policy, deps.tools.native).metadata.name || "current", deps.tools), "reset policy statements");
+  return [
+    "Proposed: reset active policy to an empty default-deny policy.",
+    `Proposal: ${proposal.proposalId}`,
+    formatPolicyReviewDiff(state.policy, proposal.proposedPolicy, deps.tools),
+    "",
+    "Next:",
+    `  /armor yes                         apply ${proposal.proposalId}`,
+    `  /armor no                          discard ${proposal.proposalId}`,
+    `  /armor confirm ${proposal.proposalId}`,
+    `  /armor cancel ${proposal.proposalId}`,
+  ].join("\n");
+};
+
+const ruleCommand: CommandHandler = (rest, lower, deps) => {
+  if (lower === "add" || lower.startsWith("add ")) {
+    const parsed = parseAdd(rest, deps.tools);
+    if ("unknown" in parsed) return `Unknown tool: ${parsed.unknown}. No policy was staged.`;
+    if ("error" in parsed) return PARSE_ERROR;
+    const state = loadState(deps);
+    let proposed = state.policy;
+    for (const rule of parsed.rules) proposed = appendRuleToPolicy(proposed, { ...rule, id: nextPolicyId(proposed, deps.tools) }, deps.tools);
+    return stageProposal(deps, state, proposed, rest, parsed.rules.length > 1 ? "Proposed policy changes:" : "Proposed policy change:");
+  }
+  const removeMatch = rest.match(/^remove\s+(\S+)$/i);
+  if (!removeMatch) return null;
+  const state = loadState(deps);
+  const id = removeMatch[1] ?? "";
+  const exists = normalizePolicyIr(state.policy, deps.tools.native).statements.some((statement) => statement.id === id);
+  if (!exists) return `Rule not found: ${id}`;
+  return stageProposal(deps, state, removeStatementFromPolicy(state.policy, id, deps.tools), `remove ${id}`);
+};
+
+const draftCommand: CommandHandler = (rest, lower, deps) => {
+  if (lower === "draft") return "Use /armor draft validate <json> or /armor draft edit <draft-id> <json>.";
+  const draftValidate = rest.match(/^draft\s+validate\s+([\s\S]+)$/i);
+  if (draftValidate) return saveNewDraft(deps, draftValidate[1] ?? "", "pasted-json");
+  const draftEdit = rest.match(/^draft\s+edit\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
+  if (draftEdit) {
+    const id = draftEdit[1] ?? "";
+    if (!loadDraft(draftFile(deps.stateFile), id)) return `Draft not found: ${id}`;
+    return saveNewDraft(deps, draftEdit[2] ?? "", "manual_json_draft_edit", id);
+  }
+  const reviseMatch = rest.match(/^(?:draft\s+)?revise\s+(draft_[A-Za-z0-9_-]+)\s+([\s\S]+)$/i);
+  if (reviseMatch) return reviseSavedDraft(deps, reviseMatch[1] ?? "", reviseMatch[2] ?? "");
+  const stageMatch = rest.match(/^stage\s+([\s\S]+)$/i);
+  if (stageMatch) return stageValue(deps, (stageMatch[1] ?? "").trim());
+  return null;
+};
+
+const profileOrSettingsCommand: CommandHandler = (rest, _lower, deps) =>
+  settingsCommand(rest, { stateFile: deps.stateFile }) ??
+  profileCommand(rest, {
+    stateFile: deps.stateFile,
+    tools: deps.tools,
+    now: () => nowOf(deps),
+    state: () => loadState(deps),
+    stage: (state, proposed, reason, title) => stageProposal(deps, state, proposed, reason, title),
+  });
+
+const templateCommand: CommandHandler = (rest, _lower, deps) => {
+  const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);
+  if (!templateMatch) return null;
+  const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);
+  if (!names.length) return `No template specified. Available: ${getTemplateNames().join(", ")}`;
+  const unknown = names.filter((name) => !getTemplate(name));
+  if (unknown.length) return `Unknown template${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}\nAvailable: ${getTemplateNames().join(", ")}`;
+  const resolved = names.map((name) => getTemplate(name)!);
+  const state = loadState(deps);
+  const [only] = resolved;
+  if (resolved.length === 1 && only) return stageProposal(deps, state, only.policy, `template ${only.name}`, `Proposed: apply template "${only.name}" — ${only.description}`);
+  const picked = resolved.map((template) => template.name).join(", ");
+  const merged = mergePolicies(resolved.map((template) => template.policy), { name: "custom-merged", description: `Most-restrictive merge of: ${picked}` }, deps.tools);
+  return stageProposal(deps, state, merged, `template merge ${resolved.map((template) => template.name).join("+")}`, `Proposed: merge ${resolved.length} bundles (most-restrictive) — ${picked}`);
+};
+
+const HANDLERS: readonly CommandHandler[] = [answerCommand, defaultCommand, resetCommand, ruleCommand, draftCommand, profileOrSettingsCommand, templateCommand];
 
 function loadState(deps: PolicyCommandDeps): PolicyState {
   return loadPolicyStateFile(deps.stateFile, nowOf(deps));
@@ -235,18 +238,21 @@ function normalizeCommandAction(raw: string): CommandRule["action"] {
   return "require_approval";
 }
 
-function parseAdd(rest: string): { rules: CommandRule[] } | { error: string } {
+// `allow a, b and c, deny d`: a clause with no action word keeps the one before it.
+function parseAdd(rest: string, tools: ToolVocabulary): { rules: CommandRule[] } | { error: string } | { unknown: string } {
   const body = rest.replace(/^add\s+/i, "").trim();
   if (!body) return { error: "no rules" };
   const rules: CommandRule[] = [];
+  let action: CommandRule["action"] | null = null;
   for (const clause of body.split(",")) {
     const match = clause.trim().match(/^(allow|permit|deny|block|hold|ask|require_approval)\s+(.+)$/i);
-    if (!match) return { error: clause.trim() };
-    const action = normalizeCommandAction(match[1] ?? "");
-    const named = (match[2] ?? "").split(/\s+and\s+/i).map((tool) => tool.trim()).filter(Boolean);
+    if (match) action = normalizeCommandAction(match[1] ?? "");
+    if (action === null) return { error: clause.trim() };
+    const named = (match ? (match[2] ?? "") : clause).split(/\s+and\s+/i).map((tool) => tool.trim()).filter(Boolean);
     if (!named.length) return { error: clause.trim() };
     for (const tool of named) {
       if (!/^[A-Za-z0-9_*.:-]+$/.test(tool)) return { error: tool };
+      if (!isKnownTool(tool, tools)) return { unknown: tool };
       rules.push({ action, tool });
     }
   }
