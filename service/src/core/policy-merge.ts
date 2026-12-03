@@ -1,4 +1,4 @@
-import { compilePolicy, normalizePolicyIr, type Statement } from "./policy.ts";
+import { compilePolicy, normalizePolicyIr, type PolicyIr, type Statement } from "./policy.ts";
 import type { ToolVocabulary } from "./product.ts";
 import type { CompiledPolicy, SessionID } from "./types.ts";
 
@@ -11,18 +11,34 @@ function ruleKey(statement: Statement): string {
   return JSON.stringify([statement.principal, statement.action, statement.resource, statement.conditions]);
 }
 
-// A permit keeps only the tools every other bundle also permits, so a broad
-// permit in one bundle cannot open what another bundle's default denies.
-function narrowPermit(statement: Statement, others: readonly CompiledPolicy[], tools: ToolVocabulary): Statement | null {
+type Bundle = { readonly ir: PolicyIr; readonly compiled: CompiledPolicy };
+
+// True only when the bundle permits the tool whatever its arguments: by an
+// unconditional permit, or by an allow default that no rule turns down.
+function permitsAlways(bundle: Bundle, tool: string, tools: ToolVocabulary): boolean {
+  if (bundle.compiled.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect !== "permit") return false;
+  if (bundle.ir.defaults.decision === "allow") return true;
+  const target = tools.canonical(tool);
+  return bundle.ir.statements.some(
+    ({ effect, conditions, action }) =>
+      effect === "permit" && conditions.length === 0 && action.type === "tool" && (action.eq === "*" || (action.eq !== undefined && tools.canonical(action.eq) === target) || (action.in ?? []).some((name) => tools.canonical(name) === target)),
+  );
+}
+
+// A permit keeps only the tools every other bundle always permits, so a broad
+// permit in one bundle cannot open what another bundle denies. A permit this
+// cannot check (not a tool selector, no target) is kept only when every other
+// bundle allows by default.
+function narrowPermit(statement: Statement, others: readonly Bundle[], tools: ToolVocabulary): Statement | null {
   if (statement.effect !== "permit") return statement;
-  const { eq, in: list } = statement.action;
-  const targets = list ?? (eq === "*" ? [...tools.native] : eq ? [eq] : []);
-  const kept = targets.filter((tool) => others.every((policy) => policy.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect === "permit"));
+  const { type, eq, in: list } = statement.action;
+  const targets = type !== "tool" ? [] : (list ?? (eq === "*" ? [...tools.native] : eq ? [eq] : []));
+  if (targets.length === 0) return others.every((other) => other.ir.defaults.decision === "allow") ? statement : null;
+  const kept = targets.filter((tool) => others.every((other) => permitsAlways(other, tool, tools)));
   if (kept.length === targets.length) return statement;
-  if (kept.length === 0) return null;
   const [only] = kept;
-  const action = kept.length === 1 && only !== undefined ? { type: statement.action.type, eq: only } : { type: statement.action.type, in: kept };
-  return { ...statement, action };
+  if (only === undefined) return null;
+  return { ...statement, action: kept.length === 1 ? { type, eq: only } : { type, in: kept } };
 }
 
 // ArmorClaude scripts/lib/policy-merge.mjs at ede564e, plus narrowPermit.
@@ -35,14 +51,14 @@ export function mergePolicies(policies: readonly unknown[], options: { readonly 
     if ((DEFAULT_RANK[policy.defaults.decision] ?? 0) > (DEFAULT_RANK[decision] ?? 0)) decision = policy.defaults.decision;
   }
 
-  const compiled = normalized.map((policy) => {
-    const result = compilePolicy(policy, tools);
+  const bundles: Bundle[] = normalized.map((ir) => {
+    const result = compilePolicy(ir, tools);
     if (!result.ok) throw new Error(`Policy to merge is invalid: ${result.error}`);
-    return result.policy;
+    return { ir, compiled: result.policy };
   });
   const byKey = new Map<string, Statement>();
   for (const [index, policy] of normalized.entries()) {
-    const others = compiled.filter((_, other) => other !== index);
+    const others = bundles.filter((_, other) => other !== index);
     for (const original of policy.statements) {
       const statement = narrowPermit(original, others, tools);
       if (!statement) continue;

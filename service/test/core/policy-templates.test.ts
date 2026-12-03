@@ -43,6 +43,20 @@ describe("mergePolicies", () => {
     expect(evaluate(["strict-read-only", "night-owl"], "web_search")).toBe("forbid");
   });
 
+  test("a conditional permit in one bundle does not open the tool for the other", () => {
+    const st = (id: string, effect: string, action: unknown, conditions: unknown[] = []) => ({ id, effect, principal: { type: "agent", id: "hermes" }, action, resource: { type: "workspace", scope: "current" }, conditions });
+    const pol = (decision: string, statements: unknown[]) => ({ schemaVersion: "armor.policy.v1", kind: "PolicyProfile", metadata: { name: "p", description: "" }, defaults: { decision, conflictResolution: "deny_overrides" }, statements });
+    const onlyLs = pol("deny", [st("ls-only", "permit", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "not_in", value: ["rm", "curl"] }])]);
+    const shell = pol("deny", [st("any-shell", "permit", { type: "tool", eq: "terminal" })]);
+    const merged = mergePolicies([shell, onlyLs], {}, HERMES_VOCABULARY);
+    const result = compile(merged);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.policy.evaluate({ sessionId: "s" as never, callId: "1", tool: "terminal", args: { command: "rm -rf x" } }).effect).toBe("forbid");
+    const mcp = pol("deny", [st("any-mcp", "permit", { type: "mcp_server", eq: "github" })]);
+    const mergedMcp = mergePolicies([mcp, pol("deny", [])], {}, HERMES_VOCABULARY) as { statements: unknown[] };
+    expect(mergedMcp.statements).toEqual([]);
+  });
+
   test("the stricter default wins", () => {
     const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
     expect(merged.defaults.decision).toBe("deny");
@@ -64,10 +78,16 @@ describe("mergePolicies", () => {
   });
 
   test("duplicate ids from different targets are renamed", () => {
+    const merged = mergePolicies([getTemplate("balanced")!.policy, getTemplate("night-owl")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
+    expect(names(merged)).toContain("allow-read-tools");
+    expect(names(merged)).toContain("allow-read-tools-2");
+  });
+
+  test("a write the other bundle holds stays held", () => {
     const merged = mergePolicies([getTemplate("architect")!.policy, getTemplate("quality-guardian")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
     expect(names(merged)).toContain("hold-write-outside-workspace");
     expect(names(merged)).toContain("hold-write-github");
-    expect(names(merged)).toContain("allow-write-inside-workspace");
+    expect(names(merged)).not.toContain("allow-write-inside-workspace");
   });
 
   test("the description names the inputs, and a custom name is used", () => {
