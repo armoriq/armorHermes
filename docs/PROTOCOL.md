@@ -17,6 +17,8 @@ Every request has `v` (always `1`), `id` (random hex, at most 64 characters) and
 
 A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>, "mac": <hex>}`, where `mac` is HMAC-SHA256 with the key over the UTF-8 bytes of `id + "\n" + body`. Signing the exact `body` text means neither side re-serializes JSON, and including `id` ties a reply to its request. A reply with another `v` or `id`, no `body`, a `body` that is not a JSON object, or a bad `mac` counts as "daemon unavailable". The reply fields in the tables below are the fields of `body`. A request of an unknown kind, or one the service fails to answer, gets `{"error": "..."}`.
 
+A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 with the same key over the UTF-8 bytes of the compact JSON array `["request", id, kind, text, ids.session_id, ids.conversation_id]` (no spaces, non-ASCII not escaped; an absent or non-string field is `""`). The plugin adds it; a body cannot supply its own. The service answers a `command` request with no `auth`, or a wrong one, with `{"error": "the command request is not signed by the plugin"}` and runs nothing. A tool the model starts can reach the socket, but not the key, which the self-protection guard keeps unreadable.
+
 ## Requests
 
 | `kind` | Sent when | Body | Reply |
@@ -27,7 +29,7 @@ A reply is `{"v": 1, "id": <request id>, "body": <reply object as a JSON string>
 | `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
 | `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
 | `trust_delegate` | Model calls `armoriq_trust_delegate` (also gated by `decide` first) | `args` (`delegatePublicKey`, `subtreePath`, `validitySeconds`), `ids` | `ok`, `text` |
-| `command` | The user runs `/armor <text>` (not `help`) | `text`, `ids` (`session_id`) | `text` (shown to the user only; empty is allowed) |
+| `command` | The user runs `/armor <text>` (not `help`), or picks a template in the first-run picker (`template <name>`) | `text` (as typed, spacing kept), `ids` (`session_id`), `auth` | `text` (shown to the user only; empty is allowed and shown as "done") |
 | `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner) |
 | `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted) | ignored |
 

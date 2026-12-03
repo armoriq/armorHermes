@@ -4,7 +4,7 @@ ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-ag
 
 ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off.
 
-> **Status: in development, not for production.** Phases 0 and 1 are merged (the Hermes plugin core). The local ArmorIQ service that makes policy decisions comes in phase 2. Until then the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
+> **Status: in development, not for production.** Phases 0–3 are built: the Hermes plugin core, the local ArmorIQ service that makes policy decisions, and the `/armor` policy commands. Without the service the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
 
 ## Contents
 
@@ -32,7 +32,7 @@ armorhermes plugin (Python, inside Hermes)
   └─ events (audit, usage) ── background, never blocks
   │  unix socket (docs/PROTOCOL.md)
   ▼
-ArmorIQ local service (phase 2)
+ArmorIQ local service
   ├─ workspace policy (org floor + agent policy), intent plan and token
   ├─ holds → approval requests in the ArmorIQ console
   └─ audit outbox → ArmorIQ backend
@@ -53,8 +53,8 @@ Built to match the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode
 | Model tools: register plan, read policy, reanchor, revoke, delegate | ✅ phase 1 (need the service) |
 | `/armor help` and `/armor status` | ✅ phase 1 |
 | Session banner, plan directive, audit and usage events | ✅ phase 1 (sent to the service) |
-| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | phase 2 |
-| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny | phase 3 |
+| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | ✅ phase 2 |
+| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny, telemetry setting, first-run picker | ✅ phase 3 |
 | Traces and usage reporting (opt-in) | phase 4 |
 | One-line installer, org lock, self-update, uninstall that keeps your login | phase 5 |
 
@@ -97,7 +97,14 @@ The phase 5 installer writes this for you with `--org`.
 |---|---|
 | `/armor help` | List the commands |
 | `/armor status` | Mode, sign-in, plan, token, policy and service state, plus known Hermes limits |
-| `/armor <policy command>` | Templates, drafts, profiles, MCP approvals (phase 3) |
+| `/armor list`, `view`, `export` | Show the local policy |
+| `/armor add`, `remove`, `default`, `template`, `reset` | Stage a policy change; `/armor yes` applies it, `/armor no` drops it |
+| `/armor draft`, `revise`, `stage` | Check a policy JSON, change it, then stage it |
+| `/armor confirm [id]`, `cancel [id]` | Apply or drop the staged change by its id |
+| `/armor sync`, `rebind` | Pull the workspace policy; clear this conversation's intent token |
+| `/armor mcp`, `profile`, `settings` | MCP server approvals, saved policies, telemetry opt-in |
+
+The first `/armor` or `/armor help` offers a starting template (`ctx.ask_choice`). Where no picker can ask (cron, a gateway with no person, `plugins.isolation: host`) it prints the `/armor template <name>` list instead. Set `default_template` in the plugin settings to choose which one is offered first.
 
 Command output goes to you, never to the model.
 
@@ -144,6 +151,7 @@ The self-protection guard blocks in every one of these states.
 
 ## Security model
 
+- Only you can change policy. `/armor` requests are signed with the service key, which the guard keeps unreadable, so a tool the agent starts cannot send one. A confirmed workspace policy is enforced over local changes; local changes apply when the org has none.
 - The self-protection guard runs before any policy decision, in every mode. What it protects, the commands it blocks on purpose, and its known limits are in [docs/GUARD.md](docs/GUARD.md).
 - The guard is defence in depth, not a sandbox. It checks code as text, so code that builds a protected path at run time gets past it; the policy service decides on shell and code capability. For an organisation, the real lock is the managed config above plus normal file permissions. For untrusted work, run Hermes with a Docker or SSH terminal backend.
 - Hermes limits that no plugin can close:
@@ -210,8 +218,8 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 |---|---|---|
 | 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
 | 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
-| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | in progress |
-| 3 | Full `/armor` policy commands | planned |
+| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | ✅ done |
+| 3 | Full `/armor` policy commands | ✅ done |
 | 4 | Traces, usage and cost reporting (opt-in) | planned |
 | 5 | Installer, org lock, self-update, product registration | planned |
 | 6 | Hardening: latency budget, CI on macOS and Linux, docs | planned |

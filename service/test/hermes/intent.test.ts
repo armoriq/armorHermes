@@ -185,9 +185,9 @@ describe("a registered plan reaches the decider", () => {
     const s = setup();
     const active = { policy: compiled(DEFAULT_POLICY_SOURCE), origin: "default" as const, backendVersion: null };
     const decide = createHermesDecider({
-      policy: { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), stop() {} },
+      policy: { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), remoteSource: () => null, stop() {} },
       bundle: null,
-      mcpGate: { check: () => ({ kind: "approved" }), approve() {}, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
+      mcpGate: { check: () => ({ kind: "approved" }), approve: () => true, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
       sessions: (id) => s.sessions.pair(id),
       home: "/ahtest/dev",
       mode: () => "enforce",

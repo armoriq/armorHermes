@@ -349,3 +349,68 @@ def test_live_cwd_of_a_delegated_child_uses_its_task_id(monkeypatch, tmp_path):
     for name, module in (("tools.approval", approval), ("agent.delegation_context", delegation), ("tools.terminal_tool", live)):
         monkeypatch.setitem(sys.modules, name, module)
     assert _session_cwd(_Ctx(str(tmp_path)), "child-task") == child_dir
+
+
+def test_the_armor_command_asks_with_ask_choice_and_the_configured_default(env, monkeypatch, tmp_path):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    asked = []
+
+    class PickerCtx(FakeCtx):
+        def ask_choice(self, question, choices):
+            asked.append(choices)
+            return "keep"
+
+        def get_config(self, key, default=None):
+            return {"default_template": "lockdown"}.get(key, default)
+
+    ctx = PickerCtx()
+    armorhermes.register(ctx)
+    handler, _ = ctx.commands["armor"]
+    assert "keeping the current policy" in handler("")
+    assert asked[0][0]["value"] == "lockdown"
+    assert (tmp_path / "home" / ".armoriq" / "armorhermes" / "first-run.json").exists()
+    assert handler("help").startswith("ArmorIQ commands")
+
+
+def test_without_ask_choice_the_first_help_lists_the_templates(env, monkeypatch):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    ctx = FakeCtx()
+    armorhermes.register(ctx)
+    handler, _ = ctx.commands["armor"]
+    assert "/armor template balanced" in handler("")
+
+
+def test_a_broken_get_config_falls_back_to_all_allow(env, monkeypatch):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    asked = []
+
+    class BrokenCtx(FakeCtx):
+        def ask_choice(self, question, choices):
+            asked.append(choices)
+            return "keep"
+
+        def get_config(self, key, default=None):
+            raise RuntimeError("no config")
+
+    ctx = BrokenCtx()
+    armorhermes.register(ctx)
+    ctx.commands["armor"][0]("")
+    assert asked[0][0]["value"] == "all-allow"
+
+
+def test_the_manifest_offers_every_template_as_the_default():
+    manifest = (PLUGIN_DIR / "plugin.yaml").read_text()
+    from armorhermes.commands import TEMPLATE_NAMES
+
+    lines = manifest.splitlines()
+    start = lines.index("    choices:")
+    choices = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("      - "):
+            break
+        choices.append(line[8:].strip())
+    assert "  default_template:" in lines
+    assert set(choices) == set(TEMPLATE_NAMES)

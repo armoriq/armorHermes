@@ -49,6 +49,13 @@ describe("compilePolicy", () => {
       error: "unsupported schemaVersion armor.policy.v2; expected armor.policy.v1",
     });
     expect(compilePolicy({ rules: "deny all" })).toEqual({ ok: false, error: "rules must be an array" });
+    const empty = { ok: false as const, error: "policy needs schemaVersion armor.policy.v1 or a rules list" };
+    for (const shape of [{}, { foo: 1 }, { policy: null }, { policy: {} }, { version: 2, policy: { intentRequired: false } }]) expect(compilePolicy(shape)).toEqual(empty);
+    expect(compilePolicy({ rules: [{ action: "deny", tool: "terminal" }] })).toEqual({ ok: false, error: "rule 0 needs an id, a tool and an action of allow, deny or require_approval" });
+    expect(compilePolicy({ rules: [{ id: "r", action: "block", tool: "terminal" }] })).toEqual({ ok: false, error: "rule 0 needs an id, a tool and an action of allow, deny or require_approval" });
+    const missing = { ok: false as const, error: "schemaVersion armor.policy.v1 is required with statements or defaults" };
+    expect(compilePolicy({ defaults: { decision: "deny" }, statements: [{ id: "x", effect: "forbid", action: { type: "tool", eq: "terminal" } }] })).toEqual(missing);
+    expect(compilePolicy({ version: 1, policy: { defaults: { decision: "deny" } } })).toEqual(missing);
     expect(
       compilePolicy(ir([{ id: "bad", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.raw", op: "matches", value: "(a)\\1" }] }])),
     ).toEqual({

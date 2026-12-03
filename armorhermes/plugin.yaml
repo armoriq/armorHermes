@@ -24,3 +24,17 @@ provides_tools:
   - armoriq_trust_revoke
 provides_middleware:
   - tool_execution
+config_schema:
+  default_template:
+    type: str
+    choices:
+      - all-allow
+      - strict-read-only
+      - balanced
+      - lockdown
+      - architect
+      - quality-guardian
+      - velocity-machine
+      - night-owl
+    default: all-allow
+    description: "The template the first-run /armor picker offers first. Nothing changes until you confirm it."

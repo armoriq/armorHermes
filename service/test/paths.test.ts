@@ -12,6 +12,7 @@ describe("resolvePaths", () => {
       install: "/home/dev/.armoriq/armorhermes/install.json",
       spool: "/home/dev/.armoriq/armorhermes/spool/events.jsonl",
       lock: "/home/dev/.armoriq/armorhermes/daemon.lock",
+      mcpStatus: "/home/dev/.armoriq/armorhermes/mcp-status.json",
     });
   });
 

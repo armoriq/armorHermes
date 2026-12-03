@@ -29,6 +29,8 @@ export interface PolicySource {
   current(): ActivePolicy;
   // Pulls the org policy. Called at session start and on a timer; never on the hook path.
   refresh(): Promise<RefreshOutcome>;
+  // The raw org policy last pulled, for an explicit /armor sync.
+  remoteSource(): { readonly policy: unknown; readonly version: number } | null;
   stop(): void;
 }
 
@@ -61,9 +63,10 @@ function fingerprint(s: Stats | null): string {
 }
 
 // Local file layer ported from armorOpenCode src/state/policy-source.ts; the
-// backend layer from armorClaude syncActivePolicyFromBackend. The org policy,
-// when the backend has a confirmed one, wins over the file. A failed or
-// invalid pull keeps whatever was enforced before; it never loosens.
+// backend layer from armorClaude syncActivePolicyFromBackend. A confirmed org
+// policy is enforced over the local file, as on ArmorClaude; the local file
+// applies when the org has none. A failed or invalid pull keeps whatever was
+// enforced before; it never loosens.
 export function createPolicySource(options: PolicySourceOptions): PolicySource {
   const { path, compile, log } = options;
 
@@ -80,7 +83,8 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       return { kind: "invalid", error: `policy is not valid JSON: ${String(error)}` };
     }
     const result = compile(raw);
-    return result.ok ? { kind: "ok", policy: result.policy } : { kind: "invalid", error: result.error };
+    if (!result.ok) return { kind: "invalid", error: result.error };
+    return { kind: "ok", policy: result.policy };
   };
   const statOrNull = (): Stats | null => {
     try {
@@ -93,6 +97,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
   const fallback = mustCompile(options.defaultSource);
   let local: ActivePolicy;
   let remote: ActivePolicy | null = null;
+  let remoteRaw: { policy: unknown; version: number } | null = null;
 
   // The baseline is taken before the read, so an edit racing setup shows up
   // as a change on the first poll instead of being folded into the baseline.
@@ -162,6 +167,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     if (!access) {
       if (remote) log.info("logged out; dropping the org policy");
       remote = null;
+      remoteRaw = null;
       return { kind: "skipped", reason: "not logged in" };
     }
     const res = await backendRequest(access, {
@@ -186,6 +192,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     if (body.policy === null || body.policy === undefined) {
       if (remote) log.info("org has no confirmed policy any more; using the local policy");
       remote = null;
+      remoteRaw = null;
       return { kind: "no_backend_policy" };
     }
     const compiled = compile(body.policy);
@@ -195,9 +202,11 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     }
     if (remote && remote.policy.hash === compiled.policy.hash && remote.policy.intentRequired === compiled.policy.intentRequired) {
       remote = { ...remote, backendVersion: version };
+      remoteRaw = { policy: body.policy, version };
       return { kind: "unchanged", version };
     }
     remote = { policy: compiled.policy, origin: "backend", backendVersion: version };
+    remoteRaw = { policy: body.policy, version };
     log.info("org policy applied", { version, hash: compiled.policy.hash });
     return { kind: "applied", version, hash: compiled.policy.hash };
   };
@@ -210,6 +219,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
 
   return {
     current: () => remote ?? local,
+    remoteSource: () => remoteRaw,
     refresh,
     stop() {
       stopped = true;

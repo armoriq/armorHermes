@@ -216,7 +216,7 @@ All via `ctx.register_command("armor", handler)`. The handler output goes to the
 | `sync` | |
 | `mcp list \| approve <server> \| deny <server>` | |
 | `profile list\|save\|switch\|delete <name>\|push <name>\|pull` | |
-| First-run template picker | `ask_choice` on the first `/armor` call or first session; default from `config_schema` `default_template` |
+| First-run template picker | `ask_choice` on the first empty or `help` `/armor` call (one marker file, `first-run.json`); default from `config_schema` `default_template`. With no picker (cron, a gateway with no person, `plugins.isolation: host`) or no answer, the `/armor template <name>` list is printed instead |
 
 Model-facing tools (registered with `ctx.register_tool`, toolset `armoriq`): `armoriq_register_intent_plan`, `armoriq_policy_read`, `armoriq_trust_reanchor`, `armoriq_trust_revoke`, `armoriq_trust_delegate`. **No policy-write tool** (armorClaude removed `policy_update` on purpose).
 

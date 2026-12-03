@@ -16,7 +16,7 @@ function policyOf(raw: unknown): PolicySource {
   const compiled = compilePolicy(raw, HERMES_VOCABULARY);
   if (!compiled.ok) throw new Error(compiled.error);
   const active: ActivePolicy = { policy: compiled.policy, origin: "file", backendVersion: null };
-  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "test" }), stop() {} };
+  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "test" }), remoteSource: () => null, stop() {} };
 }
 
 const forbid = (id: string, tool: string) => ({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id, effect: "forbid", action: { type: "tool", eq: tool } }] });
@@ -27,7 +27,7 @@ function gate(statuses: Record<string, McpVerdict["kind"]> = {}): McpGate {
       const kind = statuses[server] ?? "unapproved";
       return kind === "unapproved" ? { kind, firstSeen: false } : { kind };
     },
-    approve() {},
+    approve: () => true,
     deny() {},
     sync: async () => ({ kind: "skipped", reason: "test" }),
     statuses: () => new Map(),
@@ -131,7 +131,7 @@ describe("fail closed", () => {
   });
 
   test("a decision that throws is denied", async () => {
-    const policy: PolicySource = { current: () => { throw new Error("boom"); }, refresh: async () => ({ kind: "skipped", reason: "" }), stop() {} };
+    const policy: PolicySource = { current: () => { throw new Error("boom"); }, refresh: async () => ({ kind: "skipped", reason: "" }), remoteSource: () => null, stop() {} };
     const v = await decider({ mode: "monitor", policy }).decide(request("terminal", { command: "ls" }));
     expect(v.verdict === "deny" && v.message).toContain("[internal_error]");
   });

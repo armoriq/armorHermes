@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import type { BackendAccess, Fetch } from "./adapter/backend-http.ts";
-import { createMcpGate } from "./adapter/mcp-gate.ts";
+import { createMcpGate, type McpGate } from "./adapter/mcp-gate.ts";
 import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
@@ -11,6 +11,7 @@ import { createAuth, loginBinding } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
+import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
@@ -21,6 +22,11 @@ import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
 import { drainSpool } from "./hermes/spool.ts";
 import { bannerText, statusText, type StatusView } from "./hermes/status.ts";
+import { handlePolicyCommand } from "./hermes/policy-commands.ts";
+import { mcpCommand } from "./hermes/mcp-commands.ts";
+import { loadProfile, profileFile, saveProfile } from "./daemon/profile-file.ts";
+import { pullProfileFromBackend, pushProfileToBackend } from "./hermes/profile-sync.ts";
+import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
 import { AGENT_ID } from "./intent/types.ts";
@@ -64,8 +70,9 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? { login, client: `${auth.client.product}/${auth.client.version}` } : null;
   };
   const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
+  const policyFile = path.join(paths.stateDir, "policy.json");
   const policy = createPolicySource({
-    path: path.join(paths.stateDir, "policy.json"),
+    path: policyFile,
     compile: (raw) => compilePolicy(raw, HERMES_VOCABULARY),
     defaultSource: DEFAULT_POLICY_SOURCE,
     access,
@@ -74,7 +81,21 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onOrgMode: (mode) => auth.orgMode.set(mode),
   });
   const bundle = createPolicyBundle({ access, log, ...fetchOpt });
-  const mcpGate = createMcpGate({ access, log, ownServer: OWN_MCP_SERVER, ...fetchOpt });
+  let mcpGate: McpGate;
+  mcpGate = createMcpGate({
+    access,
+    log,
+    ownServer: OWN_MCP_SERVER,
+    ...fetchOpt,
+    initial: loadMcpStatus(paths.mcpStatus),
+    onChange: (decisions) => {
+      try {
+        saveMcpStatus(paths.mcpStatus, decisions);
+      } catch (error) {
+        log.warn("MCP status write failed", { error: String(error) });
+      }
+    },
+  });
   const reachability = createReachability({
     log,
     headers: auth.headers,
@@ -164,6 +185,40 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
   });
 
+  // As on ArmorClaude, a pulled org policy is also written into the local file,
+  // so a start without a network still enforces it.
+  const pullOrgPolicy = () => syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
+
+  const runCommand = async (body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> => {
+    const text = typeof body.text === "string" ? body.text.trim().replace(/^policy\s+/i, "") : "";
+    const word = text.split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (word === "status") return { text: statusText(view(conversationOf(body))) };
+    if (word === "sync") {
+      return { text: (await pullOrgPolicy()).text };
+    }
+    if (word === "mcp") return { text: mcpCommand(text, mcpGate) ?? "" };
+    const profilePush = text.match(/^profile\s+push\s+(\S+)$/i);
+    if (profilePush) {
+      if (!access()) return { text: "Profile push needs a sign-in. Run `armoriq login --product armorhermes`." };
+      const profile = loadProfile(profileFile(policyFile), profilePush[1] ?? "", new Date());
+      if (!profile) return { text: `Profile not found: ${profilePush[1] ?? ""}` };
+      return { text: (await pushProfileToBackend(access(), profile, options.fetch)).text };
+    }
+    if (/^profile\s+push$/i.test(text)) return { text: "Use /armor profile push <name>." };
+    if (/^profile\s+pull$/i.test(text)) {
+      const pulled = await pullProfileFromBackend(access(), options.fetch);
+      if (pulled.policy !== undefined) saveProfile(profileFile(policyFile), "active", "Active org policy", pulled.policy, new Date());
+      return { text: pulled.text };
+    }
+    if (word === "rebind") {
+      sessions.clearPlan(conversationOf(body) as SessionID);
+      return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
+    }
+    const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
+    if (reply !== null) return { text: reply };
+    return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
+  };
+
   const handlers: Record<string, Handler> = {
     decide: (body) => {
       const ids = isRecord(body.ids) ? body.ids : {};
@@ -173,9 +228,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     ...intent,
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {
-      const text = typeof body.text === "string" ? body.text.trim() : "";
-      if (text.split(/\s+/)[0]?.toLowerCase() === "status") return { text: statusText(view(conversationOf(body))) };
-      return { text: "This ArmorHermes service answers `/armor status`; the policy commands come in a later release." };
+      try {
+        return await runCommand(body);
+      } catch (error) {
+        log.error("command failed", { error: String(error) });
+        return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
+      }
     },
     event: async (body) => {
       audit.onEvent(body);
@@ -185,7 +243,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
 
   const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));
   const syncOrg = () => {
-    void quietly(policy.refresh(), "policy refresh");
+    void quietly(pullOrgPolicy(), "policy refresh");
     firstBundlePull = quietly(bundle.refresh(), "bundle refresh");
     void quietly(mcpGate.sync(), "MCP registry sync");
   };

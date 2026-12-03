@@ -134,6 +134,44 @@ describe("org policy from GET /policies/profiles/active", () => {
     expect(src.current().origin).toBe("file");
   });
 
+  test("a confirmed org policy wins over a local change, as on ArmorClaude", async () => {
+    const org = forbid("org-no-shell", "terminal");
+    const local = { ...forbid("local-no-writes", "write_file"), defaults: { decision: "allow" } };
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const file = {
+      version: 1,
+      updatedAt: "x",
+      updatedBy: "user",
+      policy: local,
+      history: [{ version: 1, updatedAt: "x", updatedBy: "user", reason: "default allow", policy: local }],
+    };
+    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+
+    expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
+    expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
+    expect(src.current().policy.evaluate(call("terminal")).ruleId).toBe("org-no-shell");
+  });
+
+  test("a state file last written by a sync takes the org policy", async () => {
+    const synced = forbid("from-org", "terminal");
+    const org = forbid("org-no-shell", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const file = {
+      version: 1,
+      updatedAt: "x",
+      updatedBy: "dashboard-sync",
+      policy: synced,
+      history: [{ version: 1, updatedAt: "x", updatedBy: "dashboard-sync", reason: "pulled", policy: synced }],
+    };
+    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+
+    expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
+    expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
+    expect(src.current().policy.evaluate(call("terminal")).ruleId).toBe("org-no-shell");
+  });
+
   test("an admin unpublishing the policy drops it on the next refresh", async () => {
     let policy: unknown = forbid("org", "terminal");
     const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });
@@ -208,5 +246,28 @@ describe("org policy from GET /policies/profiles/active", () => {
     policy = forbid("org", "terminal");
     await until(() => src.current().origin === "backend");
     expect(src.current().backendVersion).toBe(5);
+  });
+});
+
+describe("remoteSource", () => {
+  test("keeps the raw org policy for an explicit sync", async () => {
+    const org = forbid("org-no-shell", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    cleanups.push(backend.stop);
+    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    expect(src.remoteSource()).toBeNull();
+    await src.refresh();
+    expect(src.remoteSource()).toEqual({ policy: org, version: 3 });
+  });
+
+  test("drops it when the org has no confirmed policy", async () => {
+    let policy: unknown = forbid("org", "terminal");
+    const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });
+    cleanups.push(backend.stop);
+    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    await src.refresh();
+    policy = null;
+    await src.refresh();
+    expect(src.remoteSource()).toBeNull();
   });
 });

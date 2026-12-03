@@ -555,6 +555,16 @@ export function compilePolicy(raw: unknown, tools: ToolVocabulary): CompileResul
   if (typeof body.schemaVersion === "string" && body.schemaVersion !== POLICY_IR_VERSION) {
     return { ok: false, error: `unsupported schemaVersion ${body.schemaVersion}; expected ${POLICY_IR_VERSION}` };
   }
+  if (body.schemaVersion === undefined && (body.statements !== undefined || body.defaults !== undefined)) {
+    return { ok: false, error: `schemaVersion ${POLICY_IR_VERSION} is required with statements or defaults` };
+  }
+  if (body.schemaVersion === undefined && body.rules === undefined) {
+    return { ok: false, error: `policy needs schemaVersion ${POLICY_IR_VERSION} or a rules list` };
+  }
+  if (Array.isArray(body.rules)) {
+    const bad = body.rules.findIndex((rule) => normalizeLegacyRule(rule) === null);
+    if (bad >= 0) return { ok: false, error: `rule ${bad} needs an id, a tool and an action of allow, deny or require_approval` };
+  }
   if (body.schemaVersion === undefined && body.rules !== undefined && !Array.isArray(body.rules)) {
     return { ok: false, error: "rules must be an array" };
   }

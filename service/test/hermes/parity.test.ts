@@ -34,7 +34,7 @@ function sourceOf(policy: Fixture["scenarios"][number]["policy"]): PolicySource 
   const compiled = compilePolicy(policy, HERMES_VOCABULARY);
   if (!compiled.ok) throw new Error(compiled.error);
   const active: ActivePolicy = { policy: compiled.policy, origin: "file", backendVersion: null };
-  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), stop() {} };
+  return { current: () => active, refresh: async () => ({ kind: "skipped", reason: "" }), remoteSource: () => null, stop() {} };
 }
 
 const session = (id: SessionID): Session => ({ id, parentId: null, mode: "monitor", plan: null, token: null, stepCursor: 0, revisionsThisMessage: 0, currentMessageId: null });
@@ -44,7 +44,7 @@ describe(`parity with ${fixture.armorClaude.repo}@${fixture.armorClaude.commit.s
     const decide = createHermesDecider({
       policy: sourceOf(scenario.policy),
       bundle: null,
-      mcpGate: { check: () => ({ kind: "unapproved", firstSeen: false }), approve() {}, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
+      mcpGate: { check: () => ({ kind: "unapproved", firstSeen: false }), approve: () => true, deny() {}, sync: async () => ({ kind: "skipped", reason: "" }), statuses: () => new Map() },
       sessions: (id) => ({ session: session(id), root: session(id) }),
       home: fixture.home,
       mode: () => "monitor",
