@@ -30,6 +30,19 @@ describe("policy templates", () => {
 describe("mergePolicies", () => {
   const names = (policy: { statements: { id: string }[] }) => policy.statements.map((statement) => statement.id);
 
+  test("a tool is permitted only where every bundle permits it", () => {
+    const evaluate = (names: string[], tool: string) => {
+      const merged = mergePolicies(names.map((name) => getTemplate(name)!.policy), {}, HERMES_VOCABULARY);
+      const result = compile(merged);
+      if (!result.ok) throw new Error(result.error);
+      return result.policy.evaluate({ sessionId: "s" as never, callId: "1", tool, args: {} }).effect;
+    };
+    expect(evaluate(["strict-read-only", "all-allow"], "terminal")).toBe("forbid");
+    expect(evaluate(["all-allow", "strict-read-only"], "write_file")).toBe("forbid");
+    expect(evaluate(["strict-read-only", "all-allow"], "read_file")).toBe("permit");
+    expect(evaluate(["strict-read-only", "night-owl"], "web_search")).toBe("forbid");
+  });
+
   test("the stricter default wins", () => {
     const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
     expect(merged.defaults.decision).toBe("deny");
@@ -46,7 +59,7 @@ describe("mergePolicies", () => {
     const merged = mergePolicies([getTemplate("strict-read-only")!.policy, getTemplate("night-owl")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string; effect: string; action: { eq?: string; in?: string[] } }[] };
     expect(names(merged)).toContain("forbid-destructive-terminal");
     expect(names(merged)).toContain("hold-all-terminal");
-    expect(names(merged).filter((id) => id.startsWith("allow-read-tools"))).toHaveLength(2);
+    expect(names(merged).filter((id) => id.startsWith("allow-read-tools"))).toHaveLength(1);
     expect(merged.statements.find((statement) => statement.id === "allow-read-tools")?.action.in).toEqual(["read_file", "search_files"]);
   });
 
