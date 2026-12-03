@@ -97,13 +97,30 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 | `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
 | `src/adapter/shell-policy.ts` | a dynamic program, or code fed to an interpreter on its input, needs approval |
 | `src/adapter/backend-http.ts` | the method may be PUT, for the profile draft route |
-| `src/core/policy.ts` | non-string `schemaVersion` and mistyped condition values refused; `mcp_server` and `bash_program` selectors honored; `network.host` from the hostname without port or trailing dot |
-| `src/adapter/policy-source.ts` | an answer with no `policy` field is a failed pull; phase 3: the local file is enforced, and the org policy applies only when the last write to it was a sync (`serverOwned`), so a local `/armor` change is not overwritten |
-| `src/adapter/mcp-gate.ts` | a sync finished after a login change is discarded; servers the org removed go back to pending |
+| `src/core/policy.ts` | non-string `schemaVersion` and mistyped condition values refused; `mcp_server` and `bash_program` selectors honored; `network.host` from the hostname without port or trailing dot; phase 3: a policy with `statements` or `defaults` and no `schemaVersion` is refused (it read as an empty allow-all legacy policy) |
+| `src/adapter/policy-source.ts` | an answer with no `policy` field is a failed pull; phase 3: a confirmed org policy is enforced over the local file, as armorClaude's session-start sync makes the dashboard win; the local file applies when the org has none |
+| `src/adapter/mcp-gate.ts` | a sync finished after a login change is discarded; servers the org removed go back to pending; phase 3: an unknown org status is denied, an org-denied server cannot be approved locally and its saved approval is dropped, and only the user's own approve and deny are saved |
+| `src/core/policy-merge.ts` | phase 3: a permit keeps only the tools every other bundle permits for every argument; upstream unions permits, so `strict-read-only,all-allow` allowed everything |
+| `src/hermes/policy-commands.ts`, `src/core/policy-draft.ts` | phase 3: in `add`, a comma clause with no action keeps the one before it, and an unknown tool is refused; `revise` checks the default phrases before `allow <tool>`, needs a known tool, and `remove` prefers an exact id |
+| `src/core/policy-proposal.ts` | phase 3: a proposal with no base hash is refused |
+| `src/daemon/profile-file.ts`, `src/daemon/policy-draft-file.ts` | phase 3: a file that cannot be parsed is an error and is never overwritten; names inherited from `Object` are not profiles or drafts |
 | `src/daemon/lock.ts` | lock created with its pid via a hard link |
 | `src/daemon/hold.ts` | released only by an approved delegation; concurrent filings deduplicated; 2.5 s per request |
 | `src/daemon/log.ts` | rotates while running |
 | `src/intent/backend.ts` | 4 s per attempt, so a mint fits the plugin's deadline |
 | `src/core/sanitize.ts`, `src/core/types.ts` | history comments trimmed |
 
-The same gaps exist upstream (armorAntigravity, armorOpenCode, armorClaude for the policy compiler and shell parser) and should be reported there.
+The same gaps exist upstream (armorAntigravity, armorOpenCode, armorClaude for the policy compiler, shell parser, merge and command parser) and should be reported there.
+
+## Upstream commands not ported
+
+ArmorClaude's `/armor` has these and ArmorHermes does not, on purpose:
+
+| Upstream | ArmorHermes |
+|---|---|
+| `confirm <id> save <name>` | `confirm`, then `profile save <name>` |
+| `rebind`, `refresh-token`, `repair-token` re-mint the crypto policy binding | `rebind` clears this conversation's intent token; Hermes has no policy binding token |
+| Natural-language `add` (`add allow terminal except curl`) through the draft classifier | `add` takes declarations; use `draft validate <json>` for anything else |
+| `revise` rewrites permits and `not_in` conditions | `revise` adds a forbid, removes a statement, allows a known tool, or sets the default |
+| `template <profile name>` | `profile switch <name>` |
+| `confirm` also proposes the policy to the dashboard | `profile push <name>` |
