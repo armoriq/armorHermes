@@ -171,3 +171,41 @@ def test_help_names_the_shipped_command_forms():
     text = make(FakeClient()).handle("help")
     for form in ("draft validate", "draft edit", "revise <draft-id>", "stage <draft-id|json>", "confirm [id]", "cancel [id]", "balanced", "night-owl"):
         assert form in text
+
+
+def test_an_unanswered_picker_asks_again_in_the_next_process(tmp_path):
+    first_run(FakeClient({"text": "ok"}), tmp_path, picked(None)).handle("")
+    assert not (tmp_path / "state" / "first-run.json").exists()
+    asked = []
+    first_run(FakeClient({"text": "ok"}), tmp_path, picked("keep", asked)).handle("")
+    assert len(asked) == 1
+    assert (tmp_path / "state" / "first-run.json").exists()
+
+
+def test_an_unanswered_picker_does_not_ask_twice_in_one_process(tmp_path):
+    asked = []
+    commands = first_run(FakeClient({"text": "ok"}), tmp_path, picked(None, asked))
+    commands.handle("")
+    assert commands.handle("help").startswith("ArmorIQ commands")
+    assert len(asked) == 1
+
+
+def test_a_pick_the_service_missed_is_offered_again(tmp_path):
+    first_run(FakeClient(error=DaemonUnavailable("down")), tmp_path, picked("balanced")).handle("")
+    assert not (tmp_path / "state" / "first-run.json").exists()
+
+
+def test_an_unwritable_state_dir_still_answers(tmp_path):
+    (tmp_path / "state").write_text("a file, not a directory")
+    text = first_run(FakeClient({"text": "Proposed"}), tmp_path, picked("balanced")).handle("")
+    assert "Proposed" in text
+
+
+def test_pasted_json_keeps_its_spacing():
+    client = FakeClient({"text": "ok"})
+    make(client).handle('  draft validate {"metadata": {"name": "a  b"}}  ')
+    assert client.calls[0][1]["text"] == 'draft validate {"metadata": {"name": "a  b"}}'
+
+
+def test_help_in_capitals_is_still_help():
+    assert make(FakeClient()).handle("HELP").startswith("ArmorIQ commands")

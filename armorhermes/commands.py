@@ -86,8 +86,8 @@ class Commands:
         self._first_run_done = False
 
     def handle(self, raw_args: str = "", session_id: str | None = None, **_: Any) -> str:
-        text = " ".join((raw_args or "").split())
-        word = text.split(" ", 1)[0].lower()
+        text = (raw_args or "").strip()
+        word = text.split(None, 1)[0].lower() if text else ""
         if word in ("", "help"):
             return self._first_run(session_id) if self._claim_first_run() else HELP
         reply = self._forward(text, session_id)
@@ -108,32 +108,34 @@ class Commands:
         return body if isinstance(body, str) else ""
 
     def _claim_first_run(self) -> bool:
-        # O_EXCL: only one Hermes process asks. A marker that cannot be written still asks once per process.
+        # Asks once per process; the marker, written only after an answer, stops later processes asking.
         if not self.first_run_path:
             return False
         with self._first_run_lock:
             if self._first_run_done:
                 return False
             self._first_run_done = True
-            path = Path(self.first_run_path)
-            try:
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            except FileExistsError:
-                return False
-            except OSError:
-                pass
-            return True
+            return not os.path.lexists(self.first_run_path)
+
+    def _mark_first_run(self) -> None:
+        path = Path(self.first_run_path or "")
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError:
+            pass
 
     def _first_run(self, session_id: str | None) -> str:
         answer = self._ask()
         if answer == KEEP:
+            self._mark_first_run()
             return "First run: keeping the current policy.\n\n" + HELP
         if answer not in TEMPLATE_NAMES:
             return FIRST_RUN_LIST + "\n\n" + HELP
         reply = self._forward(f"template {answer}", session_id)
         if reply is None:
             return f"First run: the local ArmorIQ service is not running, so no policy changed. When it is back, run /armor template {answer}."
+        self._mark_first_run()
         return reply or DONE
 
     def _ask(self) -> str | None:
