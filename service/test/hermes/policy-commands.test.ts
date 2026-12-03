@@ -177,6 +177,13 @@ describe("/armor add", () => {
     expect(handle("yes", file)).toContain("Nothing staged");
   });
 
+  test("a newline works like a space after the command word", () => {
+    const file = stateFile();
+    expect(handle("default\nallow", file)).toContain("Proposed: set default policy decision to allow");
+    expect(handle("add\ndeny terminal", file)).toContain("BLOCK policy1: terminal");
+    expect(handle("template balanced\nlockdown", file)).toContain("merge 2 bundles");
+  });
+
   test("a bare default shows how to use it", () => {
     expect(handle("default", stateFile())).toContain("Use: /armor default allow");
   });

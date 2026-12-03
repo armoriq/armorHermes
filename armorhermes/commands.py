@@ -98,17 +98,21 @@ class Commands:
         return reply or DONE
 
     def _forward(self, text: str, session_id: str | None) -> str | None:
-        try:
-            reply = self.client.request("command", {"text": text, "ids": {"session_id": session_id or ""}})
-        except Exception:
-            return None
-        if not isinstance(reply, dict):
+        reply = self._request(text, session_id)
+        if reply is None:
             return None
         error = reply.get("error")
         if isinstance(error, str) and error:
             return f"ArmorIQ: {error}"
         body = reply.get("text")
         return body if isinstance(body, str) else ""
+
+    def _request(self, text: str, session_id: str | None) -> dict | None:
+        try:
+            reply = self.client.request("command", {"text": text, "ids": {"session_id": session_id or ""}})
+        except Exception:
+            return None
+        return reply if isinstance(reply, dict) else None
 
     def _claim_first_run(self) -> bool:
         # Asks once per process; the marker, written only after an answer, stops later processes asking.
@@ -138,7 +142,8 @@ class Commands:
         reply = self._forward(f"template {answer}", session_id)
         if reply is None:
             return f"First run: the local ArmorIQ service is not running, so no policy changed. When it is back, run /armor template {answer}."
-        self._mark_first_run()
+        if not reply.startswith("ArmorIQ: "):
+            self._mark_first_run()
         return reply or DONE
 
     def _ask(self) -> str | None:

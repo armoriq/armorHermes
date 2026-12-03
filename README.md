@@ -4,7 +4,7 @@ ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-ag
 
 ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off.
 
-> **Status: in development, not for production.** Phases 0–3 are merged: the Hermes plugin core, the local ArmorIQ service that makes policy decisions, and the `/armor` policy commands. Without the service the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
+> **Status: in development, not for production.** Phases 0–3 are built: the Hermes plugin core, the local ArmorIQ service that makes policy decisions, and the `/armor` policy commands. Without the service the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
 
 ## Contents
 

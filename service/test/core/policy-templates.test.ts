@@ -57,6 +57,14 @@ describe("mergePolicies", () => {
     expect(mergedMcp.statements).toEqual([]);
   });
 
+  test("a permit with the same conditions in both bundles is kept", () => {
+    for (const name of getTemplateNames()) {
+      const policy = getTemplate(name)!.policy as { statements: unknown[] };
+      const merged = mergePolicies([policy, policy], {}, HERMES_VOCABULARY) as { statements: unknown[] };
+      expect(merged.statements.length).toBe(policy.statements.length);
+    }
+  });
+
   test("the stricter default wins", () => {
     const merged = mergePolicies([getTemplate("all-allow")!.policy, getTemplate("lockdown")!.policy], {}, HERMES_VOCABULARY) as { defaults: { decision: string } };
     expect(merged.defaults.decision).toBe("deny");
@@ -83,11 +91,12 @@ describe("mergePolicies", () => {
     expect(names(merged)).toContain("allow-read-tools-2");
   });
 
-  test("a write the other bundle holds stays held", () => {
-    const merged = mergePolicies([getTemplate("architect")!.policy, getTemplate("quality-guardian")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
-    expect(names(merged)).toContain("hold-write-outside-workspace");
-    expect(names(merged)).toContain("hold-write-github");
-    expect(names(merged)).not.toContain("allow-write-inside-workspace");
+  test("a write permit survives only where the other bundle permits it too", () => {
+    const both = mergePolicies([getTemplate("architect")!.policy, getTemplate("quality-guardian")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
+    expect(names(both)).toContain("allow-write-inside-workspace");
+    expect(names(both)).toContain("hold-write-github");
+    const held = mergePolicies([getTemplate("architect")!.policy, getTemplate("balanced")!.policy], {}, HERMES_VOCABULARY) as { statements: { id: string }[] };
+    expect(names(held)).not.toContain("allow-write-inside-workspace");
   });
 
   test("the description names the inputs, and a custom name is used", () => {

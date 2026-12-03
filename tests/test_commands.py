@@ -214,3 +214,9 @@ def test_help_in_capitals_is_still_help():
 def test_a_service_error_is_shown_not_reported_as_done():
     text = make(FakeClient({"error": "the command request is not signed by the plugin"})).handle("yes")
     assert text == "ArmorIQ: the command request is not signed by the plugin"
+
+
+def test_a_service_error_after_a_pick_does_not_use_up_the_first_run(tmp_path):
+    text = first_run(FakeClient({"error": "the command request is not signed by the plugin"}), tmp_path, picked("balanced")).handle("")
+    assert text == "ArmorIQ: the command request is not signed by the plugin"
+    assert not (tmp_path / "state" / "first-run.json").exists()

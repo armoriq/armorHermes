@@ -29,7 +29,6 @@ export interface PolicySource {
   current(): ActivePolicy;
   // Pulls the org policy. Called at session start and on a timer; never on the hook path.
   refresh(): Promise<RefreshOutcome>;
-  // The org policy seen but not applied because the local policy was changed by the user.
   // The raw org policy last pulled, for an explicit /armor sync.
   remoteSource(): { readonly policy: unknown; readonly version: number } | null;
   stop(): void;

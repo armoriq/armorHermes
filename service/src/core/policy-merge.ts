@@ -13,15 +13,19 @@ function ruleKey(statement: Statement): string {
 
 type Bundle = { readonly ir: PolicyIr; readonly compiled: CompiledPolicy };
 
-// True only when the bundle permits the tool whatever its arguments: by an
-// unconditional permit, or by an allow default that no rule turns down.
-function permitsAlways(bundle: Bundle, tool: string, tools: ToolVocabulary): boolean {
-  if (bundle.compiled.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect !== "permit") return false;
-  if (bundle.ir.defaults.decision === "allow") return true;
+// True only when the bundle permits the tool wherever the permit does: by an
+// unconditional permit, a permit with the same conditions, or an allow default
+// that no rule turns down.
+function permitsWherever(bundle: Bundle, permit: Statement, tool: string, tools: ToolVocabulary): boolean {
+  if (bundle.ir.defaults.decision === "allow" && bundle.compiled.evaluate({ sessionId: "merge" as SessionID, callId: "merge", tool, args: {} }).effect === "permit") return true;
   const target = tools.canonical(tool);
+  const wanted = JSON.stringify(permit.conditions);
   return bundle.ir.statements.some(
     ({ effect, conditions, action }) =>
-      effect === "permit" && conditions.length === 0 && action.type === "tool" && (action.eq === "*" || (action.eq !== undefined && tools.canonical(action.eq) === target) || (action.in ?? []).some((name) => tools.canonical(name) === target)),
+      effect === "permit" &&
+      (conditions.length === 0 || JSON.stringify(conditions) === wanted) &&
+      action.type === "tool" &&
+      (action.eq === "*" || (action.eq !== undefined && tools.canonical(action.eq) === target) || (action.in ?? []).some((name) => tools.canonical(name) === target)),
   );
 }
 
@@ -34,7 +38,7 @@ function narrowPermit(statement: Statement, others: readonly Bundle[], tools: To
   const { type, eq, in: list } = statement.action;
   const targets = type !== "tool" ? [] : (list ?? (eq === "*" ? [...tools.native] : eq ? [eq] : []));
   if (targets.length === 0) return others.every((other) => other.ir.defaults.decision === "allow") ? statement : null;
-  const kept = targets.filter((tool) => others.every((other) => permitsAlways(other, tool, tools)));
+  const kept = targets.filter((tool) => others.every((other) => permitsWherever(other, statement, tool, tools)));
   if (kept.length === targets.length) return statement;
   const [only] = kept;
   if (only === undefined) return null;

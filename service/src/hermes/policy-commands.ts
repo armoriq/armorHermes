@@ -80,7 +80,7 @@ const answerCommand: CommandHandler = (rest, lower, deps) => {
 };
 
 const defaultCommand: CommandHandler = (rest, lower, deps) => {
-  if (lower !== "default" && !lower.startsWith("default ")) return null;
+  if (!/^default(?:\s|$)/.test(lower)) return null;
   const decision = normalizeDefaultDecision(rest.slice(7).trim());
   if (!decision) return DEFAULT_ERROR;
   const state = loadState(deps);
@@ -106,7 +106,7 @@ const resetCommand: CommandHandler = (_rest, lower, deps) => {
 };
 
 const ruleCommand: CommandHandler = (rest, lower, deps) => {
-  if (lower === "add" || lower.startsWith("add ")) {
+  if (/^add(?:\s|$)/.test(lower)) {
     const parsed = parseAdd(rest, deps.tools);
     if ("unknown" in parsed) return `Unknown tool: ${parsed.unknown}. No policy was staged.`;
     if ("error" in parsed) return PARSE_ERROR;
@@ -152,9 +152,9 @@ const profileOrSettingsCommand: CommandHandler = (rest, _lower, deps) =>
   });
 
 const templateCommand: CommandHandler = (rest, _lower, deps) => {
-  const templateMatch = rest.match(/^template(?:\s+(.+))?$/i);
+  const templateMatch = rest.match(/^template(?:\s+([\s\S]+))?$/i);
   if (!templateMatch) return null;
-  const names = (templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean);
+  const names = [...new Set((templateMatch[1] ?? "").split(/[\s,]+/).filter(Boolean))];
   if (!names.length) return `No template specified. Available: ${getTemplateNames().join(", ")}`;
   const unknown = names.filter((name) => !getTemplate(name));
   if (unknown.length) return `Unknown template${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}\nAvailable: ${getTemplateNames().join(", ")}`;
