@@ -53,8 +53,8 @@ Built to match the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode
 | Model tools: register plan, read policy, reanchor, revoke, delegate | ✅ phase 1 (need the service) |
 | `/armor help` and `/armor status` | ✅ phase 1 |
 | Session banner, plan directive, audit and usage events | ✅ phase 1 (sent to the service) |
-| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | phase 2 |
-| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny | phase 3 |
+| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | ✅ phase 2 |
+| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny, telemetry setting, first-run picker | ✅ phase 3 |
 | Traces and usage reporting (opt-in) | phase 4 |
 | One-line installer, org lock, self-update, uninstall that keeps your login | phase 5 |
 
@@ -97,7 +97,13 @@ The phase 5 installer writes this for you with `--org`.
 |---|---|
 | `/armor help` | List the commands |
 | `/armor status` | Mode, sign-in, plan, token, policy and service state, plus known Hermes limits |
-| `/armor <policy command>` | Templates, drafts, profiles, MCP approvals (phase 3) |
+| `/armor list`, `view`, `export` | Show the local policy |
+| `/armor add`, `remove`, `default`, `template`, `reset` | Stage a policy change; `/armor yes` applies it, `/armor no` drops it |
+| `/armor draft`, `revise`, `stage` | Check a policy JSON, change it, then stage it |
+| `/armor sync`, `rebind` | Pull the workspace policy; clear this conversation's intent token |
+| `/armor mcp`, `profile`, `settings` | MCP server approvals, saved policies, telemetry opt-in |
+
+The first `/armor` or `/armor help` offers a starting template (`ctx.ask_choice`). Where no picker can ask (cron, a gateway with no person, `plugins.isolation: host`) it prints the `/armor template <name>` list instead. Set `default_template` in the plugin settings to choose which one is offered first.
 
 Command output goes to you, never to the model.
 
@@ -210,8 +216,8 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 |---|---|---|
 | 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
 | 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
-| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | in progress |
-| 3 | Full `/armor` policy commands | planned |
+| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | ✅ done |
+| 3 | Full `/armor` policy commands | ✅ done |
 | 4 | Traces, usage and cost reporting (opt-in) | planned |
 | 5 | Installer, org lock, self-update, product registration | planned |
 | 6 | Hardening: latency budget, CI on macOS and Linux, docs | planned |

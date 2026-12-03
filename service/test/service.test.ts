@@ -81,6 +81,15 @@ describe("the service, signed out", () => {
 });
 
 describe("the service, command extras", () => {
+  test("every command in /armor help is answered, and an unknown one points to help", async () => {
+    const shipped = ["list", "view", "export", "reset", "default deny", "add deny terminal", "remove r9", "template balanced", "draft", "revise draft_x tighten", "stage draft_x", "confirm", "cancel", "yes", "no", "sync", "rebind", "mcp list", "profile list", "settings"];
+    for (const text of shipped) {
+      const reply = (await ask("command", { text, ids })) as { text: string };
+      expect({ text, reply: reply.text }).not.toEqual({ text, reply: expect.stringContaining("Unknown command") });
+    }
+    expect(await ask("command", { text: "frobnicate now", ids })).toEqual({ text: "Unknown command: frobnicate. Run /armor help to see the commands." });
+  });
+
   test("/armor settings telemetry persists", async () => {
     expect(await ask("command", { text: "settings telemetry on", ids })).toEqual({ text: expect.stringContaining("Telemetry is on") });
     const end = Date.now() + 1000;

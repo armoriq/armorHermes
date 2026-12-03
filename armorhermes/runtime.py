@@ -88,7 +88,15 @@ def wire(ctx: Any, settings: Settings) -> None:
     )
     events = Events(client=client, spool_path=settings.spool_path)
     banner = Banner(client=client, posture=posture, notify=notify)
-    commands = Commands(client=client, posture=posture, version=VERSION, socket_path=str(settings.socket_path))
+    commands = Commands(
+        client=client,
+        posture=posture,
+        version=VERSION,
+        socket_path=str(settings.socket_path),
+        picker=getattr(ctx, "ask_choice", None),
+        first_run_path=str(settings.state_dir / "first-run.json"),
+        default_template=_default_template(ctx),
+    )
 
     ctx.register_hook("pre_tool_call", gate.pre_tool_call)
     ctx.register_middleware("tool_execution", gate.tool_execution)
@@ -100,6 +108,14 @@ def wire(ctx: Any, settings: Settings) -> None:
         ctx.register_tool(spec.name, TOOLSET, spec.schema, make_handler(client, spec.kind))
     ctx.register_command("armor", commands.handle, description="ArmorIQ status and policy", args_hint="<command>")
     ctx.register_system_prompt_section("armoriq", DIRECTIVE)
+
+
+def _default_template(ctx: Any) -> str:
+    try:
+        value = ctx.get_config("default_template")
+    except Exception:
+        return "all-allow"
+    return value if isinstance(value, str) and value else "all-allow"
 
 
 def _both(first: Callable[..., None], second: Callable[..., None]) -> Callable[..., None]:

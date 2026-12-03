@@ -214,7 +214,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       }
       const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY });
       if (reply !== null) return { text: reply };
-      return { text: "This ArmorHermes service answers `/armor status`; the policy commands come in a later release." };
+      return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
     },
     event: async (body) => {
       audit.onEvent(body);
