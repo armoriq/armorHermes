@@ -10,3 +10,6 @@ node_modules/
 coverage/
 .env
 .DS_Store
+
+# superpowers plan workspace (local scratch)
+.superpowers/

@@ -23,10 +23,21 @@ FIELDS = {
     "post_tool_call": ("tool_name", "args", "result", "status", "error_type", "error_message", "duration_ms"),
     "post_api_request": (
         "model", "provider", "usage", "api_duration", "finish_reason", "started_at", "ended_at", "response_model",
+        "api_call_count",
+    ),
+    "api_request_error": (
+        "model", "provider", "api_duration", "started_at", "ended_at", "status_code", "retryable", "reason",
     ),
     "post_auxiliary_call": ("aux_task", "model", "provider", "usage", "api_duration"),
-    "subagent_start": ("parent_session_id", "child_session_id", "role", "goal"),
-    "subagent_stop": ("parent_session_id", "child_session_id", "status", "summary"),
+    "pre_llm_call": ("model", "is_first_turn", "parent_session_id"),
+    "post_llm_call": ("model",),
+    "subagent_start": (
+        "parent_session_id", "child_session_id", "child_subagent_id", "parent_turn_id", "child_role", "child_goal",
+    ),
+    "subagent_stop": (
+        "parent_session_id", "child_session_id", "child_subagent_id", "parent_turn_id", "child_role", "child_status",
+        "child_summary", "duration_ms",
+    ),
     "on_session_start": ("model",),
     "on_session_open": ("reason",),
     "on_session_end": ("completed", "failed", "interrupted", "turn_exit_reason", "model"),

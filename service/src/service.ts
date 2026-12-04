@@ -14,9 +14,11 @@ import { fileLog } from "./daemon/log.ts";
 import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
+import { loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
 import { createHermesAudit } from "./hermes/audit.ts";
+import { createObserver } from "./hermes/observe.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
 import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
@@ -113,6 +115,13 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? { userId: login.userId, email: login.email } : null;
   };
   const audit = createHermesAudit({ enqueue: (row) => auditPump.enqueue(row), sessions, identity, log, now: Date.now });
+  const binding = () => {
+    const login = auth.uploadLogin();
+    return login ? loginBinding(login) : null;
+  };
+  const telemetry = () => telemetryOn(loadSettings(settingsFile(policyFile)), binding());
+  // Part 1 wires no telemetry sink; parts 4 and 5 add usage and trace sinks here.
+  const observer = createObserver({ audit, sinks: [], telemetry });
 
   const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
   let firstBundlePull: Promise<unknown> = Promise.resolve();
@@ -214,7 +223,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       sessions.clearPlan(conversationOf(body) as SessionID);
       return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
     }
-    const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
+    const reply = handlePolicyCommand(text, {
+      stateFile: policyFile,
+      tools: HERMES_VOCABULARY,
+      orgPolicyActive: () => policy.current().origin === "backend",
+      binding,
+    });
     if (reply !== null) return { text: reply };
     return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
   };
@@ -236,7 +250,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       }
     },
     event: async (body) => {
-      audit.onEvent(body);
+      observer.onEvent(body);
       return {};
     },
   };
@@ -264,7 +278,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     auditPump.kick();
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
-  const drain = () => void drainSpool(paths.spool, (event) => audit.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
+  const drain = () => void drainSpool(paths.spool, (event) => observer.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
   const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS)];
   for (const t of timers) t.unref?.();
   syncOrg();

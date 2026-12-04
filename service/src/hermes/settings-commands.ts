@@ -2,9 +2,12 @@ import { loadSettings, saveSettings, settingsFile, type Settings } from "../daem
 
 export type SettingsCommandDeps = {
   readonly stateFile: string;
+  // The login binding the user is signed in with, or null when signed out.
+  readonly binding?: () => string | null;
 };
 
 const USAGE = "Use /armor settings to see the settings, or /armor settings telemetry on|off.";
+const SIGN_IN = "Sign in first to share telemetry.";
 
 export function settingsCommand(text: string, deps: SettingsCommandDeps): string | null {
   if (!/^settings\b/i.test(text.trim())) return null;
@@ -17,11 +20,14 @@ export function settingsCommand(text: string, deps: SettingsCommandDeps): string
   if (!telemetry) return USAGE;
   const value = (telemetry[1] ?? "").toLowerCase();
   if (value !== "on" && value !== "off") return "Use /armor settings telemetry on or off.";
-  const next: Settings = { ...settings, telemetry: value === "on" };
-  saveSettings(file, next);
-  return value === "on"
-    ? "Telemetry is on: traces and usage are shared with your ArmorIQ workspace."
-    : "Telemetry is off: traces and usage stay on this device.";
+  if (value === "off") {
+    saveSettings(file, { ...settings, telemetry: false });
+    return "Telemetry is off: traces and usage stay on this device.";
+  }
+  const binding = deps.binding?.() ?? null;
+  if (!binding) return SIGN_IN;
+  saveSettings(file, { telemetry: true, binding });
+  return "Telemetry is on: traces and usage are shared with your ArmorIQ workspace.";
 }
 
 function settingsText(settings: Settings): string {

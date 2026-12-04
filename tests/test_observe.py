@@ -184,3 +184,67 @@ def test_values_under_sensitive_keys_are_redacted(tmp_path):
     for leaked in ("p4ss", '"abc"', "k1", "abcdef123456"):
         assert leaked not in text
     assert data["args"]["name"] == "ok"
+
+
+def test_subagent_fields_use_child_names(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("subagent_start")(
+        parent_session_id="parent",
+        parent_turn_id="turn-1",
+        child_session_id="child",
+        child_subagent_id="sa-0",
+        child_role="leaf",
+        child_goal="Run echo child.",
+        role="wrong",
+        goal="wrong",
+    )
+    data = events.queue.get_nowait()["data"]
+    assert data["child_role"] == "leaf" and data["child_goal"] == "Run echo child."
+    assert data["parent_turn_id"] == "turn-1" and data["child_subagent_id"] == "sa-0"
+    assert "role" not in data and "goal" not in data
+
+
+def test_llm_hooks_drop_message_text(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("pre_llm_call")(
+        session_id="s",
+        model="m",
+        is_first_turn=True,
+        parent_session_id="",
+        user_message="secret prompt",
+        conversation_history=[{"role": "user", "content": "secret"}],
+    )
+    events.hook("post_llm_call")(session_id="s", model="m", assistant_response="secret reply", user_message="again")
+    pre = events.queue.get_nowait()["data"]
+    post = events.queue.get_nowait()["data"]
+    assert pre["model"] == "m" and pre["is_first_turn"] is True
+    assert "user_message" not in pre and "conversation_history" not in pre
+    assert post["model"] == "m" and "assistant_response" not in post and "user_message" not in post
+
+
+def test_api_request_error_is_observed(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("api_request_error")(
+        session_id="s",
+        api_request_id="r1",
+        model="m",
+        provider="custom",
+        api_duration=1.5,
+        started_at=10.0,
+        ended_at=11.5,
+        status_code=429,
+        retryable=True,
+        reason="rate_limit",
+        error={"type": "RateLimit", "message": "secret detail"},
+        request={"messages": ["secret"]},
+    )
+    data = events.queue.get_nowait()["data"]
+    assert data["api_request_id"] == "r1" and data["status_code"] == 429 and data["retryable"] is True
+    assert data["reason"] == "rate_limit" and data["ended_at"] == 11.5
+    assert "error" not in data and "request" not in data
+
+
+def test_post_api_request_keeps_api_call_count(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_api_request")(session_id="s", api_request_id="r1", api_call_count=3, model="m")
+    assert events.queue.get_nowait()["data"]["api_call_count"] == 3

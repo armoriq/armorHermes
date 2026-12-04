@@ -24,8 +24,11 @@ LOG = logging.getLogger("armorhermes")
 VERSION = "0.1.0"
 DEFAULT_MANAGED_DIR = Path("/etc/hermes")
 OBSERVED_HOOKS = (
+    "pre_llm_call",
+    "post_llm_call",
     "post_tool_call",
     "post_api_request",
+    "api_request_error",
     "post_auxiliary_call",
     "subagent_start",
     "subagent_stop",

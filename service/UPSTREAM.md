@@ -8,6 +8,8 @@ Copied files are adapted to Hermes, so a local file may differ from its upstream
 bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each file that moved, with the git diff to read
 ```
 
+Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstream change was the `@armoriq/sdk-dev` → `@armoriq/sdk` package rename, which these local files already used.
+
 | Repo | Ref | Commit | Upstream | Local | Blob |
 |---|---|---|---|---|---|
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/sanitize.ts` | `src/core/sanitize.ts` | eb8662acd5f1903857802084110e4f53f90fc74d |
@@ -56,15 +58,15 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/decide.ts (combine, v2Decision, judgeLocal MCP gate)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/lock.ts` | `src/daemon/lock.ts` | 9d5859c66a24b08bbd48af1255fa185a5efacb87 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/auth.ts` | `src/daemon/auth.ts` | e438cc314c22859c3ae3c9afaa8600a030e94ea2 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/src/auth.ts` | `src/daemon/auth.ts` | 1515b7163a13d54c43db4d3bfd9c587558245cb9 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/org-mode.ts` | `src/daemon/org-mode.ts` | 27d33bb3f6f3f546f050126f5f8a994969a5b679 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/config.ts` | `src/daemon/config.ts` | fef51af99e23d6216127e4c522c4cecc024f4b36 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/reachability.ts` | `src/daemon/reachability.ts` | dfa85b3c06b9334a3bfad0a184f8d82379cb86b3 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/auth.test.ts` | `test/daemon/auth.test.ts` | 5e924ef22e85d5d94719aac7f971280d91cdcae8 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/test/auth.test.ts` | `test/daemon/auth.test.ts` | 07ecd187c3650895dd640f52fe381c4e154156c7 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/org-mode.test.ts` | `test/daemon/org-mode.test.ts` | 3e790be2f6599dc8d8158901b3ce10134a943965 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/reachability.test.ts` | `test/daemon/reachability.test.ts` | 12f8409c3cc12e2591c4bad9810fbbe08f4c05c1 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/sandbox.ts` | `test/daemon/sandbox.ts` | f990d511cd63f3714994c6b9b84bd1f64a4fccc7 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/backend.ts` | `src/intent/backend.ts` | 6c309a09913aed41037875dcfc6c1e2e9a6565dc |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/intent/src/backend.ts` | `src/intent/backend.ts` | 99d9efe451ebd71f5354f68619530996e6c11b53 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/mint-policy.ts` | `src/intent/mint-policy.ts` | 276466a55ec8640c07d91d06e7bd90082419b84e |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/types.ts` | `src/intent/types.ts (the types backend.ts uses)` | 5f2d0606837473f180d991d87e0492366f9825cd |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/test/backend.test.ts` | `test/intent/backend.test.ts` | 60e34d49ae0bf16b8458dbf684c46af892061030 |
@@ -72,7 +74,7 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/backend-audit.ts` | `src/evidence/backend-audit.ts` | 66cc2c3dd1434e6203b7efbd43ae7973d549192f |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/pumps/audit.ts` | `src/evidence/audit-pump.ts` | 011d75777baaafba9c982f285b74b50b744b099f |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 06f63edab28d229e1ed5a6731f59d7beb7a61dc3 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 2d39548aa735cd2a8e9c10fa6acd589dcd0cabb4 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/audit.test.ts` | `test/evidence/audit.test.ts (attribution test left out)` | c49f12d6618cf403e304c93ec34211b4ffa3be4d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/support.ts` | `test/evidence/support.ts` | eea17594efac4ff2438bf216e65c319c1653e407 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/hold.ts` | `src/daemon/hold.ts` | 5da11e736e6ccdeb57f6e8ad7039586e20b41530 |
