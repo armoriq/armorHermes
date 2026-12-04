@@ -74,6 +74,8 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/test/backend.test.ts` | `test/intent/backend.test.ts` | 60e34d49ae0bf16b8458dbf684c46af892061030 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/own-tools.ts` | `src/hermes/intent.ts (register, revision, revoke rules and wording)` | f57f7e2c95dcdfa3d2c8ccb301d383586378e83a |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/backend-audit.ts` | `src/evidence/backend-audit.ts` | 66cc2c3dd1434e6203b7efbd43ae7973d549192f |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/backend-usage.ts` | `src/evidence/backend-usage.ts` (no titles, runs or `reportRun`; symlink-safe reads; `sessions` always empty) | 37cd1b1081d779da233120e4a6695fa5099f58d2 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-io.test.ts` | `test/evidence/backend-usage.test.ts` (store cases from armorOpenCode's version; title/source cases left out) | 0425eb1ba2e185b55ab0beb9a44bc3701624cf3c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/pumps/audit.ts` | `src/evidence/audit-pump.ts` | 011d75777baaafba9c982f285b74b50b744b099f |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 2d39548aa735cd2a8e9c10fa6acd589dcd0cabb4 |
@@ -98,6 +100,8 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/evidence/backend-usage.ts` | phase 4: every JSON read refuses a symlink or a file not owned by this user, and every write is `0600` in a `0700` directory; `sessions` is always `[]` |
+| `src/evidence/context.ts` | phase 4: `PRODUCT` added; titles and the Antigravity agent id are not |
 | `src/core/usage.ts` | phase 4: `callKey` returns `messageId` alone when `partId` is empty, so a Hermes record keeps its exact `api_request_id` (or `turn_id:api_call_count`); `toParts`/`splitParts` carry no session titles |
 | `src/core/types.ts` | phase 4: `StepUsage` gains `costUsd` (null for a model not in the SDK price table) and `auxTask`; the usage-sync wire is unchanged |
 | `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
