@@ -103,6 +103,8 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-merge.mjs` | `src/core/policy-merge.ts` | 9e72643fc38a7e5ea22719d06d64dcb3b747884e |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-profiles.mjs` | `src/daemon/profile-file.ts` (one file, seeded templates) | 119f77d66ae7cfd8e88a7367d9913dbb4c0893e6 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/backend-client.mjs` | `src/hermes/profile-sync.ts` (profile push and pull) | 8abb683be38898cb5c853fee92849cf8383c23e6 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `scripts/build-release.ts` | `scripts/build-release.ts` (one platform-independent archive; no native binaries, no per-OS targets) | 80f51c80400c0c46b2155e5ede90158a6af811ae |
+| armoriq/armorAntigravity | dev | 8339ec3 | `.github/workflows/release.yml` | `.github/workflows/release.yml` (tag or manual dispatch only; no push trigger) | 0f49cd5b2438ba3c16d17d2f4c2e91791f429d35 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
 

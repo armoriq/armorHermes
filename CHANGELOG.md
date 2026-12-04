@@ -15,6 +15,7 @@
 - First-run template picker (`ctx.ask_choice`) with a printed fallback where no picker can ask; `/armor help` matches the shipped commands, and an unknown command points to it.
 - Desktop status-bar item (`armorhermes/desktop/plugin.js`) fed by `armorhermes/dashboard/plugin_api.py`.
 - Phase 4 observability, all behind one opt-in switch: OTel spans for turns, decisions, tools, generations and subagents with an 8 MB / 7 day spool; hourly token usage with SDK cost and turn latency; a one-time history backfill through Hermes' read-only reader; and an anonymous daily ping. The first-run picker asks the consent question, `/armor status` shows the source, and one switch (`/armor settings telemetry on|off`) gates all of it.
+- Phase 5 release build: one platform-independent `armorhermes-<version>.tar.gz` with the wrapper, the Node bundle and `release.json` (version, plugin commit, Node floor), `SHA256SUMS`, a version check across `plugin.yaml`, `service/package.json` and the CHANGELOG, and a release workflow that runs only on a `v*` tag or by hand.
 
 ### Changed
 
