@@ -4,12 +4,14 @@
 // To install what it built, point the installer at the output:
 //   ARMORHERMES_RELEASE_URL="file://$PWD/service/dist/release" bash installer/install_armorhermes.sh
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { build, BUNDLE, MIN_NODE_MAJOR, WRAPPER } from "./build.ts";
 
 const ROOT = path.resolve(import.meta.dir, "..");
+// The org lock runs under sudo; it travels in the archive so SHA256SUMS covers it too.
+const ORG_LOCK = path.resolve(ROOT, "..", "installer", "org_lock.py");
 const PLUGIN_SHA = /^[0-9a-f]{40}$/;
 
 export interface BuildReleaseOptions {
@@ -44,8 +46,10 @@ export function buildRelease(opts: BuildReleaseOptions): BuildReleaseResult {
   try {
     build(stage);
     writeFileSync(path.join(stage, "release.json"), `${JSON.stringify(releaseManifest(version, opts.pluginSha), null, 2)}\n`);
+    if (!existsSync(ORG_LOCK)) throw new Error(`installer/org_lock.py is missing from ${path.dirname(ORG_LOCK)}`);
+    copyFileSync(ORG_LOCK, path.join(stage, "org_lock.py"));
     const archive = path.join(out, `armorhermes-${version}.tar.gz`);
-    run(["tar", "-czf", archive, "-C", stage, WRAPPER, BUNDLE, "release.json"]);
+    run(["tar", "-czf", archive, "-C", stage, WRAPPER, BUNDLE, "release.json", "org_lock.py"]);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

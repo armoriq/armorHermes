@@ -205,26 +205,13 @@ fetch_release() {
   [[ "${got}" == "${want}" ]] || die "checksum mismatch for ${archive}: expected ${want}, got ${got}"
   ok "Download verified (${archive})" >&2
   mkdir -p "${WORK}/bin"
-  tar -xzf "${WORK}/${archive}" -C "${WORK}/bin" armorhermes-service armorhermes-service.js release.json \
+  tar -xzf "${WORK}/${archive}" -C "${WORK}/bin" armorhermes-service armorhermes-service.js release.json org_lock.py \
     || die "could not unpack ${archive}"
   printf '%s' "${WORK}/bin"
 }
 
 managed_dir() {
   printf '%s' "${HERMES_MANAGED_DIR:-/etc/hermes}"
-}
-
-fetch_org_lock() {
-  local sha url
-  sha="$(sed -n 's/.*"pluginSha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' "${WORK}/bin/release.json" | head -1)"
-  [[ -n "${sha}" ]] || die "release.json has no plugin commit; cannot pin org_lock.py"
-  if [[ -n "${RELEASE_URL}" ]]; then
-    url="${RELEASE_URL%/}/org_lock.py"
-  else
-    url="https://raw.githubusercontent.com/${REPO}/${sha}/installer/org_lock.py"
-  fi
-  curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 "${url}" -o "${WORK}/org_lock.py" \
-    || die "could not download org_lock.py from ${url}"
 }
 
 restore_org_lock() {
@@ -245,7 +232,6 @@ apply_org_lock() {
   command -v sudo >/dev/null 2>&1 || die "sudo is required for --org"
   py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
   file="$(managed_dir)/config.yaml"
-  fetch_org_lock
   section "Locking it on for the organisation" >&2
   sudo test -d "$(managed_dir)" && MANAGED_DIR_EXISTED=1
   if sudo test -f "${file}"; then
@@ -254,7 +240,7 @@ apply_org_lock() {
   fi
   args=(apply --managed-dir "$(managed_dir)" --user-config "${HERMES_HOME:-${HOME}/.hermes}/config.yaml")
   [[ "${ORG_TELEMETRY}" -eq 1 ]] && args+=(--telemetry)
-  if ! sudo "${py}" "${WORK}/org_lock.py" "${args[@]}"; then
+  if ! sudo "${py}" "${WORK}/bin/org_lock.py" "${args[@]}"; then
     restore_org_lock
     die "the organisation lock could not be applied"
   fi

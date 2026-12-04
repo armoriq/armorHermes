@@ -10,7 +10,6 @@ RECORD="${home}/record"; : > "${RECORD}"; export RECORD
 make_fake_tools "${fake}" "${home}"
 make_fake_sudo "${fake}"
 build_release "${release}"
-cp "${ROOT}/installer/org_lock.py" "${release}/org_lock.py"
 start_daemon "${home}" "${release}"
 
 run_installer "${home}" "${fake}" "${release}" --skip-login >/dev/null 2>&1 || fail "the install failed"

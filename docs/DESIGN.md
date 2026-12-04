@@ -242,7 +242,7 @@ Block for `terminal`, `process_manage`, `execute_code`, `write_file`, `patch` an
 
 Use a real lexer: port armorClaude `shell-guard.mjs` (redirects, `rm`, `mv`, `cp`, `sed -i`, `dd of=`, `tee`, `cd` tracking, `sudo`/`env`/`xargs` wrappers) plus Antigravity `guard.ts` cases (interpreters, `find -exec`, `tar`). The guard runs in the daemon; the Python prefilter covers the case where the daemon is down. Files are written owner-only and atomically. Secrets are redacted from audit rows.
 
-**Org lock (managed scope).** `install_armorhermes.sh --org` writes a root-owned `/etc/hermes/config.yaml` that pins `plugins.enabled` (lists replace, so include every plugin the user needs), `plugins.disabled: []`, `approvals.mode: manual`, a non-Codex `openai_runtime`, and `plugins.entries.armorhermes.settings`. Verify in phase 0 that `plugins.enabled` can be pinned there.
+**Org lock (managed scope).** `install_armorhermes.sh --org` writes a root-owned `/etc/hermes/config.yaml` that pins `plugins.enabled` (lists replace, so include every plugin the user needs), `plugins.disabled: []`, `approvals.mode: manual`, `model.openai_runtime: auto` (Hermes' own runtime; the Codex app-server's tool calls are invisible), and optionally `plugins.entries.armorhermes.settings`. F5 confirms both lists are needed: a pinned enabled list alone still lets `hermes plugins disable` unload the plugin. `installer/org_lock.py` merges, writes atomically and refuses a malformed file.
 
 ### 6.5 UX surfaces
 
@@ -285,7 +285,7 @@ One build, same behavior from the catalog and from our installer. This meets cat
 How a user opts in:
 - One question in the first-run picker, after the policy template: "Share traces, token usage, past session totals and an anonymous daily ping with ArmorIQ? You can change this with /armor settings telemetry on|off." (`ctx.ask_choice`, Yes/No). Under cron and gateway runs with no person, the answer is "no change", and the question is not asked again once the first-run marker exists.
 - Change it later with `/armor settings telemetry on|off`. The choice is stored per login in `~/.armoriq/armorhermes/settings.json` with the login binding, so a new account starts with telemetry off. `/armor status` shows `Telemetry: on (you)` or `off`.
-- Org admins will turn it on for everyone with `plugins.entries.armorhermes.settings.telemetry: true` in the root-owned managed config (phase 5). That counts as the org's opt-in, and `/armor status` will show who set it.
+- Org admins turn it on for everyone with `plugins.entries.armorhermes.settings.telemetry: true` in the root-owned managed config (`installer/org_lock.py --telemetry`). That counts as the org's opt-in, and `/armor status` shows `Telemetry: on (org)`; `/armor settings telemetry off` is refused. A later managed change to false withdraws it through the same path as the user's own switch.
 
 This differs from armorClaude, armorCodex and armorOpenCode, which turn traces and usage sync on by default when signed in. Do not port their defaults.
 
@@ -293,12 +293,12 @@ This differs from armorClaude, armorCodex and armorOpenCode, which turn traces a
 
 | Feature | ArmorHermes implementation |
 |---|---|
-| curl one-liner + dev channel (staging) | `install_armorhermes.sh` and `--dev`, hosted on armorIQ-landing like the others |
-| Prerequisite checks | Hermes ≥ 0.23.5, Node 22+, Python version of the Hermes venv |
-| Steps | Install the daemon release (SHA256SUMS verified) → service (launchd/systemd) → `hermes plugins install armoriq/armorHermes --ref <sha>` → enable → `armoriq login --product armorhermes` → post-install verify (`hermes plugins doctor`, a test decision through the socket) |
-| Re-run updates; self-update with opt-out env var | Daemon checks releases every 6 h, stages, and swaps both halves. Hermes does not upgrade pip plugins, and a running session keeps imported code, so the swap applies to the next session; notice via `post_message` |
-| `--uninstall` keeps the login; `--purge` removes data | Disable + remove plugin, stop service, keep `~/.armoriq/credentials.json` |
-| `--org` managed-scope lock | §6.4 |
+| curl one-liner + dev channel (staging) | `install_armorhermes.sh` and `_dev` (hosted at the first public release). Thin shell: prerequisites, download, `SHA256SUMS`, unpack, then `armorhermes-service install`. |
+| Prerequisite checks | Hermes ≥ 0.23.5, Node 22+, and the Hermes venv Python 3.11+. All three before the download. |
+| Steps | Verify and unpack the release → `armorhermes-service install --from` copies the three files to `~/.armoriq/armorhermes/bin`, writes `config.json`, starts the launchd agent or systemd unit, pins `hermes plugins install armoriq/armorHermes/armorhermes --enable --ref <sha>`, runs `hermes plugins doctor --ci` and one signed socket decision, then signs in (login last, so a failed check leaves no login). Any failure restores the previous files, service and pin, or leaves nothing. |
+| Re-run updates; self-update with opt-out env var | Re-running upgrades in place and keeps the login. Every 6 h the service checks `latest` / `dev-latest`, verifies, swaps its bundle (bundle first, wrapper last) and exits 75; launchd/systemd restart it. `ARMORHERMES_NO_AUTO_UPDATE=1` opts out. The plugin pin moves only for an installer install (`.install-metadata.json`); a catalog install gets a notice. The next banner names the update once. |
+| `--uninstall` keeps the login; `--purge` removes data | Stop and remove the unit, `hermes plugins remove armorhermes`, delete `bin/`; keep `~/.armoriq/credentials.json` and the product data. `--purge` deletes `~/.armoriq/armorhermes`; `--logout` removes the ArmorHermes profile. Under an org lock it refuses and names the admin. |
+| `--org` managed-scope lock | §6.4. `installer/org_lock.py` (Hermes venv Python under sudo) merges both plugin lists, `approvals.mode: manual`, `model.openai_runtime: auto` and optional org telemetry; atomic `0644`, malformed files refused. |
 
 ### 6.8 Performance
 
@@ -346,13 +346,11 @@ The map lives in `service/src/hermes/tools.ts`. armorGemini's CHANGELOG 0.3.2 no
 
 - Ship README, CHANGELOG, QUICKSTART, POLICY_GUIDE, SECURITY, DATA_RETENTION and `HERMES_HARNESS_LIMITATIONS.md` (§7).
 - Register slug `armorhermes` everywhere listed in `armorAntigravity/docs/PRD.md` §8:
-  - conmap-auto `PRODUCT_SLUGS`, `TOOL_PRODUCTS`, `PLUGIN_RELEASES` (stable + dev);
-  - SDK;
-  - console enumerations;
-  - platform-proto `ProductSlugSchema`;
-  - admin;
-  - landing installer and privacy policy;
-  - armoriq-docs.
+  - conmap-auto `PRODUCT_SLUGS`, `TOOL_PRODUCTS`, `PLUGIN_RELEASES` (stable + dev) — the first two ship in phase 5; `PLUGIN_RELEASES` lands with the first release after phase 6;
+  - SDK, console enumerations, platform-proto `ProductSlugSchema` — with the first release;
+  - admin (product type, routes, nav) — phase 5;
+  - landing installer and privacy policy, armoriq-docs, console install command and update modal — with the first release.
+- Phase 5 also updates armoriq-tools: the docs "supported producers" table, the analytics upload banner scope and the `tokenstat` harness map.
 
 ### 6.12 Not ported (deliberately)
 

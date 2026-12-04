@@ -18,12 +18,12 @@ function tar(args: string[], cwd: string): string {
 }
 
 describe("buildRelease", () => {
-  test("archive holds exactly the wrapper, the bundle and release.json", () => {
+  test("archive holds exactly the wrapper, the bundle, release.json and the org lock", () => {
     const out = tempDir();
     try {
       const built = buildRelease({ out, version: "1.2.3", pluginSha: SHA });
       const entries = tar(["-tzf", path.basename(built.archive)], out).trim().split("\n").sort();
-      expect(entries).toEqual(["armorhermes-service", "armorhermes-service.js", "release.json"]);
+      expect(entries).toEqual(["armorhermes-service", "armorhermes-service.js", "org_lock.py", "release.json"]);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

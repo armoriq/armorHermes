@@ -14,7 +14,6 @@ if ! "${home}/hermes-agent/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; th
   exit 0
 fi
 build_release "${release}"
-cp "${ROOT}/installer/org_lock.py" "${release}/org_lock.py"
 mkdir -p "${home}/.hermes"
 printf 'plugins:\n  enabled:\n    - other-plugin\n' > "${home}/.hermes/config.yaml"
 start_daemon "${home}" "${release}"
