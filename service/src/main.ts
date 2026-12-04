@@ -1,5 +1,20 @@
 import { AlreadyRunning } from "./daemon/server.ts";
+import { realRun, runCli } from "./cli/main.ts";
 import { startService } from "./service.ts";
+
+const args = process.argv.slice(2);
+if (args.length > 0) {
+  process.exit(
+    await runCli(args, {
+      env: process.env,
+      platform: process.platform,
+      run: realRun,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+      uid: process.getuid?.() ?? 0,
+    }),
+  );
+}
 
 try {
   process.on("unhandledRejection", (reason) => process.stderr.write(`armorhermes-service: unhandled rejection: ${String(reason)}\n`));

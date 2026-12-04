@@ -1,0 +1,76 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { runCli, type CliDeps } from "../../src/cli/main.ts";
+
+function deps(home = mkdtempSync(path.join(tmpdir(), "armorhermes-cli-"))): { deps: CliDeps; out: string[]; err: string[]; home: string } {
+  const out: string[] = [];
+  const err: string[] = [];
+  return {
+    home,
+    out,
+    err,
+    deps: {
+      env: { HOME: home },
+      platform: "darwin",
+      run: () => ({ code: 0, output: "" }),
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+      uid: 501,
+    },
+  };
+}
+
+describe("the service CLI", () => {
+  test("version prints the package version", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["version"], d.deps)).toBe(0);
+      expect(d.out).toEqual(["0.1.0"]);
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("help lists the commands", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["help"], d.deps)).toBe(0);
+      expect(d.out.join("\n")).toContain("armorhermes-service service install|uninstall|status");
+      expect(d.out.join("\n")).toContain("armorhermes-service check");
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("an unknown command fails with the usage text", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["wat"], d.deps)).toBe(2);
+      expect(d.err.join("\n")).toContain("unknown command: wat");
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("service with no action fails with the usage text", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["service"], d.deps)).toBe(2);
+      expect(d.err.join("\n")).toContain("service install|uninstall|status");
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("service status reports a unit that was never installed", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["service", "status"], d.deps)).toBe(0);
+      expect(d.out).toEqual(["missing"]);
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+});

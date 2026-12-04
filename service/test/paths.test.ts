@@ -5,6 +5,7 @@ describe("resolvePaths", () => {
   test("puts every file the plugin reads under ~/.armoriq/armorhermes", () => {
     const p = resolvePaths({ HOME: "/home/dev" });
     expect(p).toEqual({
+      home: "/home/dev",
       stateDir: "/home/dev/.armoriq/armorhermes",
       socket: "/home/dev/.armoriq/armorhermes/daemon.sock",
       key: "/home/dev/.armoriq/armorhermes/daemon.key",
@@ -13,6 +14,8 @@ describe("resolvePaths", () => {
       spool: "/home/dev/.armoriq/armorhermes/spool/events.jsonl",
       lock: "/home/dev/.armoriq/armorhermes/daemon.lock",
       mcpStatus: "/home/dev/.armoriq/armorhermes/mcp-status.json",
+      binDir: "/home/dev/.armoriq/armorhermes/bin",
+      logsDir: "/home/dev/.armoriq/armorhermes/logs",
     });
   });
 
