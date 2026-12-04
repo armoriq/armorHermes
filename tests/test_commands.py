@@ -1,5 +1,5 @@
 from armorhermes.client import DaemonUnavailable
-from armorhermes.commands import Commands
+from armorhermes.commands import TELEMETRY_QUESTION, Commands
 
 
 class FakeClient:
@@ -102,9 +102,9 @@ def test_first_help_asks_for_a_template_once_and_stages_it(tmp_path):
     text = commands.handle("")
     assert "Proposed: apply template balanced" in text
     assert client.calls == [("command", {"text": "template balanced", "ids": {"session_id": ""}})]
-    assert len(asked) == 1
+    assert len(asked) == 2
     assert commands.handle("help").startswith("ArmorIQ commands")
-    assert len(asked) == 1
+    assert len(asked) == 2
     assert (tmp_path / "state" / "first-run.json").exists()
 
 
@@ -176,9 +176,9 @@ def test_help_names_the_shipped_command_forms():
 def test_an_unanswered_picker_asks_again_in_the_next_process(tmp_path):
     first_run(FakeClient({"text": "ok"}), tmp_path, picked(None)).handle("")
     assert not (tmp_path / "state" / "first-run.json").exists()
-    asked = []
-    first_run(FakeClient({"text": "ok"}), tmp_path, picked("keep", asked)).handle("")
-    assert len(asked) == 1
+    ask, asked = answers("keep", "no")
+    first_run(FakeClient({"text": "ok"}), tmp_path, ask).handle("")
+    assert len(asked) == 2
     assert (tmp_path / "state" / "first-run.json").exists()
 
 
@@ -220,3 +220,83 @@ def test_a_service_error_after_a_pick_does_not_use_up_the_first_run(tmp_path):
     text = first_run(FakeClient({"error": "the command request is not signed by the plugin"}), tmp_path, picked("balanced")).handle("")
     assert text == "ArmorIQ: the command request is not signed by the plugin"
     assert not (tmp_path / "state" / "first-run.json").exists()
+
+
+def answers(*values):
+    seen = []
+
+    def pick(question, choices):
+        seen.append((question, choices))
+        value = values[len(seen) - 1] if len(seen) <= len(values) else None
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    return pick, seen
+
+
+def test_first_run_yes_turns_telemetry_on(tmp_path):
+    pick, seen = answers("balanced", "yes")
+    client = FakeClient({"text": "Proposed"})
+    first_run(client, tmp_path, pick).handle("")
+    assert [call[1]["text"] for call in client.calls] == ["template balanced", "settings telemetry on"]
+    assert [q for q, _ in seen] == ["Choose a starting ArmorIQ policy", TELEMETRY_QUESTION]
+    assert [c["value"] for c in seen[1][1]] == ["yes", "no"]
+
+
+def test_first_run_no_or_none_sends_nothing(tmp_path):
+    for answer in ("no", None, RuntimeError("no person")):
+        directory = tmp_path / type(answer).__name__
+        pick, seen = answers("keep", answer)
+        client = FakeClient({"text": "ok"})
+        first_run(client, directory, pick).handle("")
+        assert len(seen) == 2
+        assert client.calls == []
+
+
+def test_the_telemetry_question_is_asked_once(tmp_path):
+    pick, seen = answers("keep", "yes")
+    commands = first_run(FakeClient({"text": "ok"}), tmp_path, pick)
+    commands.handle("")
+    commands.handle("help")
+    assert len(seen) == 2
+    assert (tmp_path / "state" / "first-run.json").exists()
+
+
+def test_a_marked_install_never_asks_again(tmp_path):
+    first_run(FakeClient({"text": "ok"}), tmp_path, *answers("keep", "no")[:1]).handle("")
+    pick, seen = answers("keep", "yes")
+    first_run(FakeClient({"text": "ok"}), tmp_path, pick).handle("help")
+    assert seen == []
+
+
+def test_an_invalid_template_does_not_ask_about_telemetry(tmp_path):
+    pick, seen = answers("not-a-template", "yes")
+    client = FakeClient({"text": "ok"})
+    first_run(client, tmp_path, pick).handle("")
+    assert len(seen) == 1
+    assert client.calls == []
+
+
+def test_a_refused_telemetry_answer_is_shown_and_not_hidden(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient({"text": "Sign in first to share telemetry."})
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "Sign in first to share telemetry." in text
+    assert "Run /armor settings telemetry on after you sign in." in text
+    assert (tmp_path / "state" / "first-run.json").exists()
+
+
+def test_a_missed_telemetry_request_says_how_to_retry(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient(error=DaemonUnavailable("down"))
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "telemetry was not changed" in text
+    assert "/armor settings telemetry on" in text
+
+
+def test_a_successful_telemetry_answer_is_not_repeated(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient({"text": "Telemetry is on: traces and usage are shared with your ArmorIQ workspace."})
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "Telemetry is on" not in text

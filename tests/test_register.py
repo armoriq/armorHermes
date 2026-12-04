@@ -414,3 +414,21 @@ def test_the_manifest_offers_every_template_as_the_default():
         choices.append(line[8:].strip())
     assert "  default_template:" in lines
     assert set(choices) == set(TEMPLATE_NAMES)
+
+
+def test_the_banner_gets_a_home_getter_that_returns_the_hermes_home(env, monkeypatch):
+    from armorhermes import runtime
+
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    seen = {}
+
+    class Spy(runtime.Banner):
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(runtime, "Banner", Spy)
+    armorhermes.register(FakeCtx())
+    assert callable(seen["home"])
+    assert isinstance(seen["home"](), Path)

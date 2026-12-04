@@ -131,6 +131,11 @@ export type StepUsage = {
   repo: string;
   entry: TokenUsageEntry;
   reasoningTokens: number;
+  // Hermes adaptation: cost is not part of the usage-sync wire; it rides on the step for
+  // generation spans and history backfill. Null when the model is not in the SDK price table.
+  costUsd: number | null;
+  // Set for post_auxiliary_call, so an auxiliary task stays identifiable.
+  auxTask?: string;
 };
 
 export type TurnEvent =

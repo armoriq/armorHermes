@@ -15,3 +15,5 @@ export interface EvidenceDeps {
   readonly uploads: Uploads;
   readonly log: Log;
 }
+
+export { PRODUCT } from "../daemon/auth.ts";

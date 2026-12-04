@@ -30,10 +30,17 @@ A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 wi
 | `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
 | `trust_delegate` | Model calls `armoriq_trust_delegate` (also gated by `decide` first) | `args` (`delegatePublicKey`, `subtreePath`, `validitySeconds`), `ids` | `ok`, `text` |
 | `command` | The user runs `/armor <text>` (not `help`), or picks a template in the first-run picker (`template <name>`) | `text` (as typed, spacing kept), `ids` (`session_id`), `auth` | `text` (shown to the user only; empty is allowed and shown as "done") |
-| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner) |
-| `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted) | ignored |
+| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner), `backfill` (optional `true`), `backfillToken` (required with `backfill`) |
+| `backfill` | The plugin answers a banner that carried `backfill: true` | `sessions` (at most 500 rows: `id`, `started_at` and `last_active` in epoch seconds, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `cost_usd`), `ids` (sent empty), `token` (the `backfillToken` from the banner), `final` (`false` on every batch but the last; missing counts as `true`) | `accepted` (number of valid rows taken) |
+| `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted), `at` (epoch seconds when the hook fired) | ignored |
 
 `ok: false` makes the tool return `{"error": text}` to the model. A reply with no `text` counts as the daemon being unavailable for tools.
+
+## History backfill
+
+The service answers a `banner` with `backfill: true` and a `backfillToken` only when telemetry is on for the current login, that login matches the consent binding, and `~/.armoriq/armorhermes/backfill.json` has no entry for it. The token belongs to that login; a login switch makes it invalid, and it expires after 10 minutes. The plugin reads up to 5,000 session totals, child sessions included, through Hermes' read-only reader for the profile that asked (`get_hermes_home()`, not the default profile). It sends them newest first in batches of 500 with the same token; the last batch has `final: true`. A session active since consent (`last_active` at or after the consent time) is skipped, because live usage sync already counts it. The service writes the marker only after the usage pump has saved the final batch, and answers `accepted: 0` for a missing or wrong token, a login that already has a marker, more than 500 rows, no usable rows, a save that failed, or when telemetry is off. An empty history sends one batch with `sessions: []` and `final: true`, which writes the marker. A failed read sends nothing, so the next session start tries again. The plugin stops at the first refused batch; the next banner offers the token again, and rows sent twice count once (they keep the same key). The reader is Hermes' `hermes_state`, which Hermes 0.27 removes; there the backfill is skipped with one warning.
+
+`backfill` and `event` are not signed (only `command` is). The socket is owner-only, so only a process of the same user can send them, and that process can already read `daemon.key`. The token stops a replay from another banner, not a local process; ids and models are capped (ids over 200 characters are hashed, models cut at 128).
 
 ## `decide`
 
@@ -72,12 +79,20 @@ The plugin caches one decision per `(session_id, tool_call_id, tool, args, cwd)`
 | Event | Fields |
 |---|---|
 | `post_tool_call` | `tool_name`, `args`, `result`, `status`, `error_type`, `error_message`, `duration_ms` |
-| `post_api_request` | `model`, `provider`, `usage`, `api_duration`, `finish_reason`, `started_at`, `ended_at`, `response_model` |
-| `post_auxiliary_call` | `aux_task`, `model`, `provider`, `usage`, `api_duration` |
-| `subagent_start` / `subagent_stop` | `parent_session_id`, `child_session_id`, `role`, `goal` / `status`, `summary` |
+| `post_api_request` | `model`, `provider`, `usage`, `api_duration`, `finish_reason`, `started_at`, `ended_at`, `response_model`, `api_call_count` |
+| `api_request_error` | `model`, `provider`, `api_duration`, `started_at`, `ended_at`, `status_code`, `retryable`, `reason` |
+| `post_auxiliary_call` | `aux_task`, `model`, `provider`, `usage`, `api_duration`, `api_call_count`, `ended_at` |
+| `pre_llm_call` | `model`, `is_first_turn`, `parent_session_id` |
+| `post_llm_call` | `model` |
+| `subagent_start` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role` |
+| `subagent_stop` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role`, `child_status`, `duration_ms` |
 | `on_session_*` | `model`, `reason`, `completed`, `failed`, `interrupted`, `turn_exit_reason` |
 
-Strings are capped at 8000 characters and common secret shapes (`sk-…`, `ak_live_…`, GitHub and Slack tokens, AWS keys, bearer tokens) are replaced with `[redacted]`. Events the daemon does not accept are appended to `~/.armoriq/armorhermes/spool/events.jsonl` (owner-only, no symlinks, 5 MiB cap); the daemon drains it. At process exit, queued events go to the spool.
+The subagent goal and summary are prompt and reply text, so they are not observed.
+
+`pre_api_request` is not observed: its payload can hold the whole request. A generation span is built from `post_api_request` or `api_request_error`, which carry `started_at` and `ended_at`. Prompt and reply text (`user_message`, `assistant_response`, `conversation_history`) is never on the list.
+
+Strings are capped at 8000 characters and common secret shapes (`sk-…`, `ak_live_…`, GitHub and Slack tokens, AWS keys, bearer tokens) are replaced with `[redacted]`. Events the daemon does not accept are appended to `~/.armoriq/armorhermes/spool/events.jsonl` (owner-only, no symlinks, 5 MiB cap); the daemon drains it. A spooled line keeps the `at` of the event. Telemetry never exports a spooled line from before the consent time; audit still reads it. At process exit, queued events go to the spool.
 
 ## When the daemon does not answer
 

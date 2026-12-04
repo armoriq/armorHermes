@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
@@ -7,16 +8,25 @@ import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
 import type { Log, SessionID } from "./core/types.ts";
-import { createAuth, loginBinding } from "./daemon/auth.ts";
+import { createAuth, loginBinding, resolveBackend } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
 import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
+import { createConsent, loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
+import { deleteTelemetryFiles } from "./hermes/settings-commands.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
-import { createHermesAudit } from "./hermes/audit.ts";
+import { createTracePump } from "./evidence/trace-pump.ts";
+import { createUsagePump } from "./evidence/usage-pump.ts";
+import { coreDecision, createHermesAudit } from "./hermes/audit.ts";
+import { backfillNeeded, backfillRequest } from "./hermes/backfill.ts";
+import { createObserver, type EventSink } from "./hermes/observe.ts";
+import { toTraceEvents } from "./hermes/trace-events.ts";
+import { toStepUsage } from "./hermes/usage-events.ts";
+import { validAt } from "./core/usage.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
 import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
@@ -31,18 +41,28 @@ import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
 import { AGENT_ID } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
+import { runPing } from "./reach/ping.ts";
 
 const ORG_MODE_WAIT_MS = 3_000;
 const DECIDE_BUDGET_MS = 9_500;
 const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeout]: the ArmorIQ check did not finish in time; try again." };
 const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
+const DAY_MS = 24 * 3600_000;
+const CONSENT_EVERY_MS = 5_000;
+const PING_RETRY_MS = 10 * 60_000;
+const WITHDRAW_WAIT_MS = 3_000;
 const OWN_MCP_SERVER = "armoriq";
 
 export interface ServiceOptions {
   readonly env: Env;
   readonly log?: Log;
   readonly fetch?: Fetch;
+  // Test seams for the anonymous daily ping.
+  readonly ping?: typeof runPing;
+  readonly pingFirstMs?: number;
+  readonly pingRetryMs?: number;
+  readonly consentEveryMs?: number;
 }
 
 export interface RunningService {
@@ -71,6 +91,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   };
   const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
   const policyFile = path.join(paths.stateDir, "policy.json");
+  const backfillFile = path.join(paths.stateDir, "backfill.json");
   const policy = createPolicySource({
     path: policyFile,
     compile: (raw) => compilePolicy(raw, HERMES_VOCABULARY),
@@ -113,6 +134,60 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? { userId: login.userId, email: login.email } : null;
   };
   const audit = createHermesAudit({ enqueue: (row) => auditPump.enqueue(row), sessions, identity, log, now: Date.now });
+  const binding = () => {
+    const login = auth.uploadLogin();
+    return login ? loginBinding(login) : null;
+  };
+  const consent = createConsent(settingsFile(policyFile), binding);
+  const telemetry = () => consent.current();
+  // One pending backfill token per login. A banner repeats it until the rows are accepted or it expires.
+  let pendingBackfill: { token: string; binding: string; expiresAt: number } | null = null;
+  const backfillTokenFor = (who: string) => {
+    const now = Date.now();
+    if (pendingBackfill && pendingBackfill.binding === who && pendingBackfill.expiresAt > now) return pendingBackfill.token;
+    pendingBackfill = { token: randomBytes(16).toString("hex"), binding: who, expiresAt: now + 10 * 60_000 };
+    return pendingBackfill.token;
+  };
+  const pendingBackfillToken = () => {
+    const who = binding();
+    return who && pendingBackfill && pendingBackfill.binding === who && pendingBackfill.expiresAt > Date.now() ? pendingBackfill.token : null;
+  };
+  const usagePump = createUsagePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
+  const tracePump = createTracePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
+  const conversationOfSession = (session: string) => sessions.conversationOf(session);
+  // Usage and turn latency are the first telemetry sink; spans are the second.
+  const usageSink: EventSink = (event) => {
+    const step = toStepUsage(event, conversationOfSession);
+    if (step) usagePump.record(step);
+    const data = isRecord(event.data) ? event.data : {};
+    const session = typeof data.session_id === "string" ? data.session_id : "";
+    const turn = typeof data.turn_id === "string" ? data.turn_id : "";
+    if (!session || !turn) return;
+    // When the hook fired: a replayed spool must not turn a long turn into a 0 ms one.
+    const happened = typeof event.at === "number" ? Math.round(event.at * 1000) : Number.NaN;
+    const at = validAt(happened) ? happened : Date.now();
+    if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, at);
+    if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, at);
+  };
+  // Consent was withdrawn: drop what the pumps hold, wait for writes in flight, then delete the
+  // files again, so nothing captured before the withdrawal is written or sent later.
+  const withdraw = async () => {
+    // Bounded so the command answers inside the socket deadline. A write that lands after the
+    // bound is never sent: "telemetry on" from off deletes these folders before it starts.
+    await withinMs(Promise.all([usagePump.withdraw(), tracePump.withdraw()]), WITHDRAW_WAIT_MS);
+    deleteTelemetryFiles(paths.stateDir, log);
+  };
+  // Every consent read goes through here (commands and the timer for hand edits), so any path
+  // that turns consent off also withdraws.
+  const refreshConsent = async () => {
+    const was = consent.current();
+    consent.refresh();
+    if (was && !consent.current()) await withdraw();
+  };
+  const traceSink: EventSink = (event) => {
+    for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
+  };
+  const observer = createObserver({ audit, sinks: [usageSink, traceSink], telemetry, telemetrySince: () => consent.since() });
 
   const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
   let firstBundlePull: Promise<unknown> = Promise.resolve();
@@ -144,7 +219,24 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     userEmail: () => auth.uploadLogin()?.email || undefined,
     log,
     now: Date.now,
-    onDecision: (record) => audit.onDecision(record),
+    onDecision: (record) => {
+      audit.onDecision(record);
+      if (!telemetry()) return;
+      const session = record.ids.session_id || record.ids.conversation_id;
+      if (!session) return;
+      tracePump.record({
+        kind: "decision",
+        call: {
+          sessionId: conversationOfSession(session),
+          callId: record.ids.tool_call_id,
+          tool: record.tool,
+          args: record.args,
+          mcpServer: HERMES_VOCABULARY.mcpServerCandidates(record.tool)[0] || null,
+        },
+        decision: coreDecision(record.decision),
+        at: record.at,
+      });
+    },
     onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
     resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
   });
@@ -166,6 +258,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       v2: { active: agent?.policies.filter((p) => p.status === "active").length ?? 0, shadow: agent?.policies.filter((p) => p.status === "shadow").length ?? 0 },
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
+      telemetry: telemetry(),
     };
   };
   const conversationOf = (body: Readonly<Record<string, unknown>>) => {
@@ -214,7 +307,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       sessions.clearPlan(conversationOf(body) as SessionID);
       return { text: "Intent token cleared for this conversation. Register the plan again with `armoriq_register_intent_plan` before making changes." };
     }
-    const reply = handlePolicyCommand(text, { stateFile: policyFile, tools: HERMES_VOCABULARY, orgPolicyActive: () => policy.current().origin === "backend" });
+    const reply = handlePolicyCommand(text, {
+      stateFile: policyFile,
+      tools: HERMES_VOCABULARY,
+      orgPolicyActive: () => policy.current().origin === "backend",
+      binding,
+    });
     if (reply !== null) return { text: reply };
     return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
   };
@@ -226,19 +324,45 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
     },
     ...intent,
-    banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
+    banner: async (body) => {
+      const text = bannerText(view(conversationOf(body)));
+      const who = binding();
+      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who)
+        ? { text, backfill: true, backfillToken: backfillTokenFor(who) }
+        : { text };
+    },
     command: async (body) => {
       try {
-        return await runCommand(body);
+        try {
+          return await runCommand(body);
+        } finally {
+          // Any command may change consent ("settings ..." or "policy settings ..."), so read it again.
+          await refreshConsent();
+          usagePump.kick();
+          tracePump.kick();
+        }
       } catch (error) {
         log.error("command failed", { error: String(error) });
         return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
       }
     },
     event: async (body) => {
-      audit.onEvent(body);
+      observer.onEvent(body);
       return {};
     },
+    backfill: async (body) =>
+      backfillRequest(body, {
+        telemetry,
+        binding,
+        file: backfillFile,
+        token: pendingBackfillToken,
+        consumeToken: () => void (pendingBackfill = null),
+        since: () => {
+          const since = consent.since();
+          return since === null ? null : Date.parse(since);
+        },
+        backfill: (steps) => usagePump.backfill(steps),
+      }),
   };
 
   const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));
@@ -262,14 +386,43 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     publish();
     syncOrg();
     auditPump.kick();
+    usagePump.kick();
+    tracePump.kick();
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
-  const drain = () => void drainSpool(paths.spool, (event) => audit.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
-  const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS)];
+  const drain = () => void drainSpool(paths.spool, (event) => observer.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
+  const timers = [
+    setInterval(drain, SPOOL_EVERY_MS),
+    setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS),
+    // A hand edit or delete of settings.json takes effect within this period, without a restart.
+    setInterval(() => void refreshConsent().catch(() => undefined), options.consentEveryMs ?? CONSENT_EVERY_MS),
+  ];
   for (const t of timers) t.unref?.();
   syncOrg();
   drain();
   auditPump.start();
+  usagePump.start();
+  tracePump.start();
+  // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
+  // A failed send is tried once more after PING_RETRY_MS, not only at the next daily tick.
+  let pingRetry: ReturnType<typeof setTimeout> | undefined;
+  const sendPing = () =>
+    (options.ping ?? runPing)(
+      { backend: resolveBackend(env, config.backendUrl), pluginVersion: pkg.version, telemetry, signedIn: () => auth.uploadLogin() !== null },
+      { env, ...(options.fetch ? { fetch: options.fetch } : {}) },
+    ).catch(() => "failed" as const);
+  let pingStopped = false;
+  const ping = (retry = true) =>
+    void sendPing().then((result) => {
+      if (result !== "failed" || !retry || pingStopped || !telemetry()) return;
+      clearTimeout(pingRetry);
+      pingRetry = setTimeout(() => ping(false), options.pingRetryMs ?? PING_RETRY_MS);
+      pingRetry.unref?.();
+    });
+  const pingFirst = setTimeout(() => ping(), options.pingFirstMs ?? 30_000);
+  pingFirst.unref?.();
+  const pingDaily = setInterval(() => ping(), DAY_MS);
+  pingDaily.unref?.();
 
   let stopping: Promise<void> | null = null;
   return {
@@ -277,10 +430,16 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     stop: () =>
       (stopping ??= (async () => {
         for (const t of timers) clearInterval(t);
+        pingStopped = true;
+        clearTimeout(pingFirst);
+        clearTimeout(pingRetry);
+        clearInterval(pingDaily);
         unsubscribe();
         stopOrgMode();
         await server.stop();
         await auditPump.stop();
+        await usagePump.stop();
+        await tracePump.stop();
         policy.stop();
         bundle.stop();
         auth.stop();

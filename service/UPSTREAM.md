@@ -8,6 +8,8 @@ Copied files are adapted to Hermes, so a local file may differ from its upstream
 bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each file that moved, with the git diff to read
 ```
 
+Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstream change was the `@armoriq/sdk-dev` → `@armoriq/sdk` package rename, which these local files already used.
+
 | Repo | Ref | Commit | Upstream | Local | Blob |
 |---|---|---|---|---|---|
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/sanitize.ts` | `src/core/sanitize.ts` | eb8662acd5f1903857802084110e4f53f90fc74d |
@@ -31,6 +33,8 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/decide-vocabulary.test.ts` | `test/core/decide-vocabulary.test.ts` | 0e6ec1077e76f1a6bcf67a5d3c9c3d2e49c45373 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit.test.ts` | `test/core/audit.test.ts` | 7703eabfd7d85368d202f727d29182f6846ec7ff |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit-product.test.ts` | `test/core/audit-product.test.ts` | 29a93b504a047cc42871556fbfae69cb79b7a088 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/core/src/usage.ts` | `src/core/usage.ts` (callKey keeps a Hermes api_request_id; titles and usageCallRecords left out) | 87baaf9e0587e412e66fd57ede91299c37d8325c |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/core/test/usage.test.ts` | `test/core/usage.test.ts` (Hermes steps instead of OpenCode parts; title cases left out) | 6cfc7f901c8bca7d5309ff061d831ad864c2ed35 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/outbox.ts` | `src/core/outbox.ts` | 9dcb5b8df97fe98f8bbaa4edc27c0e66069139a3 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/outbox.test.ts` | `test/core/outbox.test.ts` | 3ecfbae82f7106c5af83e57d77972b5cca6f631c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/shared-lock.ts` | `src/core/shared-lock.ts` | b5f4e9d6c28e970fd6c41bd3b97f57f0e81682de |
@@ -56,29 +60,43 @@ bun run check:upstream --clones /path/to/dir/with/clones   # exit 1 lists each f
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/test/mcp-gate.test.ts` | `test/adapter/mcp-gate.test.ts` | ea211c7c0e5fbf6f62b30fd3fc74763aae85506b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/adapter/src/decision.ts` | `src/hermes/decide.ts (combine, v2Decision, judgeLocal MCP gate)` | bebce9a693c5e1ff8fcff3dc3de058dccae9020b |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/lock.ts` | `src/daemon/lock.ts` | 9d5859c66a24b08bbd48af1255fa185a5efacb87 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/auth.ts` | `src/daemon/auth.ts` | e438cc314c22859c3ae3c9afaa8600a030e94ea2 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/src/auth.ts` | `src/daemon/auth.ts` | 1515b7163a13d54c43db4d3bfd9c587558245cb9 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/org-mode.ts` | `src/daemon/org-mode.ts` | 27d33bb3f6f3f546f050126f5f8a994969a5b679 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/config.ts` | `src/daemon/config.ts` | fef51af99e23d6216127e4c522c4cecc024f4b36 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/reachability.ts` | `src/daemon/reachability.ts` | dfa85b3c06b9334a3bfad0a184f8d82379cb86b3 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/auth.test.ts` | `test/daemon/auth.test.ts` | 5e924ef22e85d5d94719aac7f971280d91cdcae8 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/test/auth.test.ts` | `test/daemon/auth.test.ts` | 07ecd187c3650895dd640f52fe381c4e154156c7 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/org-mode.test.ts` | `test/daemon/org-mode.test.ts` | 3e790be2f6599dc8d8158901b3ce10134a943965 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/reachability.test.ts` | `test/daemon/reachability.test.ts` | 12f8409c3cc12e2591c4bad9810fbbe08f4c05c1 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/sandbox.ts` | `test/daemon/sandbox.ts` | f990d511cd63f3714994c6b9b84bd1f64a4fccc7 |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/backend.ts` | `src/intent/backend.ts` | 6c309a09913aed41037875dcfc6c1e2e9a6565dc |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/intent/src/backend.ts` | `src/intent/backend.ts` | 99d9efe451ebd71f5354f68619530996e6c11b53 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/mint-policy.ts` | `src/intent/mint-policy.ts` | 276466a55ec8640c07d91d06e7bd90082419b84e |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/types.ts` | `src/intent/types.ts (the types backend.ts uses)` | 5f2d0606837473f180d991d87e0492366f9825cd |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/test/backend.test.ts` | `test/intent/backend.test.ts` | 60e34d49ae0bf16b8458dbf684c46af892061030 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/intent/src/own-tools.ts` | `src/hermes/intent.ts (register, revision, revoke rules and wording)` | f57f7e2c95dcdfa3d2c8ccb301d383586378e83a |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/backend-audit.ts` | `src/evidence/backend-audit.ts` | 66cc2c3dd1434e6203b7efbd43ae7973d549192f |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/backend-usage.ts` | `src/evidence/backend-usage.ts` (no titles, runs or `reportRun`; symlink-safe reads; `sessions` always empty) | 37cd1b1081d779da233120e4a6695fa5099f58d2 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-io.test.ts` | `test/evidence/backend-usage.test.ts` (store cases from armorOpenCode's version; title/source cases left out) | 0425eb1ba2e185b55ab0beb9a44bc3701624cf3c |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/trace-spool.ts` | `src/evidence/trace-spool.ts` | 7a512c41802977b4b8ab217f63f06bedcb9252a9 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/traces.ts` | `src/evidence/trace-pump.ts` (telemetry gate; Hermes agent id; no model canonicalisation; subagent delegation span, error generation) | 4cac1b62f6e24fbe6458c0fd17818061d3521d07 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/traces.test.ts` | `test/evidence/traces.test.ts` (Hermes events and spool caps added) | f488b5f05f4b1524f8f2dfe37db19c826c8ea372 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/usage.ts` | `src/evidence/usage-pump.ts` (no runs or titles; telemetry gate; turn latency folded in from `pumps/latency.ts`) | c3ac0b4227f4d62310b426840cc7f7a5d9cff96b |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/latency.ts` | `src/evidence/usage-pump.ts` (samples kept in memory per login, not on disk) | 8d5552b713c0eee75582c3c4291da89d9fac75a1 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage.test.ts` | `test/evidence/usage-pump.test.ts`, `test/evidence/usage-e2e.test.ts` (fake client instead of the conmap stub; socket e2e added) | 092ab8e1dcd7b8f6f176a32e8afe9de1885ffb8a |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-stub.ts` | `test/evidence/usage-e2e.test.ts` (the two token-usage routes only) | 035a2a6d375bd8e5892ee1b2dd0193d628661667 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/pumps/audit.ts` | `src/evidence/audit-pump.ts` | 011d75777baaafba9c982f285b74b50b744b099f |
-| armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 06f63edab28d229e1ed5a6731f59d7beb7a61dc3 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 2d39548aa735cd2a8e9c10fa6acd589dcd0cabb4 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/audit.test.ts` | `test/evidence/audit.test.ts (attribution test left out)` | c49f12d6618cf403e304c93ec34211b4ffa3be4d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/support.ts` | `test/evidence/support.ts` | eea17594efac4ff2438bf216e65c319c1653e407 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/hold.ts` | `src/daemon/hold.ts` | 5da11e736e6ccdeb57f6e8ad7039586e20b41530 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/hold.test.ts` | `test/daemon/hold.test.ts (cases adapted to Hermes calls)` | b4e5da0767d9043dcdc2a555933973e9f1cd802c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/log.ts` | `src/daemon/log.ts` | af497dba1888a2fe64bebc4a0d7db3e7fd7a773d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/armoriq.ts` | `src/service.ts (composition: access, org-mode wait, reachability recovery, signed plans)` | 602267512de05bfaf7583228051fb6bfd4ac08a5 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/ping.ts` | `src/reach/ping.ts` (telemetry gate, Hermes product, no local counts or sign-in reminder) | b72be6fb3991e0bdea83a5c876ca9b94b561a3d6 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/state.ts` | `src/reach/state.ts` (armorhermes reach dir; telemetry consent first, then the contract's opt-outs) | efa6406c8d93b074483c943e4c39d80512077cb6 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/messages.ts` | `src/reach/messages.ts` (the notice only) | 4ffb18e638493525334c0e82f8ab9236031918fb |
+| armoriq/armorOpenCode | dev | 8b8f773 | `test/fixtures/install-ping-v1.json` | `test/fixtures/install-ping-v1.json` (unchanged) | 16bd72388a97a0e9a36f8a0cd427c650979caf2f |
+| armoriq/armorOpenCode | dev | 8b8f773 | `test/reach/state.test.ts` | `test/reach/state.test.ts` (environment opt-out vectors, origins, body shape, install id, day claim) | 4ac5b9f02c13d2bf43c5e89a4e44b0d9b7059718 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy.mjs` | `src/core/policy-state.ts`, `src/daemon/policy-state-file.ts` (state, history, server ownership; a bad file is an error, not an allow-all reset) | 450e59e34ff8f9c5279aef576c96e0686a609dcd |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/armor-policy-commands.mjs` | `src/hermes/policy-commands.ts`, `src/core/policy-proposal.ts`, `src/core/policy-draft.ts` (list, view, export, staged proposals, drafts, review diff and risk lines, in Hermes tool names) | 849436a3c49297a94dd858cb5f57c8e9f8374693 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-templates.mjs` | `src/core/policy-templates.ts` (eight templates in Hermes tool names) | 6ee3ebaf9f1ade630532c7d52b971055f438e61d |
@@ -94,6 +112,14 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/reach/ping.ts` | phase 4: the ping needs `telemetryOn` and the two environment opt-outs, checked again after the day claim; `localCounts` is always `[]`; it returns `sent`, `skipped` or `failed`, and the service retries only `failed`, once, never after stop; no sign-in reminder and no settings file beyond `settings.json` |
+| `src/evidence/trace-spool.ts` | phase 4 review: a backend 401, 402, 403 or 409 keeps the batch (the login is the problem, not the spans); a crash's temp file is removed after an hour |
+| `src/evidence/trace-pump.ts` | phase 4: `record` and each pass check consent; `/v1/traces` is never called while telemetry is off; a Hermes model id is sent as-is (no display-name map); `model_error` ends its span with `error`; a subagent is a `delegation.*` operation on the parent turn; tool output text is not sent; model spans carry the SDK cost estimate as `estimated`; text arguments are sent as their length; a turn idle for 6 hours is closed; `withdraw()` drops and closes everything held and bumps a generation, so a runtime from before it never writes, even after a re-consent; consent and the login are checked right before each upload |
+| `src/evidence/usage-pump.ts` | phase 4: `record`/`backfill` drop unless consent is live for the current login; each pass also checks consent, so turning it off leaves queued batches untouched; turn latency is in memory per login (no disk `TurnTimingStore`), keeps the day's samples, and checks consent before each upload; `backfill` reports whether it saved; `withdraw()` drops what it holds, bumps a generation that every write after a network wait checks, and waits for writes in flight |
+| `src/evidence/backend-usage.ts` | phase 4: every JSON read refuses a symlink or a file not owned by this user, and every write is `0600` in a `0700` directory; `sessions` is always `[]`; the folder id includes the API key; a stored step outside 2000 to 2100 is dropped |
+| `src/evidence/context.ts` | phase 4: `PRODUCT` added; titles and the Antigravity agent id are not |
+| `src/core/usage.ts` | phase 4: `callKey` returns `messageId` alone when `partId` is empty, so a Hermes record keeps its exact `api_request_id` (or `turn_id:api_call_count`); `toParts`/`splitParts` carry no session titles; `bucketByHour` skips a step outside 2000 to 2100; `validAt`, `boundedId` and `wholeCount` are new |
+| `src/core/types.ts` | phase 4: `StepUsage` gains `costUsd` (null for a model not in the SDK price table) and `auxTask`; the usage-sync wire is unchanged |
 | `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
 | `src/adapter/shell-policy.ts` | a dynamic program, or code fed to an interpreter on its input, needs approval |
 | `src/adapter/backend-http.ts` | the method may be PUT, for the profile draft route |

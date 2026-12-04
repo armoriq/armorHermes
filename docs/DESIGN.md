@@ -264,11 +264,11 @@ Use a real lexer: port armorClaude `shell-guard.mjs` (redirects, `rm`, `mv`, `cp
 |---|---|
 | Durable outbox → `/iap/audit/batch`, per-row ack, `client_row_id`, a row for every block, rows linked to plan step (`step_index -1` off-plan) | `post_tool_call` + gate verdicts → daemon outbox |
 | Deciding-policy attribution with shadow verdicts, `local_overrides`, param sanitization | Service (copied core) |
-| OTel traces: root, policy, tool and generation spans; durable trace spool + lease shipper | Build spans from hooks: turn (`pre_llm_call` → `post_llm_call`), generation (`pre/post_api_request`, `api_request_error`), tool (`pre/post_tool_call` with `duration_ms`, `status`), subagent links (`subagent_start/stop`). Correlate on `session_id`, `conversation_id`, `turn_id`, `api_request_id`, `tool_call_id`. Shipping via the SDK telemetry runtime in the daemon |
-| Hourly usage sync with per-call records, token counts, cost | `post_api_request.usage` (+ `post_auxiliary_call`); cost from `agent.usage_pricing.estimate_usage_cost` (public `CostResult`) or the SDK price table |
-| Session titles, turn latency | `post_llm_call` / `on_session_*` metadata |
-| Device history backfill | Read the Hermes session DB (read-only) on first login, as C, X and A do from their transcripts |
-| Anonymous daily usage ping with opt-outs (`DO_NOT_TRACK`, `ARMORIQ_USAGE_PING_DISABLED`) | Daemon, as in X and O |
+| OTel traces: root, policy, tool and generation spans; durable trace spool + lease shipper | Build spans from hooks: turn (`pre_llm_call` → `post_llm_call`), generation (`post_api_request`, `api_request_error`; `pre_api_request` is not observed), tool (`post_tool_call` with `duration_ms`, `status`; no output text), subagent links (`subagent_start/stop`). Times come from each event's `at`, so a replayed spool keeps real timings. Correlate on `session_id`, `conversation_id`, `api_request_id`, `tool_call_id`. Shipping via the SDK telemetry runtime in the daemon; a 401, 402, 403 or 409 keeps the batch |
+| Hourly usage sync with per-call records, token counts, cost | `post_api_request.usage` (+ `post_auxiliary_call`). The usage batch has no cost field, so cost goes on the model span as `gen_ai.usage.cost_usd` with `armoriq.cost.provenance: estimated`, from the SDK price table (`computeCostUsd`), the same table the other plugins use. A later upgrade can read Hermes' own estimate |
+| Session titles, turn latency | Turn latency from `pre_llm_call` to `post_llm_call`. No session titles: SDK 0.8.24 has no Hermes `titleSource` |
+| Device history backfill | Hermes' read-only reader (`hermes_state`), child sessions included, once per login after opt-in, in batches of 500. Sessions active since consent are left to live sync. `hermes_state` goes away in Hermes 0.27; there the backfill is skipped |
+| Anonymous daily usage ping with opt-outs (`DO_NOT_TRACK`, `ARMORIQ_USAGE_PING_DISABLED`) | Daemon, as in X and O. The body follows install-ping contract v1 with an empty `localCounts`. The contract's plugin list does not have `armorhermes` yet, so the backend refuses the ping until the product is registered (phase 5) |
 
 ### 6.6a Data sharing: opt-in everywhere (decided 2026-12-01)
 
@@ -283,9 +283,9 @@ One build, same behavior from the catalog and from our installer. This meets cat
 | Device history backfill | **Off** until opt-in | Reads outside the plugin's own data |
 
 How a user opts in:
-- One question at `armoriq login` or the first-run picker: "Share traces and usage with your ArmorIQ workspace?" (`ctx.ask_choice`). Under cron and gateway runs with no person, the answer is "no change".
-- Change it later with `/armor settings telemetry on|off`. The choice is stored per login in `~/.armoriq`.
-- Org admins turn it on for everyone with `plugins.entries.armorhermes.settings.telemetry: true` in the root-owned managed config. That counts as the org's opt-in. `/armor status` shows who set it.
+- One question in the first-run picker, after the policy template: "Share traces, token usage, past session totals and an anonymous daily ping with ArmorIQ? You can change this with /armor settings telemetry on|off." (`ctx.ask_choice`, Yes/No). Under cron and gateway runs with no person, the answer is "no change", and the question is not asked again once the first-run marker exists.
+- Change it later with `/armor settings telemetry on|off`. The choice is stored per login in `~/.armoriq/armorhermes/settings.json` with the login binding, so a new account starts with telemetry off. `/armor status` shows `Telemetry: on (you)` or `off`.
+- Org admins will turn it on for everyone with `plugins.entries.armorhermes.settings.telemetry: true` in the root-owned managed config (phase 5). That counts as the org's opt-in, and `/armor status` will show who set it.
 
 This differs from armorClaude, armorCodex and armorOpenCode, which turn traces and usage sync on by default when signed in. Do not port their defaults.
 

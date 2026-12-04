@@ -11,6 +11,7 @@ export interface StatusView {
   readonly v2: { readonly active: number; readonly shadow: number };
   readonly mcp: { readonly approved: number; readonly pending: number; readonly denied: number };
   readonly plan: { readonly id: string; readonly steps: number; readonly expiresAt: number | null } | null;
+  readonly telemetry: boolean;
 }
 
 const LOGIN = "`armoriq login --product armorhermes`";
@@ -46,6 +47,7 @@ export function statusText(view: StatusView): string {
     `Policy: ${policy}`,
     `Workspace v2 policies: ${view.v2.active} active, ${view.v2.shadow} shadow`,
     `MCP servers: ${view.mcp.approved} approved, ${view.mcp.pending} pending, ${view.mcp.denied} denied`,
+    `Telemetry: ${view.telemetry ? "on (you)" : "off"}`,
     `Plan: ${plan}`,
   ].join("\n");
 }

@@ -14,8 +14,11 @@
 - Phase 3 `/armor` policy commands in the service: list, view, export, reset, default, add/remove, the eight templates with strictest merge, draft/stage/revise/confirm/cancel, sync, rebind, MCP approve/deny kept across restarts, profiles, telemetry opt-in, and a versioned policy state.
 - First-run template picker (`ctx.ask_choice`) with a printed fallback where no picker can ask; `/armor help` matches the shipped commands, and an unknown command points to it.
 - Desktop status-bar item (`armorhermes/desktop/plugin.js`) fed by `armorhermes/dashboard/plugin_api.py`.
+- Phase 4 observability, all behind one opt-in switch: OTel spans for turns, decisions, tools, generations and subagents with an 8 MB / 7 day spool; hourly token usage with SDK cost and turn latency; a one-time history backfill through Hermes' read-only reader; and an anonymous daily ping. The first-run picker asks the consent question, `/armor status` shows the source, and one switch (`/armor settings telemetry on|off`) gates all of it.
 
 ### Changed
 
+- Telemetry consent belongs to a login: `settings.json` stores the binding that opted in, so a new account starts off. `pre_llm_call`, `post_llm_call` and `api_request_error` are now observed, and the subagent fields use the real `child_*` names.
+- Phase 4 review fixes: the backfill starts, reads child sessions and sends all history in batches; usage queues are per API key; consent changes apply at once (`/armor policy settings ...`, hand edits); `telemetry off` deletes unsent traces and usage; turn latency and spans use the time each hook fired; tool output is no longer exported; model spans carry the estimated cost; 401, 402, 403 and 409 keep trace batches; the ping body follows contract v1 and a failed ping is tried once more. Second review: withdrawing consent also drops in-memory data and stops an upload in flight; text-heavy tool arguments are sent as their length; the ping honors `usagePing` in `~/.armoriq/settings.json`; token counts over 2^31 - 1 are skipped; an empty history closes the backfill.
 - Design: ArmorHermes is a standalone product with its own service (§4a); runtime, SDK pin, 401 handling and v1 surfaces decided (§4b).
 - README rewritten: how it works, feature status, developer install, data and privacy, security model, development and roadmap.

@@ -23,6 +23,7 @@ export type PolicyCommandDeps = {
   readonly tools: ToolVocabulary;
   readonly now?: () => Date;
   readonly orgPolicyActive?: () => boolean;
+  readonly binding?: () => string | null;
 };
 
 const YES: ReadonlySet<string> = new Set(["yes", "y", "approve", "ok"]);
@@ -142,7 +143,7 @@ const draftCommand: CommandHandler = (rest, lower, deps) => {
 };
 
 const profileOrSettingsCommand: CommandHandler = (rest, _lower, deps) =>
-  settingsCommand(rest, { stateFile: deps.stateFile }) ??
+  settingsCommand(rest, { stateFile: deps.stateFile, ...(deps.binding ? { binding: deps.binding } : {}) }) ??
   profileCommand(rest, {
     stateFile: deps.stateFile,
     tools: deps.tools,

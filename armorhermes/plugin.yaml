@@ -6,13 +6,16 @@ license: "MIT"
 homepage: "https://github.com/armoriq/armorHermes"
 requires_hermes: ">=0.23.5"
 provides_hooks:
+  - api_request_error
   - on_session_end
   - on_session_finalize
   - on_session_open
   - on_session_start
   - post_api_request
   - post_auxiliary_call
+  - post_llm_call
   - post_tool_call
+  - pre_llm_call
   - pre_tool_call
   - subagent_start
   - subagent_stop

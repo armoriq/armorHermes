@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .posture import ENFORCE, MONITOR
@@ -24,11 +25,21 @@ ENFORCE_DOWN = (
 
 
 class Banner:
-    def __init__(self, client: Any, posture: Callable[[], str], notify: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        client: Any,
+        posture: Callable[[], str],
+        notify: Callable[[str], None],
+        backfill: Callable[[str, Path], Any] | None = None,
+        home: Callable[[], Path] | None = None,
+    ) -> None:
         self.client = client
         self.posture = posture
         self.notify = notify
+        self.backfill = backfill
+        self.home = home or Path.home
         self._seen: set[str] = set()
+        self._backfill_tokens: set[str] = set()
         self._lock = threading.Lock()
 
     def on_session(self, session_id: str | None = None, platform: str | None = None, **_: Any) -> None:
@@ -50,10 +61,41 @@ class Banner:
     def _text(self, session_id: str, platform: str) -> str:
         try:
             reply = self.client.request("banner", {"ids": {"session_id": session_id}, "platform": platform})
+            if isinstance(reply, dict) and reply.get("backfill") is True:
+                token = reply.get("backfillToken")
+                if isinstance(token, str) and token:
+                    self._start_backfill(token)
             text = reply.get("text") if isinstance(reply, dict) else None
             return text if isinstance(text, str) else ""
         except Exception:
             return MONITOR_DOWN if self._mode() == MONITOR else ENFORCE_DOWN
+
+    def _start_backfill(self, token: str) -> None:
+        if self.backfill is None:
+            return
+        with self._lock:
+            if token in self._backfill_tokens:
+                return
+            self._backfill_tokens.add(token)
+        try:
+            home = Path(self.home())
+            threading.Thread(target=self._run_backfill, args=(token, home), name="armorhermes-backfill", daemon=True).start()
+        except Exception as exc:
+            with self._lock:
+                self._backfill_tokens.discard(token)
+            LOG.debug("armorhermes: history backfill thread not started (%s)", type(exc).__name__)
+
+    def _run_backfill(self, token: str, home: Path) -> None:
+        accepted = 0
+        try:
+            if self.backfill is not None:
+                accepted = self.backfill(token, home)
+        except Exception as exc:
+            LOG.debug("armorhermes: history backfill not sent (%s)", type(exc).__name__)
+        if not accepted:
+            # A failed or refused send may be offered the same token again.
+            with self._lock:
+                self._backfill_tokens.discard(token)
 
     def _mode(self) -> str:
         try:

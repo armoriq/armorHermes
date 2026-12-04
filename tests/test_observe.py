@@ -1,5 +1,6 @@
 import json
 import stat
+import time
 
 import pytest
 
@@ -149,12 +150,16 @@ def test_existing_spool_is_tightened(tmp_path):
 @pytest.mark.parametrize(
     "secret",
     [
-        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
+        "github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+        "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----",
         "password=hunter2hunter2",
-        "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-        "Authorization: Bearer abc/def+ghi=jkl0123456789mnop",
+        "aws_secret_access_key=" + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "Authorization: Bearer " + "abc/def+ghi=jkl0123456789mnop",
+        "AIza" + "SyA1234567890abcdefghijklmnopqrstuv",
+        "hf_" + "abcdefghijklmnopqrstuvwxyz012345",
+        "glpat-" + "abcdefghijklmnopqrst",
+        "postgres://bob:" + "s3cr3t@db.example/x",
     ],
 )
 def test_more_secret_shapes_are_redacted(tmp_path, secret):
@@ -162,7 +167,7 @@ def test_more_secret_shapes_are_redacted(tmp_path, secret):
     events.hook("post_tool_call")(tool_name="t", result=f"before {secret} after", args={})
     text = events.queue.get_nowait()["data"]["result"]
     assert "[redacted]" in text
-    for fragment in ("hunter2", "wJalrXUtnFEMI", "MIIEvQIB", "abc/def", "dozjgNry", "abcdefghijklmnop"):
+    for fragment in ("hunter2", "wJalrXUtnFEMI", "MIIEvQIB", "abc/def", "dozjgNry", "abcdefghijklmnop", "AIzaSyA123", "hf_abcdef", "glpat-abcdef", "s3cr3t"):
         assert fragment not in text
 
 
@@ -184,3 +189,116 @@ def test_values_under_sensitive_keys_are_redacted(tmp_path):
     for leaked in ("p4ss", '"abc"', "k1", "abcdef123456"):
         assert leaked not in text
     assert data["args"]["name"] == "ok"
+
+
+def test_subagent_fields_use_child_names(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("subagent_start")(
+        parent_session_id="parent",
+        parent_turn_id="turn-1",
+        child_session_id="child",
+        child_subagent_id="sa-0",
+        child_role="leaf",
+        child_goal="Run echo child.",
+        role="wrong",
+        goal="wrong",
+    )
+    data = events.queue.get_nowait()["data"]
+    assert data["child_role"] == "leaf"
+    assert data["parent_turn_id"] == "turn-1" and data["child_subagent_id"] == "sa-0"
+    assert "role" not in data and "goal" not in data
+    assert "child_goal" not in data
+
+
+def test_llm_hooks_drop_message_text(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("pre_llm_call")(
+        session_id="s",
+        model="m",
+        is_first_turn=True,
+        parent_session_id="",
+        user_message="secret prompt",
+        conversation_history=[{"role": "user", "content": "secret"}],
+    )
+    events.hook("post_llm_call")(session_id="s", model="m", assistant_response="secret reply", user_message="again")
+    pre = events.queue.get_nowait()["data"]
+    post = events.queue.get_nowait()["data"]
+    assert pre["model"] == "m" and pre["is_first_turn"] is True
+    assert "user_message" not in pre and "conversation_history" not in pre
+    assert post["model"] == "m" and "assistant_response" not in post and "user_message" not in post
+
+
+def test_api_request_error_is_observed(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("api_request_error")(
+        session_id="s",
+        api_request_id="r1",
+        model="m",
+        provider="custom",
+        api_duration=1.5,
+        started_at=10.0,
+        ended_at=11.5,
+        status_code=429,
+        retryable=True,
+        reason="rate_limit",
+        error={"type": "RateLimit", "message": "secret detail"},
+        request={"messages": ["secret"]},
+    )
+    data = events.queue.get_nowait()["data"]
+    assert data["api_request_id"] == "r1" and data["status_code"] == 429 and data["retryable"] is True
+    assert data["reason"] == "rate_limit" and data["ended_at"] == 11.5
+    assert "error" not in data and "request" not in data
+
+
+def test_post_api_request_keeps_api_call_count(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_api_request")(session_id="s", api_request_id="r1", api_call_count=3, model="m")
+    assert events.queue.get_nowait()["data"]["api_call_count"] == 3
+
+
+def test_subagent_reply_text_is_never_queued(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("subagent_start")(parent_session_id="p", child_session_id="c", child_role="leaf", child_goal="secret task")
+    events.hook("subagent_stop")(
+        parent_session_id="p", child_session_id="c", child_status="completed", child_summary="secret reply", duration_ms=5
+    )
+    text = json.dumps([events.queue.get_nowait(), events.queue.get_nowait()])
+    assert "secret task" not in text and "secret reply" not in text
+    assert "leaf" in text and "completed" in text
+
+
+def test_non_finite_floats_are_serializable(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(), spool_path=spool, start_worker=False)
+    events.emit("post_api_request", {"api_duration": float("nan"), "started_at": float("inf")})
+    item = events.queue.get_nowait()
+    json.dumps(item, allow_nan=False)
+
+
+def test_spooled_events_carry_the_time(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "post_tool_call", "data": {}})
+    assert isinstance(json.loads(spool.read_text())["at"], float)
+
+
+def test_live_events_carry_the_time_they_happened(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    before = time.time()
+    events.hook("post_llm_call")(session_id="s", turn_id="t", model="m")
+    item = events.queue.get_nowait()
+    assert before <= item["at"] <= time.time()
+
+
+def test_a_spooled_event_keeps_the_time_it_happened(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "post_tool_call", "data": {}, "at": 1_790_000_000.5})
+    assert json.loads(spool.read_text())["at"] == 1_790_000_000.5
+
+
+def test_auxiliary_calls_keep_the_call_count(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_auxiliary_call")(session_id="s", aux_task="title", model="m", api_call_count=3, ended_at=1.5)
+    data = events.queue.get_nowait()["data"]
+    assert data["api_call_count"] == 3 and data["ended_at"] == 1.5

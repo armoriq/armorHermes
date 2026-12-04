@@ -125,11 +125,9 @@ describe("the service, command extras", () => {
     expect(await ask("command", { text: "frobnicate now", ids })).toEqual({ text: "Unknown command: frobnicate. Run /armor help to see the commands." });
   });
 
-  test("/armor settings telemetry persists", async () => {
-    expect(await ask("command", { text: "settings telemetry on", ids })).toEqual({ text: expect.stringContaining("Telemetry is on") });
-    const end = Date.now() + 1000;
-    while (!existsSync(path.join(path.dirname(service.paths.posture), "settings.json")) && Date.now() < end) await Bun.sleep(10);
-    expect(JSON.parse(readFileSync(path.join(path.dirname(service.paths.posture), "settings.json"), "utf8"))).toEqual({ telemetry: true });
+  test("/armor settings telemetry on while signed out is refused and writes nothing", async () => {
+    expect(await ask("command", { text: "settings telemetry on", ids })).toEqual({ text: "Sign in first to share telemetry." });
+    expect(existsSync(path.join(path.dirname(service.paths.posture), "settings.json"))).toBe(false);
   });
 
   test("/armor sync signed out says so", async () => {
