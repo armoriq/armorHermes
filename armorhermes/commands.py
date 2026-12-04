@@ -39,6 +39,10 @@ LIMITS = """Known limits on Hermes:
 
 SERVICE_DOWN = "ArmorIQ: the local ArmorIQ service is not running, so this command cannot run."
 DONE = "ArmorIQ: done."
+TELEMETRY_QUESTION = (
+    "Share traces, token usage, past session totals and an anonymous daily ping with ArmorIQ? "
+    "You can change this with /armor settings telemetry on|off."
+)
 
 TEMPLATES = (
     ("all-allow", "Everything permitted; intent planning still enforced"),
@@ -136,6 +140,7 @@ class Commands:
         answer = self._ask()
         if answer == KEEP:
             self._mark_first_run()
+            self._maybe_enable_telemetry(session_id)
             return "First run: keeping the current policy.\n\n" + HELP
         if answer not in TEMPLATE_NAMES:
             return FIRST_RUN_LIST + "\n\n" + HELP
@@ -144,7 +149,25 @@ class Commands:
             return f"First run: the local ArmorIQ service is not running, so no policy changed. When it is back, run /armor template {answer}."
         if not reply.startswith("ArmorIQ: "):
             self._mark_first_run()
+            self._maybe_enable_telemetry(session_id)
         return reply or DONE
+
+    def _maybe_enable_telemetry(self, session_id: str | None) -> None:
+        if self._ask_telemetry():
+            self._forward("settings telemetry on", session_id)
+
+    def _ask_telemetry(self) -> bool | None:
+        if self.picker is None:
+            return None
+        try:
+            answer = self.picker(TELEMETRY_QUESTION, [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}])
+        except Exception:
+            return None
+        if answer == "yes":
+            return True
+        if answer == "no":
+            return False
+        return None
 
     def _ask(self) -> str | None:
         if self.picker is None:

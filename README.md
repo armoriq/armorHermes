@@ -55,7 +55,7 @@ Built to match the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode
 | Session banner, plan directive, audit and usage events | ✅ phase 1 (sent to the service) |
 | Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | ✅ phase 2 |
 | Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny, telemetry setting, first-run picker | ✅ phase 3 |
-| Traces and usage reporting (opt-in) | phase 4 |
+| Traces and usage reporting (opt-in) | ✅ phase 4 |
 | One-line installer, org lock, self-update, uninstall that keeps your login | phase 5 |
 
 ## Install (developer preview)
@@ -145,7 +145,9 @@ The self-protection guard blocks in every one of these states.
 ## Data and privacy
 
 - **Audit rows** (allow, block and hold decisions, with secrets redacted) go to your ArmorIQ workspace when you are signed in. They are the product.
-- **Traces, usage reporting, the usage ping and history backfill are opt-in.** Nothing is sent until you turn it on at sign-in or with `/armor settings telemetry on`, or your admin turns it on for the organisation.
+- **Traces, usage reporting, the daily ping and history backfill are one opt-in switch.** The first-run picker asks: "Share traces, token usage, past session totals and an anonymous daily ping with ArmorIQ?" The answer is stored per login in `~/.armoriq/armorhermes/settings.json`; a new account starts off. Change it with `/armor settings telemetry on|off`, and see it in `/armor status` as `Telemetry: on (you)` or `off`.
+- When it is on, the service sends OTel spans for turns, policy decisions, tools and model calls; hourly token usage and cost; the newest session totals once per login; and one anonymous daily ping (install id, plugin and version, OS, signed in or not). Prompts, replies, message history and session titles are never exported. Tool arguments are sanitized and output is redacted. `DO_NOT_TRACK=1` or `ARMORIQ_USAGE_PING_DISABLED=1` stops the ping even when the switch is on.
+- With it off, nothing under `~/.armoriq/armorhermes/traces/`, `usage/` or `reach/` is written and no telemetry request is made. A telemetry failure never blocks or delays a tool call.
 - Events keep only an allow-list of fields per hook, strings are capped, and API keys, tokens, private keys and passwords are replaced with `[redacted]` before they leave the plugin.
 - When the service is not running, events wait in an owner-only spool file under `~/.armoriq/armorhermes/` (5 MB cap).
 
@@ -220,7 +222,7 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 | 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
 | 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | ✅ done |
 | 3 | Full `/armor` policy commands | ✅ done |
-| 4 | Traces, usage and cost reporting (opt-in) | planned |
+| 4 | Traces, usage and cost reporting (opt-in) | shipped |
 | 5 | Installer, org lock, self-update, product registration | planned |
 | 6 | Hardening: latency budget, CI on macOS and Linux, docs | planned |
 

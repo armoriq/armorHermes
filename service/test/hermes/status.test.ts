@@ -11,6 +11,7 @@ const base: StatusView = {
   v2: { active: 2, shadow: 1 },
   mcp: { approved: 3, pending: 1, denied: 0 },
   plan: { id: "plan-1", steps: 4, expiresAt: Date.UTC(2026, 11, 2, 12, 0) },
+  telemetry: true,
 };
 
 describe("banner", () => {
@@ -50,12 +51,14 @@ describe("status", () => {
     expect(text).toContain("Workspace v2 policies: 2 active, 1 shadow");
     expect(text).toContain("MCP servers: 3 approved, 1 pending, 0 denied");
     expect(text).toContain("Plan: plan-1, 4 steps, token valid until 2026-12-02T12:00:00.000Z");
+    expect(text).toContain("Telemetry: on (you)");
   });
 
   test("signed out and no plan", () => {
-    const text = statusText({ ...base, signedIn: null, mode: "monitor", orgMode: null, policy: { origin: "default", version: null, hash: "0123456789ab" }, plan: null });
+    const text = statusText({ ...base, signedIn: null, mode: "monitor", orgMode: null, policy: { origin: "default", version: null, hash: "0123456789ab" }, plan: null, telemetry: false });
     expect(text).toContain("Mode: Monitor (signed out)");
     expect(text).toContain("Signed in: no");
     expect(text).toContain("Plan: none in this conversation");
+    expect(text).toContain("Telemetry: off");
   });
 });

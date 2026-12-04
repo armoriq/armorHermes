@@ -216,6 +216,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       v2: { active: agent?.policies.filter((p) => p.status === "active").length ?? 0, shadow: agent?.policies.filter((p) => p.status === "shadow").length ?? 0 },
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
+      telemetry: telemetry(),
     };
   };
   const conversationOf = (body: Readonly<Record<string, unknown>>) => {
