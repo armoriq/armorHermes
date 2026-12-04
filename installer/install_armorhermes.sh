@@ -225,11 +225,22 @@ fetch_release() {
     || die "could not download ${base}/SHA256SUMS.sig"
   verify_signature "${WORK}/SHA256SUMS" "${WORK}/SHA256SUMS.sig" \
     || die "SHA256SUMS does not match its release signature"
-  ok "Release signature verified" >&2
-  if [[ -n "${VERSION}" ]]; then
-    archive="armorhermes-${VERSION#v}.tar.gz"
-  else
+  # The signed header names the channel and tag it was signed for (service/src/daemon/release-key.ts).
+  local scope_channel scope_tag
+  [[ "$(sed -n 1p "${WORK}/SHA256SUMS")" == "# armorhermes release" ]] || die "SHA256SUMS has no release header"
+  scope_channel="$(sed -n '2s/^# channel: //p' "${WORK}/SHA256SUMS")"
+  scope_tag="$(sed -n '3s/^# tag: //p' "${WORK}/SHA256SUMS")"
+  [[ "${scope_channel}" == "${CHANNEL}" ]] || die "SHA256SUMS was signed for the ${scope_channel:-unknown} channel, not ${CHANNEL}"
+  if [[ "${CHANNEL}" == dev ]]; then
+    [[ "${scope_tag}" == dev-latest ]] || die "SHA256SUMS was signed for ${scope_tag:-no tag}, not dev-latest"
+  elif [[ -n "${VERSION}" ]]; then
+    [[ "${scope_tag}" == "v${VERSION#v}" ]] || die "SHA256SUMS was signed for ${scope_tag:-no tag}, not v${VERSION#v}"
+  fi
+  ok "Release signature verified (${scope_tag})" >&2
+  if [[ "${CHANNEL}" == dev ]]; then
     archive="$(awk '$2 ~ /^armorhermes-.*\.tar\.gz$/ { print $2; exit }' "${WORK}/SHA256SUMS")"
+  else
+    archive="armorhermes-${scope_tag#v}.tar.gz"
   fi
   [[ "${archive}" =~ ^armorhermes-[0-9A-Za-z.+-]+\.tar\.gz$ ]] || die "SHA256SUMS has no valid armorhermes archive name"
   want="$(awk -v f="${archive}" '$2 == f || $2 == "*" f { print tolower($1) }' "${WORK}/SHA256SUMS")"

@@ -8,7 +8,7 @@ release=$(new_dir)
 trap 'stop_daemon; rm -rf "${home}" "${fake}" "${release}"' EXIT
 RECORD="${home}/record"; : > "${RECORD}"; export RECORD
 make_fake_tools "${fake}" "${home}"
-build_release "${release}"
+build_release "${release}" 0.1.0 "${SHA}" dev
 start_daemon "${home}" "${release}"
 
 output="$(run_dev_installer "${home}" "${fake}" "${release}" --skip-login 2>&1)" || { printf '%s\n' "${output}" >&2; exit 1; }

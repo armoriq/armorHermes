@@ -13,18 +13,24 @@ new_dir() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-test.XXXXXX"; }
 
 # Each test release is signed with its own throwaway key, kept beside it; the installer only accepts
 # that key together with ARMORHERMES_RELEASE_URL.
-sign_release() { # <out>
+sign_release() { # <out> [channel tag]: re-signing without them keeps the release's first scope
   local out=$1
+  if [[ $# -ge 3 ]]; then printf '%s %s\n' "$2" "$3" > "${out}/.test-scope"; fi
+  local channel tag
+  read -r channel tag < "${out}/.test-scope"
   if [[ ! -f "${out}/.test-key.pem" ]]; then
     ( cd "${out}" && bun -e 'const c=require("crypto"),f=require("fs");const k=c.generateKeyPairSync("ed25519");f.writeFileSync(".test-key.pem",k.privateKey.export({type:"pkcs8",format:"pem"}));f.writeFileSync(".test-key.pub",k.publicKey.export({type:"spki",format:"pem"}))' )
   fi
-  ( cd "${ROOT}/service" && ARMORHERMES_RELEASE_SIGNING_KEY="$(cat "${out}/.test-key.pem")" bun scripts/sign-release.ts --dir "${out}" >/dev/null )
+  ( cd "${ROOT}/service" && ARMORHERMES_RELEASE_SIGNING_KEY="$(cat "${out}/.test-key.pem")" \
+    bun scripts/sign-release.ts --dir "${out}" --channel "${channel}" --tag "${tag}" >/dev/null )
 }
 
-build_release() { # <out> [version] [plugin-sha]
-  local out=$1 version=${2:-0.1.0} sha=${3:-${SHA}}
+build_release() { # <out> [version] [plugin-sha] [channel]
+  local out=$1 version=${2:-0.1.0} sha=${3:-${SHA}} channel=${4:-stable} tag
   ( cd "${ROOT}/service" && bun scripts/build-release.ts --version "${version}" --plugin-sha "${sha}" --out "${out}" >/dev/null )
-  sign_release "${out}"
+  tag="v${version}"
+  [[ "${channel}" == dev ]] && tag=dev-latest
+  sign_release "${out}" "${channel}" "${tag}"
 }
 
 make_fake_tools() { # <fake bin dir> <home>

@@ -21,3 +21,21 @@ export function verifySums(sums: Uint8Array | string, signatureBase64: string, p
     return false;
   }
 }
+
+// What a signature is for. The workflow writes these comment lines at the top of SHA256SUMS before
+// signing it, so a SHA256SUMS signed for dev cannot stand in on stable, nor one tag's for another.
+// Checksum readers skip them: a comment line has no archive name in its second field.
+export interface ReleaseScope {
+  readonly channel: "stable" | "dev";
+  readonly tag: string;
+}
+
+export function releaseHeader(channel: string, tag: string): string {
+  return `# armorhermes release\n# channel: ${channel}\n# tag: ${tag}\n`;
+}
+
+export function releaseScope(sums: string): ReleaseScope | null {
+  const match = /^# armorhermes release\n# channel: (stable|dev)\n# tag: (\S+)\n/.exec(sums.replace(/\r\n/g, "\n"));
+  return match ? { channel: match[1] as ReleaseScope["channel"], tag: match[2] as string } : null;
+}
+

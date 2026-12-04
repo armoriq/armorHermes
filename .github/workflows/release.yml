@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: "dev replaces dev-latest; stable drafts v<plugin version> and must run on main"
+        description: "dev replaces dev-latest; stable drafts v<plugin version>; both run only on main"
         required: true
         type: choice
         options: [dev, stable]
@@ -44,15 +44,16 @@ jobs:
           set -euo pipefail
           channel=stable
           if [ "$EVENT" = workflow_dispatch ] && [ "$INPUT_CHANNEL" = dev ]; then channel=dev; fi
+          # Both channels sign with the release key, so both build only reviewed code from main.
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::dispatch this workflow on main"
+            exit 1
+          fi
 
           if [ "$channel" = stable ]; then
             if [ "$EVENT" = push ]; then
               version="${REF_NAME#v}"
             else
-              if [ "$REF" != refs/heads/main ]; then
-                echo "::error::stable releases start on main; dispatch this workflow on main or push a v* tag"
-                exit 1
-              fi
               version="$(sed -n 's/^version: *"\{0,1\}\([0-9][^"]*\)"\{0,1\}$/\1/p' armorhermes/plugin.yaml | head -1)"
             fi
             if [ -z "$version" ]; then echo "::error::cannot read the version"; exit 1; fi
@@ -150,6 +151,9 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-latest
+    # The signing key lives only in this environment, which allows main and v* tags and needs a
+    # reviewer's approval, so no other branch's workflow can read it.
+    environment: release
     permissions:
       contents: write
     steps:
@@ -166,10 +170,12 @@ jobs:
           bun-version: "1.3.14"
           no-cache: true
       # Signed here, away from `bun install`, so no package script ever runs next to the key.
-      - name: Sign SHA256SUMS
+      - name: Sign SHA256SUMS for this channel and tag
         env:
           ARMORHERMES_RELEASE_SIGNING_KEY: ${{ secrets.ARMORHERMES_RELEASE_SIGNING_KEY }}
-        run: bun service/scripts/sign-release.ts --dir dist/release
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: bun service/scripts/sign-release.ts --dir dist/release --channel "$CHANNEL" --tag "$TAG"
       - name: Draft or replace the release
         env:
           GH_TOKEN: ${{ github.token }}

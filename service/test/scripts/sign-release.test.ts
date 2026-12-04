@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { signRelease } from "../../scripts/sign-release.ts";
-import { RELEASE_PUBLIC_KEY, verifySums } from "../../src/daemon/release-key.ts";
+import { RELEASE_PUBLIC_KEY, releaseScope, verifySums } from "../../src/daemon/release-key.ts";
 
 function keys() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -17,7 +17,7 @@ describe("release signing", () => {
     const k = keys();
     try {
       writeFileSync(path.join(dir, "SHA256SUMS"), `${"a".repeat(64)}  armorhermes-0.1.0.tar.gz\n`);
-      signRelease(dir, k.key);
+      signRelease(dir, k.key, { channel: "stable", tag: "v0.1.0" });
       const sums = readFileSync(path.join(dir, "SHA256SUMS"));
       const sig = readFileSync(path.join(dir, "SHA256SUMS.sig"), "utf8");
       expect(verifySums(sums, sig, k.pub)).toBe(true);
@@ -33,7 +33,7 @@ describe("release signing", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-sign-"));
     try {
       writeFileSync(path.join(dir, "SHA256SUMS"), "x\n");
-      expect(() => signRelease(dir, "")).toThrow(/signing key/);
+      expect(() => signRelease(dir, "", { channel: "stable", tag: "v0.1.0" })).toThrow(/signing key/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -42,5 +42,20 @@ describe("release signing", () => {
   test("the shipped public key is an Ed25519 key", () => {
     expect(RELEASE_PUBLIC_KEY).toContain("BEGIN PUBLIC KEY");
     expect(verifySums("x", Buffer.alloc(64).toString("base64"), RELEASE_PUBLIC_KEY)).toBe(false);
+  });
+
+  test("the signed SHA256SUMS names its channel and tag", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-sign-"));
+    try {
+      writeFileSync(path.join(dir, "SHA256SUMS"), `${"a".repeat(64)}  armorhermes-0.1.0.tar.gz\n`);
+      signRelease(dir, keys().key, { channel: "dev", tag: "dev-latest" });
+      const sums = readFileSync(path.join(dir, "SHA256SUMS"), "utf8");
+      expect(releaseScope(sums)).toEqual({ channel: "dev", tag: "dev-latest" });
+      expect(sums).toContain("armorhermes-0.1.0.tar.gz");
+      expect(releaseScope("no header\n")).toBe(null);
+      expect(() => signRelease(dir, keys().key, { channel: "beta" as "dev", tag: "x" })).toThrow(/channel/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

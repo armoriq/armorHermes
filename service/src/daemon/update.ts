@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { Log } from "../core/types.ts";
 import type { Env } from "../paths.ts";
-import { PUBLIC_KEY_ENV, RELEASE_PUBLIC_KEY, verifySums } from "./release-key.ts";
+import { PUBLIC_KEY_ENV, RELEASE_PUBLIC_KEY, releaseScope, verifySums } from "./release-key.ts";
 
 export const REPO = "armoriq/armorHermes";
 export const GITHUB_API = `https://api.github.com/repos/${REPO}`;
@@ -386,6 +386,9 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     try {
       const sumsText = await (await get(sums.url, TIMEOUT_MS)).text();
       if (!verifySums(sumsText, await (await get(signature.url, TIMEOUT_MS)).text(), publicKey)) return rejected("SHA256SUMS does not match its release signature");
+      const scope = releaseScope(sumsText);
+      if (scope?.channel !== deps.channel) return rejected(`SHA256SUMS was signed for the ${scope?.channel ?? "unknown"} channel, not ${deps.channel}`);
+      if (scope.tag !== release.tag) return rejected(`SHA256SUMS was signed for ${scope.tag}, not ${release.tag}`);
       want = sumFor(sumsText, archive.name);
       if (want === null) return rejected(`SHA256SUMS has no entry for ${archive.name}`);
       const response = await get(archive.url, DOWNLOAD_TIMEOUT_MS);

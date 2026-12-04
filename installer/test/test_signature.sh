@@ -36,3 +36,19 @@ printf '%s\n' "${upper}" > "${release}/SHA256SUMS"
 sign_release "${release}"
 output="$(run_installer "${home}" "${fake}" "${release}" --skip-login 2>&1)" && fail "no daemon runs here, so the install must stop at the service check" || true
 grep -qF "Download verified" <<< "${output}" || fail "upper-case hex must verify, got: ${output}"
+
+# A release signed for the dev channel is refused by a stable install.
+dev_release=$(new_dir)
+build_release "${dev_release}" 0.1.0 "${SHA}" dev
+status=0
+output="$(run_installer "${home}" "${fake}" "${dev_release}" --skip-login 2>&1)" || status=$?
+rm -rf "${dev_release}"
+(( status != 0 )) || fail "a dev-signed release must not install on stable"
+grep -qF "signed for the dev channel, not stable" <<< "${output}" || fail "expected the channel message, got: ${output}"
+
+# A pinned version must be the version the release was signed for.
+status=0
+output="$(ARMORHERMES_VERSION=0.0.9 run_installer "${home}" "${fake}" "${release}" --skip-login 2>&1)" || status=$?
+(( status != 0 )) || fail "a release signed for another tag must be refused"
+grep -qF "not v0.0.9" <<< "${output}" || fail "expected the tag message, got: ${output}"
+

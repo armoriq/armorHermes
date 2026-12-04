@@ -3,6 +3,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { releaseHeader } from "../../src/daemon/release-key.ts";
 import { pluginSource, takeUpdateNotice, createUpdater, isNewerVersion, realExec, type UpdaterDeps } from "../../src/daemon/update.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -31,7 +32,7 @@ function binDir(version = "0.1.0"): string {
   return dir;
 }
 
-function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.0", sum = sha256(archive.bytes)) {
+function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.0", sum = sha256(archive.bytes), channel = "stable") {
   const name = `armorhermes-${version}.tar.gz`;
   const state = {
     fetches: 0,
@@ -40,6 +41,9 @@ function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.
     body: archive.bytes as Uint8Array,
     tag: `v${version}`,
     sig: null as string | null,
+    // What the release workflow signs into SHA256SUMS; null follows the served channel and tag.
+    signedChannel: channel,
+    signedTag: null as string | null,
     assets: [
       { name, browser_download_url: "https://dl/archive" },
       { name: "SHA256SUMS", browser_download_url: "https://dl/sums" },
@@ -53,8 +57,9 @@ function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.
     if (href.endsWith("/releases/latest") || href.endsWith("/releases/tags/dev-latest")) {
       return Response.json({ tag_name: state.tag, assets: state.assets });
     }
-    if (href === "https://dl/sums") return new Response(state.sums);
-    if (href === "https://dl/sig") return new Response(state.sig ?? signed(state.sums));
+    const served = `${releaseHeader(state.signedChannel, state.signedTag ?? state.tag)}${state.sums}`;
+    if (href === "https://dl/sums") return new Response(served);
+    if (href === "https://dl/sig") return new Response(state.sig ?? signed(served));
     if (href === "https://dl/archive") return new Response(state.body as unknown as BodyInit);
     return new Response("not found", { status: 404 });
   };
@@ -67,7 +72,7 @@ function fixture(over: Partial<UpdaterDeps> = {}, options: { version?: string; p
   const bin = binDir();
   const restarts: string[] = [];
   const calls: string[][] = [];
-  const server = releaseServer(archive, options.version ?? "0.2.0");
+  const server = releaseServer(archive, options.version ?? "0.2.0", undefined, over.channel ?? "stable");
   const deps: UpdaterDeps = {
     channel: "stable",
     dataDir,
@@ -274,6 +279,29 @@ describe("update review fixes", () => {
     } finally {
       f.clean();
       unsigned.clean();
+    }
+  });
+
+  test("a SHA256SUMS signed for the dev channel is refused on stable", async () => {
+    const f = fixture();
+    f.server.state.signedChannel = "dev";
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind === "rejected" && result.reason).toContain("channel");
+      expect(readFileSync(path.join(f.bin, "armorhermes-service.js"), "utf8")).toBe("// old\n");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a SHA256SUMS signed for another tag is refused", async () => {
+    const f = fixture();
+    f.server.state.signedTag = "v0.1.5";
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind === "rejected" && result.reason).toContain("v0.1.5");
+    } finally {
+      f.clean();
     }
   });
 
