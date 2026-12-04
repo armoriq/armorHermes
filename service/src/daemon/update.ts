@@ -2,7 +2,7 @@
 // archive against its SHA256SUMS, swaps its own bundle into bin/, moves the plugin pin for an
 // installer install (a catalog install is never moved), records a one-time notice and asks the
 // caller to restart. launchd and systemd restart on the non-zero exit code.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -24,9 +24,22 @@ const EXECUTABLE: ReadonlySet<string> = new Set(["armorhermes-service"]);
 const PLUGIN_SHA = /^[0-9a-f]{40}$/;
 const TIMEOUT_MS = 5_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
+export const EXEC_TIMEOUT_MS = 120_000;
+export const HEALTHY_MS = 60_000;
+export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
+// Without an override every request stays on GitHub: the API, release pages and asset storage.
+const GITHUB_HOST = /^(?:api\.github\.com|github\.com|(?:[a-z0-9-]+\.)*githubusercontent\.com)$/i;
+// The wrapper rolls back to <bin>.prev when a build on trial keeps failing to start; see build.ts.
+export const TRIAL_FILE = ".trial";
+export const TRIAL_STARTS_FILE = ".trial-starts";
+export const REJECTED_FILE = ".rejected";
 
 export type Channel = "stable" | "dev";
-export type Exec = (cmd: readonly string[]) => { code: number; output: string };
+export interface ExecResult {
+  readonly code: number;
+  readonly output: string;
+}
+export type Exec = (cmd: readonly string[]) => ExecResult | Promise<ExecResult>;
 export type PluginSource = "installer" | "catalog" | "unknown";
 
 export type CheckResult =
@@ -52,6 +65,9 @@ export interface UpdaterDeps {
   readonly onRestart?: (version: string) => void;
   readonly intervalMs?: number;
   readonly firstCheckMs?: number;
+  readonly healthyMs?: number;
+  // Runs the staged bundle's `version`; defaults to this node through exec.
+  readonly smoke?: (dir: string) => Promise<ExecResult>;
 }
 
 export interface Updater {
@@ -72,11 +88,28 @@ const EMPTY_STATE: State = { lastCheckedAt: 0, lastSeenVersion: null, pendingPlu
 const silentLog: Log = { info: () => {}, warn: () => {}, error: () => {} };
 const sha256 = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
 
-export const realExec: Exec = (cmd) => {
-  const result = spawnSync(cmd[0] as string, cmd.slice(1), { encoding: "utf8" });
-  if (result.error) return { code: 127, output: String(result.error) };
-  return { code: result.status ?? 1, output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
-};
+// Asynchronous, so a slow `git clone` inside `hermes plugins install` never blocks decisions, and
+// bounded, so a hung hermes cannot stall the updater.
+export function realExec(cmd: readonly string[], timeoutMs: number = EXEC_TIMEOUT_MS): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    let output = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (result: ExecResult) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    try {
+      const child = spawn(cmd[0] as string, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
+      timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      child.stdout?.on("data", (chunk) => (output += String(chunk)));
+      child.stderr?.on("data", (chunk) => (output += String(chunk)));
+      child.on("error", (error) => done({ code: 127, output: String(error) }));
+      child.on("close", (code, signal) => done({ code: code ?? (signal ? 124 : 1), output: output.trim() }));
+    } catch (error) {
+      done({ code: 127, output: String(error) });
+    }
+  });
+}
 
 export const optedOut = (env: Env): boolean => {
   const value = env[NO_AUTO_UPDATE_ENV]?.trim() ?? "";
@@ -125,20 +158,21 @@ function readReleaseFile(file: string): Release | null {
 // not enough to tell two builds apart.
 const fingerprint = (release: Release | null) => (release === null ? null : `${release.version}:${release.pluginSha}:${release.builtAt}`);
 
-export function parseVersion(tag: string): [number, number, number] | null {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(tag.trim());
+export function parseVersion(tag: string): { readonly core: [number, number, number]; readonly pre: boolean } | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(-[^+]*)?(?:\+.*)?$/.exec(tag.trim());
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] !== undefined };
 }
 
+// ponytail: two pre-releases of one version never update to each other; only the release does.
 export function isNewerVersion(candidate: string, current: string): boolean {
   const [a, b] = [parseVersion(candidate), parseVersion(current)];
   if (a === null || b === null) return false;
   for (let i = 0; i < 3; i += 1) {
-    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    const diff = (a.core[i] ?? 0) - (b.core[i] ?? 0);
     if (diff !== 0) return diff > 0;
   }
-  return false;
+  return !a.pre && b.pre;
 }
 
 function sumFor(sums: string, archive: string): string | null {
@@ -156,7 +190,7 @@ function readState(file: string): State {
     return {
       lastCheckedAt: typeof raw.lastCheckedAt === "number" ? raw.lastCheckedAt : 0,
       lastSeenVersion: typeof raw.lastSeenVersion === "string" ? raw.lastSeenVersion : null,
-      pendingPluginSha: typeof raw.pendingPluginSha === "string" ? raw.pendingPluginSha : null,
+      pendingPluginSha: typeof raw.pendingPluginSha === "string" && PLUGIN_SHA.test(raw.pendingPluginSha) ? raw.pendingPluginSha : null,
       pendingNotice: typeof raw.pendingNotice === "string" ? raw.pendingNotice : null,
       notice: typeof raw.notice === "string" ? raw.notice : null,
     };
@@ -192,18 +226,63 @@ function catalogNotice(version: string): string {
   return `ArmorHermes service updated to ${version}. The plugin updates with the catalog.`;
 }
 
-function swap(unpacked: string, binDir: string): void {
-  for (const name of ARCHIVE_FILES) if (!existsSync(path.join(unpacked, name))) throw new Error(`${name} is missing from the update`);
-  mkdirSync(binDir, { recursive: true, mode: 0o700 });
-  // The bundle and metadata first, the wrapper last: the wrapper is the entry point, so it never
-  // starts a half-replaced tree.
-  for (const name of ["armorhermes-service.js", "release.json", "armorhermes-service"]) {
-    const target = path.join(binDir, name);
-    const temp = path.join(binDir, `.${name}.${process.pid}.new`);
-    copyFileSync(path.join(unpacked, name), temp);
+function serviceNotice(version: string): string {
+  return `ArmorHermes service updated to ${version}.`;
+}
+
+function copyInto(from: string, dir: string, name: string): void {
+  const target = path.join(dir, name);
+  const temp = path.join(dir, `.${name}.${process.pid}.new`);
+  try {
+    copyFileSync(from, temp);
     chmodSync(temp, EXECUTABLE.has(name) ? 0o755 : 0o644);
     renameSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
   }
+}
+
+function clearTrial(binDir: string): void {
+  for (const name of [TRIAL_FILE, TRIAL_STARTS_FILE]) rmSync(path.join(binDir, name), { force: true });
+}
+
+// The running build is kept in <bin>.prev and the new one is marked on trial: the wrapper restores
+// the previous build if the new one keeps failing to start, and a failed swap restores it here.
+function swap(unpacked: string, binDir: string, fingerprintText: string): void {
+  for (const name of ARCHIVE_FILES) if (!existsSync(path.join(unpacked, name))) throw new Error(`${name} is missing from the update`);
+  mkdirSync(binDir, { recursive: true, mode: 0o700 });
+  const prev = `${binDir}.prev`;
+  rmSync(prev, { recursive: true, force: true });
+  mkdirSync(prev, { mode: 0o700 });
+  for (const name of ARCHIVE_FILES) if (existsSync(path.join(binDir, name))) copyInto(path.join(binDir, name), prev, name);
+  clearTrial(binDir);
+  // The bundle and metadata first, the wrapper last: the wrapper is the entry point, so it never
+  // starts a half-replaced tree.
+  try {
+    for (const name of ["armorhermes-service.js", "release.json", "armorhermes-service"]) copyInto(path.join(unpacked, name), binDir, name);
+  } catch (error) {
+    for (const name of ARCHIVE_FILES) if (existsSync(path.join(prev, name))) copyInto(path.join(prev, name), binDir, name);
+    throw error;
+  }
+  writeFileSync(path.join(binDir, TRIAL_FILE), `${fingerprintText}\n`, { mode: 0o600 });
+}
+
+function readText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return null;
+  }
+}
+
+function allowedUrl(url: string, overridden: boolean): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === "https:" && (overridden || GITHUB_HOST.test(parsed.hostname));
 }
 
 interface Asset {
@@ -229,33 +308,42 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   const env = deps.env ?? {};
   const now = deps.now;
   const intervalMs = deps.intervalMs ?? CHECK_INTERVAL_MS;
+  const overridden = deps.apiUrl !== undefined || Boolean(env[API_URL_ENV]?.trim());
   const apiUrl = (deps.apiUrl ?? (env[API_URL_ENV]?.trim() || GITHUB_API)).replace(/\/+$/, "");
   const stateFile = path.join(deps.dataDir, "update.json");
   const source = deps.pluginSource ?? (() => pluginSource(env));
+  const smoke = deps.smoke ?? (async (dir: string) => deps.exec([process.execPath, path.join(dir, "armorhermes-service.js"), "version"]));
+  const abort = new AbortController();
+  let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let healthTimer: ReturnType<typeof setTimeout> | undefined;
   let inflight: Promise<CheckResult> | null = null;
 
   async function get(url: string, ms: number): Promise<Response> {
-    const response = await deps.fetch(url, { headers: { Accept: "application/vnd.github+json", "User-Agent": `armorhermes/${deps.current}` }, signal: AbortSignal.timeout(ms) } as RequestInit);
+    if (!allowedUrl(url, overridden)) throw new Error(`refusing ${url}: updates come over https from GitHub`);
+    const signal = AbortSignal.any([AbortSignal.timeout(ms), abort.signal]);
+    const response = await deps.fetch(url, { headers: { Accept: "application/vnd.github+json", "User-Agent": `armorhermes/${deps.current}` }, signal } as RequestInit);
     if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
     return response;
   }
 
-  function movePlugin(sha: string): boolean {
-    const result = deps.exec(["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", "--force", "--ref", sha]);
+  async function movePlugin(sha: string): Promise<boolean> {
+    const result = await deps.exec(["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", "--force", "--ref", sha]);
     if (result.code !== 0) log.warn("the plugin pin was not moved", { sha, output: result.output });
     return result.code === 0;
   }
 
   async function run(): Promise<CheckResult> {
     if (optedOut(env)) return { kind: "opted_out" };
-    if (readReleaseFile(path.join(deps.binDir, "release.json")) === null) return { kind: "not_installed" };
+    if (stopped) return { kind: "unreachable", reason: "the service is stopping" };
+    const installed = readReleaseFile(path.join(deps.binDir, "release.json"));
+    if (installed === null) return { kind: "not_installed" };
     let state = readState(stateFile);
 
     // A failed plugin move is retried before anything else, so a new service never waits for a
     // newer release to finish its own update.
     if (state.pendingPluginSha !== null && source() === "installer") {
-      if (movePlugin(state.pendingPluginSha)) {
+      if (await movePlugin(state.pendingPluginSha)) {
         state = { ...state, pendingPluginSha: null, notice: state.pendingNotice ?? state.notice, pendingNotice: null };
         writeState(stateFile, state);
       }
@@ -270,31 +358,38 @@ export function createUpdater(deps: UpdaterDeps): Updater {
       return { kind: "unreachable", reason: String(error) };
     }
     if (release === null) return { kind: "unreachable", reason: "the releases API answered without a tag_name" };
-    const dev0 = deps.channel === "dev";
-    const label = dev0 ? release.tag : release.tag.replace(/^v/, "");
+    const label = dev ? release.tag : release.tag.replace(/^v/, "");
     state = { ...state, lastCheckedAt: now(), lastSeenVersion: label };
     writeState(stateFile, state);
     if (!dev && !isNewerVersion(release.tag, deps.current)) return { kind: "no_update", latest: label };
+    const rejected = (reason: string): CheckResult => {
+      log.warn("update rejected", { latest: label, reason });
+      return { kind: "rejected", latest: label, reason };
+    };
 
-    const archive = release.assets.find((asset) => /^armorhermes-.+\.tar\.gz$/.test(asset.name));
+    // A stable release names its archive after its tag; dev has one archive per build.
+    const archives = release.assets.filter((asset) => (dev ? /^armorhermes-.+\.tar\.gz$/.test(asset.name) : asset.name === `armorhermes-${label}.tar.gz`));
     const sums = release.assets.find((asset) => asset.name === "SHA256SUMS");
-    if (!archive || !sums) return { kind: "rejected", latest: label, reason: `release ${release.tag} has no ${!archive ? "archive" : "SHA256SUMS"}` };
+    if (archives.length !== 1) return rejected(`release ${release.tag} has ${archives.length} archives, expected one`);
+    const archive = archives[0] as Asset;
+    if (!sums) return rejected(`release ${release.tag} has no SHA256SUMS`);
+    if (!allowedUrl(archive.url, overridden) || !allowedUrl(sums.url, overridden)) return rejected("the release downloads are not on GitHub over https");
 
     let bytes: Uint8Array;
     let want: string | null;
     try {
       want = sumFor(await (await get(sums.url, TIMEOUT_MS)).text(), archive.name);
-      if (want === null) return { kind: "rejected", latest: label, reason: `SHA256SUMS has no entry for ${archive.name}` };
-      bytes = new Uint8Array(await (await get(archive.url, DOWNLOAD_TIMEOUT_MS)).arrayBuffer());
+      if (want === null) return rejected(`SHA256SUMS has no entry for ${archive.name}`);
+      const response = await get(archive.url, DOWNLOAD_TIMEOUT_MS);
+      if (Number(response.headers.get("content-length") ?? 0) > MAX_DOWNLOAD_BYTES) return rejected(`the archive is larger than ${MAX_DOWNLOAD_BYTES} bytes`);
+      bytes = new Uint8Array(await response.arrayBuffer());
     } catch (error) {
       log.info("update download failed", { error: String(error) });
       return { kind: "unreachable", reason: String(error) };
     }
+    if (bytes.length > MAX_DOWNLOAD_BYTES) return rejected(`the archive is larger than ${MAX_DOWNLOAD_BYTES} bytes`);
     const got = sha256(bytes);
-    if (got !== want) {
-      log.warn("update rejected: checksum mismatch", { latest: label, expected: want, got });
-      return { kind: "rejected", latest: label, reason: `checksum mismatch for ${archive.name}: expected ${want}, got ${got}` };
-    }
+    if (got !== want) return rejected(`checksum mismatch for ${archive.name}: expected ${want}, got ${got}`);
 
     mkdirSync(deps.dataDir, { recursive: true, mode: 0o700 });
     const work = mkdtempSync(path.join(deps.dataDir, "update-"));
@@ -304,17 +399,25 @@ export function createUpdater(deps: UpdaterDeps): Updater {
       const unpacked = path.join(work, "unpacked");
       mkdirSync(unpacked, { mode: 0o700 });
       const result = spawnSync("tar", ["-xzf", archiveFile, "-C", unpacked, ...ARCHIVE_FILES], { stdio: ["ignore", "ignore", "pipe"] });
-      if (result.status !== 0) return { kind: "rejected", latest: label, reason: `the archive could not be unpacked: ${String(result.stderr ?? "")}` };
+      if (result.status !== 0) return rejected(`the archive could not be unpacked: ${String(result.stderr ?? "")}`);
       const staged = readReleaseFile(path.join(unpacked, "release.json"));
-      if (staged === null) return { kind: "rejected", latest: label, reason: "the archive has no valid release.json" };
-      if (dev && fingerprint(staged) === fingerprint(readReleaseFile(path.join(deps.binDir, "release.json")))) {
-        return { kind: "no_update", latest: label };
+      if (staged === null) return rejected("the archive has no valid release.json");
+      if (dev) {
+        if (fingerprint(staged) === fingerprint(installed)) return { kind: "no_update", latest: label };
+        if (staged.builtAt !== "" && installed.builtAt !== "" && staged.builtAt < installed.builtAt) return rejected(`the dev build from ${staged.builtAt} is older than the installed one`);
+      } else {
+        if (staged.version !== label) return rejected(`the archive holds ${staged.version}, not the tagged ${label}`);
+        if (!isNewerVersion(staged.version, deps.current)) return rejected(`${staged.version} is not newer than ${deps.current}`);
       }
+      const stagedFingerprint = fingerprint(staged) as string;
+      if (readText(path.join(deps.binDir, REJECTED_FILE)) === stagedFingerprint) return rejected(`${staged.version} failed to start here before and was rolled back`);
+      const started = await smoke(unpacked);
+      if (started.code !== 0 || started.output.trim() !== staged.version) return rejected(`the new bundle did not start: ${started.output.slice(0, 200)}`);
+      if (stopped) return { kind: "unreachable", reason: "the service is stopping" };
       try {
-        swap(unpacked, deps.binDir);
+        swap(unpacked, deps.binDir, stagedFingerprint);
       } catch (error) {
-        log.warn("update could not be swapped into place", { error: String(error) });
-        return { kind: "rejected", latest: label, reason: String(error) };
+        return rejected(`the update could not be swapped into place: ${String(error)}`);
       }
 
       const kind = source();
@@ -322,17 +425,17 @@ export function createUpdater(deps: UpdaterDeps): Updater {
       let pendingPluginSha: string | null = null;
       let pendingNotice: string | null = null;
       if (kind === "installer") {
-        if (movePlugin(staged.pluginSha)) notice = installNotice(staged.version);
+        if (await movePlugin(staged.pluginSha)) notice = installNotice(staged.version);
         else {
           pendingPluginSha = staged.pluginSha;
           pendingNotice = installNotice(staged.version);
         }
       } else {
-        notice = kind === "catalog" ? catalogNotice(staged.version) : installNotice(staged.version);
+        notice = kind === "catalog" ? catalogNotice(staged.version) : serviceNotice(staged.version);
       }
       writeState(stateFile, { ...readState(stateFile), notice, pendingPluginSha, pendingNotice });
       log.info("update applied", { version: staged.version, from: deps.current, channel: deps.channel });
-      deps.onRestart?.(staged.version);
+      if (!stopped) deps.onRestart?.(staged.version);
       return { kind: "updated", version: staged.version };
     } finally {
       rmSync(work, { recursive: true, force: true });
@@ -342,21 +445,32 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   return {
     check: () => (inflight ??= run().finally(() => (inflight = null))),
     start() {
+      // A build that keeps running past this is healthy, so the wrapper stops counting its starts.
+      healthTimer ??= setTimeout(() => clearTrial(deps.binDir), deps.healthyMs ?? HEALTHY_MS);
+      healthTimer.unref?.();
       if (timer !== undefined || optedOut(env)) return;
-      const tick = () => void this.check().catch(() => {});
+      const tick = () => void this.check().catch((error: unknown) => log.warn("update check failed", { error: String(error) }));
+      // A restart soon after a check waits for the rest of the interval instead of asking again.
+      const { lastCheckedAt } = readState(stateFile);
+      const first = deps.firstCheckMs ?? FIRST_CHECK_MS;
+      const wait = lastCheckedAt > 0 ? Math.min(intervalMs, Math.max(first, lastCheckedAt + intervalMs - now())) : first;
       timer = setTimeout(() => {
         tick();
         timer = setInterval(tick, intervalMs);
         timer.unref?.();
-      }, deps.firstCheckMs ?? FIRST_CHECK_MS);
+      }, wait);
       timer.unref?.();
     },
     async stop() {
+      stopped = true;
+      abort.abort();
       if (timer !== undefined) {
         clearTimeout(timer as ReturnType<typeof setTimeout>);
         clearInterval(timer as ReturnType<typeof setInterval>);
       }
+      clearTimeout(healthTimer);
       timer = undefined;
+      healthTimer = undefined;
       await inflight?.catch(() => {});
     },
   };

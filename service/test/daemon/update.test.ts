@@ -1,19 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pluginSource, takeUpdateNotice, createUpdater, type UpdaterDeps } from "../../src/daemon/update.ts";
+import { pluginSource, takeUpdateNotice, createUpdater, isNewerVersion, realExec, type UpdaterDeps } from "../../src/daemon/update.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OLD = "fedcba9876543210fedcba9876543210fedcba98";
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 
-function makeArchive(version: string, pluginSha = SHA): { dir: string; file: string; bytes: Buffer } {
+function makeArchive(version: string, pluginSha = SHA, builtAt = "2026-01-01T00:00:00.000Z"): { dir: string; file: string; bytes: Buffer } {
   const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-archive-"));
   writeFileSync(path.join(dir, "armorhermes-service"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   writeFileSync(path.join(dir, "armorhermes-service.js"), `// ${version}\n`);
-  writeFileSync(path.join(dir, "release.json"), `${JSON.stringify({ schemaVersion: 1, version, pluginSha, nodeMin: 22, builtAt: "2026-01-01T00:00:00.000Z" })}\n`);
+  writeFileSync(path.join(dir, "release.json"), `${JSON.stringify({ schemaVersion: 1, version, pluginSha, nodeMin: 22, builtAt })}\n`);
   const file = path.join(dir, `armorhermes-${version}.tar.gz`);
   const result = Bun.spawnSync(["tar", "-czf", file, "-C", dir, "armorhermes-service", "armorhermes-service.js", "release.json"], { stdout: "pipe", stderr: "pipe" });
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
@@ -30,12 +30,20 @@ function binDir(version = "0.1.0"): string {
 
 function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.0", sum = sha256(archive.bytes)) {
   const name = `armorhermes-${version}.tar.gz`;
-  const state = { fetches: 0, sums: `${sum}  ${name}\n`, body: archive.bytes as Uint8Array, tag: `v${version}` };
+  const state = {
+    fetches: 0,
+    urls: [] as string[],
+    sums: `${sum}  ${name}\n`,
+    body: archive.bytes as Uint8Array,
+    tag: `v${version}`,
+    assets: [{ name, browser_download_url: "https://dl/archive" }, { name: "SHA256SUMS", browser_download_url: "https://dl/sums" }],
+  };
   const fetch = async (url: string | URL | Request): Promise<Response> => {
     state.fetches += 1;
     const href = String(url);
+    state.urls.push(href);
     if (href.endsWith("/releases/latest") || href.endsWith("/releases/tags/dev-latest")) {
-      return Response.json({ tag_name: state.tag, assets: [{ name, browser_download_url: "https://dl/archive" }, { name: "SHA256SUMS", browser_download_url: "https://dl/sums" }] });
+      return Response.json({ tag_name: state.tag, assets: state.assets });
     }
     if (href === "https://dl/sums") return new Response(state.sums);
     if (href === "https://dl/archive") return new Response(state.body as unknown as BodyInit);
@@ -63,12 +71,14 @@ function fixture(over: Partial<UpdaterDeps> = {}, options: { version?: string; p
     },
     now: () => 0,
     apiUrl: "https://api.test/repos/armoriq/armorHermes",
+    // The staged bundle answers `version` with its release.json version.
+    smoke: async (dir) => ({ code: 0, output: JSON.parse(readFileSync(path.join(dir, "release.json"), "utf8")).version }),
     pluginSource: () => options.pluginSource ?? "installer",
     onRestart: (version) => restarts.push(version),
     ...over,
   };
   const clean = () => {
-    for (const dir of [archive.dir, dataDir, bin]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [archive.dir, dataDir, bin, `${bin}.prev`]) rmSync(dir, { recursive: true, force: true });
   };
   return { deps, dataDir, bin, restarts, calls, server, archive, clean };
 }
@@ -184,6 +194,277 @@ describe("the updater", () => {
     } finally {
       f.clean();
     }
+  });
+});
+
+describe("update review fixes", () => {
+  const read = (file: string) => readFileSync(file, "utf8");
+
+  test("a release whose bundle is not the tagged, newer version is rejected", async () => {
+    const f = fixture();
+    const stale = makeArchive("0.1.0");
+    f.server.state.body = stale.bytes;
+    f.server.state.sums = `${sha256(stale.bytes)}  armorhermes-0.2.0.tar.gz\n`;
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind).toBe("rejected");
+      expect(read(path.join(f.bin, "armorhermes-service.js"))).toBe("// old\n");
+      expect(f.restarts).toEqual([]);
+    } finally {
+      rmSync(stale.dir, { recursive: true, force: true });
+      f.clean();
+    }
+  });
+
+  test("an archive that holds another version than its tag is rejected", async () => {
+    const f = fixture();
+    const other = makeArchive("0.3.0");
+    f.server.state.body = other.bytes;
+    f.server.state.sums = `${sha256(other.bytes)}  armorhermes-0.2.0.tar.gz\n`;
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind === "rejected" && result.reason).toContain("not the tagged 0.2.0");
+    } finally {
+      rmSync(other.dir, { recursive: true, force: true });
+      f.clean();
+    }
+  });
+
+  test("a stop that lands after the download still swaps nothing", async () => {
+    const f = fixture();
+    const box: { updater?: ReturnType<typeof createUpdater> } = {};
+    const deps: UpdaterDeps = {
+      ...f.deps,
+      smoke: async () => {
+        void box.updater?.stop();
+        return { code: 0, output: "0.2.0" };
+      },
+    };
+    box.updater = createUpdater(deps);
+    try {
+      expect((await box.updater.check()).kind).toBe("unreachable");
+      expect(readFileSync(path.join(f.bin, "armorhermes-service.js"), "utf8")).toBe("// old\n");
+      expect(f.restarts).toEqual([]);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a bundle that does not start is rejected before the swap", async () => {
+    const f = fixture({ smoke: async () => ({ code: 1, output: "SyntaxError" }) });
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind).toBe("rejected");
+      expect(read(path.join(f.bin, "armorhermes-service.js"))).toBe("// old\n");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("the swap keeps the old bin in bin.prev and marks the new build as on trial", async () => {
+    const f = fixture();
+    try {
+      expect((await createUpdater(f.deps).check()).kind).toBe("updated");
+      expect(read(path.join(`${f.bin}.prev`, "armorhermes-service.js"))).toBe("// old\n");
+      expect(read(path.join(f.bin, ".trial")).trim()).toBe(`0.2.0:${SHA}:2026-01-01T00:00:00.000Z`);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a build the wrapper rolled back is not installed again", async () => {
+    const f = fixture();
+    writeFileSync(path.join(f.bin, ".rejected"), `0.2.0:${SHA}:2026-01-01T00:00:00.000Z\n`);
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind).toBe("rejected");
+      expect(read(path.join(f.bin, "armorhermes-service.js"))).toBe("// old\n");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a service that keeps running clears its trial mark", async () => {
+    const f = fixture({ healthyMs: 5, env: { ARMORHERMES_NO_AUTO_UPDATE: "1" } });
+    writeFileSync(path.join(f.bin, ".trial"), "x\n");
+    writeFileSync(path.join(f.bin, ".trial-starts"), "x\n");
+    const updater = createUpdater(f.deps);
+    try {
+      updater.start();
+      await Bun.sleep(30);
+      expect(existsSync(path.join(f.bin, ".trial"))).toBe(false);
+      expect(existsSync(path.join(f.bin, ".trial-starts"))).toBe(false);
+    } finally {
+      await updater.stop();
+      f.clean();
+    }
+  });
+
+  test("realExec gives up on a command that hangs", async () => {
+    const started = Date.now();
+    const result = await realExec(["sh", "-c", "sleep 5"], 100);
+    expect(result.code).not.toBe(0);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  test("without an override, a download off GitHub is refused", async () => {
+    const f = fixture();
+    const fetch = f.deps.fetch;
+    const deps = {
+      ...f.deps,
+      fetch: (url: string, init: RequestInit) => fetch(String(url).replace("https://api.github.com/repos/armoriq/armorHermes", "https://api.test/x"), init),
+    };
+    delete (deps as { apiUrl?: string }).apiUrl;
+    try {
+      const result = await createUpdater(deps).check();
+      expect(result.kind).toBe("rejected");
+      expect(f.server.state.urls).not.toContain("https://dl/archive");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a plain http API is refused", async () => {
+    const f = fixture({ apiUrl: "http://api.test/repos/armoriq/armorHermes" });
+    try {
+      expect((await createUpdater(f.deps).check()).kind).toBe("unreachable");
+      expect(f.server.state.fetches).toBe(0);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a stable release with two archives uses the one named for its tag", async () => {
+    const f = fixture();
+    f.server.state.assets = [{ name: "armorhermes-0.1.9.tar.gz", browser_download_url: "https://dl/other" }, ...f.server.state.assets];
+    try {
+      expect((await createUpdater(f.deps).check()).kind).toBe("updated");
+      expect(f.server.state.urls).not.toContain("https://dl/other");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a dev release with two archives is refused", async () => {
+    const f = fixture({ channel: "dev" });
+    f.server.state.tag = "dev-latest";
+    f.server.state.assets = [{ name: "armorhermes-0.1.9.tar.gz", browser_download_url: "https://dl/other" }, ...f.server.state.assets];
+    try {
+      const result = await createUpdater(f.deps).check();
+      expect(result.kind === "rejected" && result.reason).toContain("2 archives");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a dev build older than the installed one is not installed", async () => {
+    const f = fixture({ channel: "dev" });
+    const older = makeArchive("0.2.0", SHA, "2024-01-01T00:00:00.000Z");
+    f.server.state.tag = "dev-latest";
+    f.server.state.body = older.bytes;
+    f.server.state.sums = `${sha256(older.bytes)}  armorhermes-0.2.0.tar.gz\n`;
+    try {
+      expect((await createUpdater(f.deps).check()).kind).toBe("rejected");
+      expect(read(path.join(f.bin, "armorhermes-service.js"))).toBe("// old\n");
+    } finally {
+      rmSync(older.dir, { recursive: true, force: true });
+      f.clean();
+    }
+  });
+
+  test("stop aborts a download in flight and nothing is swapped", async () => {
+    const f = fixture();
+    const fetch = f.deps.fetch;
+    const deps: UpdaterDeps = {
+      ...f.deps,
+      fetch: (url, init) =>
+        url === "https://dl/archive"
+          ? new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+          : fetch(url, init),
+    };
+    const updater = createUpdater(deps);
+    try {
+      const pending = updater.check();
+      await Bun.sleep(20);
+      await updater.stop();
+      expect((await pending).kind).toBe("unreachable");
+      expect(read(path.join(f.bin, "armorhermes-service.js"))).toBe("// old\n");
+      expect(f.restarts).toEqual([]);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a pending plugin commit that is not a SHA is never passed to hermes", async () => {
+    const f = fixture({}, { version: "0.1.0" });
+    writeFileSync(path.join(f.dataDir, "update.json"), JSON.stringify({ pendingPluginSha: "--upgrade-everything" }));
+    try {
+      await createUpdater(f.deps).check();
+      expect(f.calls).toEqual([]);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("an install of unknown origin gets a notice that claims no plugin move", async () => {
+    const f = fixture({}, { pluginSource: "unknown" });
+    try {
+      await createUpdater(f.deps).check();
+      expect(takeUpdateNotice(f.dataDir)).toBe("ArmorHermes service updated to 0.2.0.");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a download larger than the cap is refused before it is read", async () => {
+    const f = fixture();
+    const fetch = f.deps.fetch;
+    const deps: UpdaterDeps = {
+      ...f.deps,
+      fetch: async (url, init) => (url === "https://dl/archive" ? new Response("x", { headers: { "content-length": String(1024 ** 3) } }) : fetch(url, init)),
+    };
+    try {
+      const result = await createUpdater(deps).check();
+      expect(result.kind === "rejected" && result.reason).toContain("larger than");
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("a recent check makes the first check after a restart wait for the interval", async () => {
+    const f = fixture({ now: () => 1_000_000, firstCheckMs: 1, intervalMs: 60_000 });
+    writeFileSync(path.join(f.dataDir, "update.json"), JSON.stringify({ lastCheckedAt: 1_000_000 - 1000 }));
+    const updater = createUpdater(f.deps);
+    try {
+      updater.start();
+      await Bun.sleep(30);
+      expect(f.server.state.fetches).toBe(0);
+    } finally {
+      await updater.stop();
+      f.clean();
+    }
+  });
+
+  test("a check that fails outside the network path is logged", async () => {
+    const warnings: string[] = [];
+    const f = fixture({ firstCheckMs: 1, log: { info: () => {}, warn: (m) => void warnings.push(m), error: () => {} } });
+    const file = path.join(f.dataDir, "not-a-dir");
+    writeFileSync(file, "");
+    const updater = createUpdater({ ...f.deps, dataDir: file });
+    try {
+      updater.start();
+      await Bun.sleep(50);
+      expect(warnings).toContain("update check failed");
+    } finally {
+      await updater.stop();
+      f.clean();
+    }
+  });
+
+  test("a release candidate is older than its release", () => {
+    expect(isNewerVersion("1.2.3", "1.2.3-rc1")).toBe(true);
+    expect(isNewerVersion("1.2.3-rc1", "1.2.3")).toBe(false);
+    expect(isNewerVersion("1.2.3-rc2", "1.2.3-rc1")).toBe(false);
   });
 });
 

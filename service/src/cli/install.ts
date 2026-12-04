@@ -241,6 +241,8 @@ export async function installFromDir(opts: InstallOptions, deps: InstallDeps): P
     } catch (error) {
       rollback(`could not write the release (${error instanceof Error ? error.message : String(error)})`);
     }
+    // A build installed by hand is not on an update trial (see the wrapper in scripts/build.ts).
+    for (const name of [".trial", ".trial-starts"]) rmSync(path.join(paths.binDir, name), { force: true });
     log(`installed ArmorHermes ${release.version} in ${paths.binDir}`);
 
     // 2. The background service.

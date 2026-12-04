@@ -326,6 +326,24 @@ describe("installFromDir", () => {
   });
 });
 
+describe("install and the updater's trial", () => {
+  test("an install by hand ends any update trial, so the wrapper never rolls it back", async () => {
+    const src = source();
+    const h = harness();
+    try {
+      mkdirSync(h.paths.binDir, { recursive: true });
+      writeFileSync(path.join(h.paths.binDir, ".trial"), "x\n");
+      writeFileSync(path.join(h.paths.binDir, ".trial-starts"), "x\n");
+      await installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      expect(existsSync(path.join(h.paths.binDir, ".trial"))).toBe(false);
+      expect(existsSync(path.join(h.paths.binDir, ".trial-starts"))).toBe(false);
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+});
+
 describe("normalizeBackend", () => {
   test("http is allowed only for a loopback backend", () => {
     expect(normalizeBackend("http://localhost:3000")).toBe("http://localhost:3000");

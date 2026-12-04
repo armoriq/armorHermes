@@ -17,6 +17,20 @@ if [ "$major" -lt ${MIN_NODE_MAJOR} ] 2>/dev/null || [ "$major" = 0 ]; then
   echo "armorhermes-service: Node.js ${MIN_NODE_MAJOR} or later is required; set ARMORHERMES_NODE to its path" >&2
   exit 1
 fi
+# An update leaves the new build on trial (.trial) with the old one in bin.prev. A daemon start that
+# keeps failing before the service clears the trial restores the old build (src/daemon/update.ts).
+if [ $# -eq 0 ] && [ -f "$dir/.trial" ] && [ -d "$dir.prev" ]; then
+  echo x >> "$dir/.trial-starts"
+  if [ "$(wc -l < "$dir/.trial-starts")" -gt 3 ]; then
+    echo "armorhermes-service: the new build did not stay up; restoring the previous one" >&2
+    for f in ${BUNDLE} release.json ${WRAPPER}; do
+      cp "$dir.prev/$f" "$dir/.$f.rollback" && mv "$dir/.$f.rollback" "$dir/$f"
+    done
+    mv "$dir/.trial" "$dir/.rejected"
+    rm -f "$dir/.trial-starts"
+    exec "$dir/${WRAPPER}"
+  fi
+fi
 exec "$node" "$dir/${BUNDLE}" "$@"
 `;
 
