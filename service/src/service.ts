@@ -7,7 +7,7 @@ import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
 import type { Log, SessionID } from "./core/types.ts";
-import { createAuth, loginBinding } from "./daemon/auth.ts";
+import { createAuth, loginBinding, resolveBackend } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
@@ -38,12 +38,14 @@ import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
 import { AGENT_ID } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
+import { runPing } from "./reach/ping.ts";
 
 const ORG_MODE_WAIT_MS = 3_000;
 const DECIDE_BUDGET_MS = 9_500;
 const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeout]: the ArmorIQ check did not finish in time; try again." };
 const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
+const DAY_MS = 24 * 3600_000;
 const OWN_MCP_SERVER = "armoriq";
 
 export interface ServiceOptions {
@@ -337,6 +339,16 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   auditPump.start();
   usagePump.start();
   tracePump.start();
+  // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
+  const ping = () =>
+    void runPing(
+      { backend: resolveBackend(env, config.backendUrl), pluginVersion: pkg.version, telemetry, signedIn: () => auth.uploadLogin() !== null },
+      { env, ...(options.fetch ? { fetch: options.fetch } : {}) },
+    ).catch(() => undefined);
+  const pingFirst = setTimeout(ping, 30_000);
+  pingFirst.unref?.();
+  const pingDaily = setInterval(ping, DAY_MS);
+  pingDaily.unref?.();
 
   let stopping: Promise<void> | null = null;
   return {
@@ -344,6 +356,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     stop: () =>
       (stopping ??= (async () => {
         for (const t of timers) clearInterval(t);
+        clearTimeout(pingFirst);
+        clearInterval(pingDaily);
         unsubscribe();
         stopOrgMode();
         await server.stop();

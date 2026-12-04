@@ -92,6 +92,9 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/test/hold.test.ts` | `test/daemon/hold.test.ts (cases adapted to Hermes calls)` | b4e5da0767d9043dcdc2a555933973e9f1cd802c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/log.ts` | `src/daemon/log.ts` | af497dba1888a2fe64bebc4a0d7db3e7fd7a773d |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/daemon/src/armoriq.ts` | `src/service.ts (composition: access, org-mode wait, reachability recovery, signed plans)` | 602267512de05bfaf7583228051fb6bfd4ac08a5 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/ping.ts` | `src/reach/ping.ts` (telemetry gate, Hermes product, no local counts or sign-in reminder) | b72be6fb3991e0bdea83a5c876ca9b94b561a3d6 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/state.ts` | `src/reach/state.ts` (armorhermes reach dir; telemetry replaces the opencode settings file) | efa6406c8d93b074483c943e4c39d80512077cb6 |
+| armoriq/armorOpenCode | dev | 8b8f773 | `src/reach/messages.ts` | `src/reach/messages.ts` (the notice only) | 4ffb18e638493525334c0e82f8ab9236031918fb |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy.mjs` | `src/core/policy-state.ts`, `src/daemon/policy-state-file.ts` (state, history, server ownership; a bad file is an error, not an allow-all reset) | 450e59e34ff8f9c5279aef576c96e0686a609dcd |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/armor-policy-commands.mjs` | `src/hermes/policy-commands.ts`, `src/core/policy-proposal.ts`, `src/core/policy-draft.ts` (list, view, export, staged proposals, drafts, review diff and risk lines, in Hermes tool names) | 849436a3c49297a94dd858cb5f57c8e9f8374693 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-templates.mjs` | `src/core/policy-templates.ts` (eight templates in Hermes tool names) | 6ee3ebaf9f1ade630532c7d52b971055f438e61d |
@@ -107,6 +110,7 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/reach/ping.ts` | phase 4: the ping needs `telemetryOn` and the two environment opt-outs; there are no local counts, no sign-in reminder and no settings file beyond the existing `settings.json` |
 | `src/evidence/trace-pump.ts` | phase 4: `record` and each pass check consent; `/v1/traces` is never called while telemetry is off; a Hermes model id is sent as-is (no display-name map); `model_error` ends its span with `error`; a subagent is a `delegation.*` operation on the parent turn |
 | `src/evidence/usage-pump.ts` | phase 4: `record`/`backfill` drop unless consent is live for the current login; each pass also checks consent, so turning it off leaves queued batches untouched; turn latency is in memory per login (no disk `TurnTimingStore`) |
 | `src/evidence/backend-usage.ts` | phase 4: every JSON read refuses a symlink or a file not owned by this user, and every write is `0600` in a `0700` directory; `sessions` is always `[]` |
