@@ -17,8 +17,10 @@ import { createReachability } from "./daemon/reachability.ts";
 import { loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
+import { createUsagePump } from "./evidence/usage-pump.ts";
 import { createHermesAudit } from "./hermes/audit.ts";
-import { createObserver } from "./hermes/observe.ts";
+import { createObserver, type EventSink } from "./hermes/observe.ts";
+import { toStepUsage } from "./hermes/usage-events.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
 import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
@@ -120,8 +122,20 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? loginBinding(login) : null;
   };
   const telemetry = () => telemetryOn(loadSettings(settingsFile(policyFile)), binding());
-  // Part 1 wires no telemetry sink; parts 4 and 5 add usage and trace sinks here.
-  const observer = createObserver({ audit, sinks: [], telemetry });
+  const usagePump = createUsagePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
+  const conversationOfSession = (session: string) => sessions.conversationOf(session);
+  // Usage and turn latency are the first telemetry sink. Part 5 adds the trace sink beside it.
+  const usageSink: EventSink = (event) => {
+    const step = toStepUsage(event, conversationOfSession);
+    if (step) usagePump.record(step);
+    const data = isRecord(event.data) ? event.data : {};
+    const session = typeof data.session_id === "string" ? data.session_id : "";
+    const turn = typeof data.turn_id === "string" ? data.turn_id : "";
+    if (!session || !turn) return;
+    if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, Date.now());
+    if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, Date.now());
+  };
+  const observer = createObserver({ audit, sinks: [usageSink], telemetry });
 
   const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
   let firstBundlePull: Promise<unknown> = Promise.resolve();
@@ -243,7 +257,9 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
     command: async (body) => {
       try {
-        return await runCommand(body);
+        const reply = await runCommand(body);
+        if (/^settings\b/i.test(String(body.text ?? "").trim())) usagePump.kick();
+        return reply;
       } catch (error) {
         log.error("command failed", { error: String(error) });
         return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
@@ -276,6 +292,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     publish();
     syncOrg();
     auditPump.kick();
+    usagePump.kick();
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
   const drain = () => void drainSpool(paths.spool, (event) => observer.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
@@ -284,6 +301,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   syncOrg();
   drain();
   auditPump.start();
+  usagePump.start();
 
   let stopping: Promise<void> | null = null;
   return {
@@ -295,6 +313,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         stopOrgMode();
         await server.stop();
         await auditPump.stop();
+        await usagePump.stop();
         policy.stop();
         bundle.stop();
         auth.stop();

@@ -77,6 +77,10 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/backend-usage.ts` | `src/evidence/backend-usage.ts` (no titles, runs or `reportRun`; symlink-safe reads; `sessions` always empty) | 37cd1b1081d779da233120e4a6695fa5099f58d2 |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-io.test.ts` | `test/evidence/backend-usage.test.ts` (store cases from armorOpenCode's version; title/source cases left out) | 0425eb1ba2e185b55ab0beb9a44bc3701624cf3c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/usage.ts` | `src/evidence/usage-pump.ts` (no runs or titles; telemetry gate; turn latency folded in from `pumps/latency.ts`) | c3ac0b4227f4d62310b426840cc7f7a5d9cff96b |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/latency.ts` | `src/evidence/usage-pump.ts` (samples kept in memory per login, not on disk) | 8d5552b713c0eee75582c3c4291da89d9fac75a1 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage.test.ts` | `test/evidence/usage-pump.test.ts`, `test/evidence/usage-e2e.test.ts` (fake client instead of the conmap stub; socket e2e added) | 092ab8e1dcd7b8f6f176a32e8afe9de1885ffb8a |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-stub.ts` | `test/evidence/usage-e2e.test.ts` (the two token-usage routes only) | 035a2a6d375bd8e5892ee1b2dd0193d628661667 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/pumps/audit.ts` | `src/evidence/audit-pump.ts` | 011d75777baaafba9c982f285b74b50b744b099f |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/context.ts` | `src/evidence/context.ts (Uploads, EvidenceDeps)` | 2d39548aa735cd2a8e9c10fa6acd589dcd0cabb4 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/test/audit.test.ts` | `test/evidence/audit.test.ts (attribution test left out)` | c49f12d6618cf403e304c93ec34211b4ffa3be4d |
@@ -100,6 +104,7 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/evidence/usage-pump.ts` | phase 4: `record`/`backfill` drop unless consent is live for the current login; each pass also checks consent, so turning it off leaves queued batches untouched; turn latency is in memory per login (no disk `TurnTimingStore`) |
 | `src/evidence/backend-usage.ts` | phase 4: every JSON read refuses a symlink or a file not owned by this user, and every write is `0600` in a `0700` directory; `sessions` is always `[]` |
 | `src/evidence/context.ts` | phase 4: `PRODUCT` added; titles and the Antigravity agent id are not |
 | `src/core/usage.ts` | phase 4: `callKey` returns `messageId` alone when `partId` is empty, so a Hermes record keeps its exact `api_request_id` (or `turn_id:api_call_count`); `toParts`/`splitParts` carry no session titles |
