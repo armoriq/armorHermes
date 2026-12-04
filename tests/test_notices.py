@@ -224,3 +224,12 @@ def test_a_slow_backfill_does_not_delay_the_session_hook():
     assert time.time() - started < 0.5
     assert posted == ["hi"]
     release.set()
+
+
+def test_a_backfill_flag_that_is_not_true_starts_nothing():
+    import threading
+
+    done = threading.Event()
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": "yes", "backfillToken": "t"}), backfill=lambda *a: done.set())
+    banner.on_session(session_id="s1")
+    assert not done.wait(0.1)

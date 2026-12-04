@@ -283,6 +283,7 @@ def test_a_refused_telemetry_answer_is_shown_and_not_hidden(tmp_path):
     client = FakeClient({"text": "Sign in first to share telemetry."})
     text = first_run(client, tmp_path, pick).handle("")
     assert "Sign in first to share telemetry." in text
+    assert "Run /armor settings telemetry on after you sign in." in text
     assert (tmp_path / "state" / "first-run.json").exists()
 
 

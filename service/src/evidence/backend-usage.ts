@@ -7,6 +7,7 @@ import {
   callKey,
   entriesDigest,
   hourKey,
+  validAt,
   type UsageCallSession,
   type UsageSnapshot,
 } from "../core/usage.ts";
@@ -90,7 +91,8 @@ export const newBatchId = () => randomUUID();
 // One directory per backend, product, user and device, as ArmorClaude live-usage liveDir.
 export function scopeDir(dataDir: string, login: Login): string {
   const id = createHash("sha256")
-    .update(JSON.stringify([login.backend, PRODUCT, login.userId, login.deviceId]))
+    // The key is part of the id: API-key logins have no user id, and two keys must never share a queue.
+    .update(JSON.stringify([login.backend, PRODUCT, login.userId, login.deviceId, login.apiKey]))
     .digest("hex")
     .slice(0, 32);
   return path.join(dataDir, "usage", id);
@@ -177,7 +179,7 @@ function parseStep(v: unknown): StepUsage | null {
   const e = v.entry;
   const tokens = [count(e.inputTokens), count(e.outputTokens), count(e.cacheReadTokens), count(e.cacheWriteTokens)] as const;
   if (typeof sessionId !== "string" || typeof messageId !== "string" || typeof partId !== "string" || typeof repo !== "string") return null;
-  if (typeof e.model !== "string" || count(at) === null || tokens.some((t) => t === null)) return null;
+  if (typeof e.model !== "string" || typeof at !== "number" || !validAt(at) || tokens.some((t) => t === null)) return null;
   const [inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens] = tokens.map(Number);
   const costUsd = v.costUsd === null || v.costUsd === undefined ? null : count(v.costUsd);
   if (costUsd === null && v.costUsd !== null && v.costUsd !== undefined) return null;

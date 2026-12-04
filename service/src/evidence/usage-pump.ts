@@ -45,7 +45,8 @@ export interface UsagePump {
   readonly name: "usage";
   record(step: StepUsage): void;
   // History rows from part 6 travel the same path; their keys are already unique.
-  backfill(steps: readonly StepUsage[]): Promise<void>;
+  // True once the steps are saved on disk; false when consent is off or the save failed.
+  backfill(steps: readonly StepUsage[]): Promise<boolean>;
   turnStarted(sessionId: string, turnId: string, at: number): void;
   turnEnded(sessionId: string, turnId: string, at: number): void;
   // Terminal lifecycle: start() once, stop() once. A stopped pump never starts again.
@@ -270,7 +271,8 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     const { turnLatencyPayloads } = await import("@armoriq/sdk/dist/turn_latency.js");
     for (const [sessionId, samples] of [...state.samples]) {
       const identity = { product: PRODUCT, sessionId, deviceId: login.deviceId, deviceName: login.deviceName };
-      let allOk = true;
+      // Each payload is the session's whole day; the backend replaces the row, so samples are kept
+      // (bounded by MAX_SAMPLES) and an unchanged day is skipped by its digest.
       for (const payload of turnLatencyPayloads(identity, samples)) {
         const key = `${sessionId}|${payload.usageDate}`;
         const digest = JSON.stringify(payload);
@@ -280,12 +282,8 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
           state.sentLatency.set(key, digest);
           if (state.sentLatency.size > MAX_SENT_LATENCY) state.sentLatency.delete(state.sentLatency.keys().next().value!);
         }
-        else {
-          allOk = false;
-          log.warn("latency: not sent", { usageDate: payload.usageDate, reason: res.reason });
-        }
+        else log.warn("latency: not sent", { usageDate: payload.usageDate, reason: res.reason });
       }
-      if (allOk) state.samples.delete(sessionId);
     }
   }
 
@@ -407,10 +405,14 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     },
     async backfill(steps) {
       const ready = current();
-      if (!ready) return;
-      stateOf(ready.dir).steps.push(...steps);
+      if (!ready) return false;
+      const state = stateOf(ready.dir);
+      state.steps.push(...steps);
       await persist();
+      // A failed save puts the steps back; any of ours still pending means they were not saved.
+      const saved = steps.every((step) => !state.steps.includes(step)) && current() !== null;
       this.kick();
+      return saved;
     },
     turnStarted(sessionId, turnId, at) {
       const ready = current();

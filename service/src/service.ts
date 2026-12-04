@@ -47,12 +47,16 @@ const TIMED_OUT = { verdict: "deny", message: "ArmorIQ blocked this call [timeou
 const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
 const DAY_MS = 24 * 3600_000;
+const CONSENT_EVERY_MS = 5_000;
 const OWN_MCP_SERVER = "armoriq";
 
 export interface ServiceOptions {
   readonly env: Env;
   readonly log?: Log;
   readonly fetch?: Fetch;
+  // Test seams for the anonymous daily ping.
+  readonly ping?: typeof runPing;
+  readonly pingFirstMs?: number;
 }
 
 export interface RunningService {
@@ -306,11 +310,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     command: async (body) => {
       try {
         const reply = await runCommand(body);
-        if (/^settings\b/i.test(String(body.text ?? "").trim())) {
-          consent.refresh();
-          usagePump.kick();
-          tracePump.kick();
-        }
+        // Any command may change consent ("settings ..." or "policy settings ..."), so read it again.
+        consent.refresh();
+        usagePump.kick();
+        tracePump.kick();
         return reply;
       } catch (error) {
         log.error("command failed", { error: String(error) });
@@ -328,6 +331,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         file: backfillFile,
         token: pendingBackfillToken,
         consumeToken: () => void (pendingBackfill = null),
+        since: () => {
+          const since = consent.since();
+          return since === null ? null : Date.parse(since);
+        },
         backfill: (steps) => usagePump.backfill(steps),
       }),
   };
@@ -358,7 +365,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
   const drain = () => void drainSpool(paths.spool, (event) => observer.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
-  const timers = [setInterval(drain, SPOOL_EVERY_MS), setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS)];
+  const timers = [
+    setInterval(drain, SPOOL_EVERY_MS),
+    setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS),
+    // A hand edit or delete of settings.json takes effect within this period, without a restart.
+    setInterval(() => consent.refresh(), CONSENT_EVERY_MS),
+  ];
   for (const t of timers) t.unref?.();
   syncOrg();
   drain();
@@ -367,11 +379,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   tracePump.start();
   // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
   const ping = () =>
-    void runPing(
+    void (options.ping ?? runPing)(
       { backend: resolveBackend(env, config.backendUrl), pluginVersion: pkg.version, telemetry, signedIn: () => auth.uploadLogin() !== null },
       { env, ...(options.fetch ? { fetch: options.fetch } : {}) },
     ).catch(() => undefined);
-  const pingFirst = setTimeout(ping, 30_000);
+  const pingFirst = setTimeout(ping, options.pingFirstMs ?? 30_000);
   pingFirst.unref?.();
   const pingDaily = setInterval(ping, DAY_MS);
   pingDaily.unref?.();

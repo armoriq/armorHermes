@@ -28,6 +28,20 @@ export const hourKey = (h: { usageDate: string; usageHour: number }) =>
 export const entriesDigest = (entries: readonly TokenUsageEntry[]) =>
   createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 
+// A usage time outside 2000 to 2100 is a bad clock or a bad payload. new Date() of it would throw.
+const MIN_AT_MS = Date.UTC(2000, 0, 1);
+const MAX_AT_MS = Date.UTC(2100, 0, 1);
+export const validAt = (ms: number): boolean => Number.isFinite(ms) && ms >= MIN_AT_MS && ms < MAX_AT_MS;
+
+// The SDK refuses a session id or call key over 200 characters, and that refusal is final.
+export const MAX_ID_LENGTH = 200;
+export const boundedId = (id: string): string =>
+  id.length <= MAX_ID_LENGTH ? id : `sha256:${createHash("sha256").update(id).digest("hex")}`;
+
+// The SDK accepts whole token counts only.
+export const wholeCount = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+
 const hourOf = (at: number) => {
   const iso = new Date(at).toISOString();
   return { usageDate: iso.slice(0, 10), usageHour: Number(iso.slice(11, 13)) };
@@ -38,6 +52,7 @@ const sessionHour = (sessionId: string, h: { usageDate: string; usageHour: numbe
 export function bucketByHour(steps: readonly StepUsage[]): HourBucket[] {
   const hours = new Map<string, { key: HourKey; repo: string; models: Map<string, TokenUsageEntry> }>();
   for (const step of steps) {
+    if (!validAt(step.at)) continue;
     const key: HourKey = { sessionId: step.sessionId, ...hourOf(step.at) };
     const id = sessionHour(key.sessionId, key);
     let hour = hours.get(id);

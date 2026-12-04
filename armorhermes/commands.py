@@ -157,6 +157,8 @@ class Commands:
         reply = self._forward("settings telemetry on", session_id)
         if reply is None:
             return "\n\nFirst run: the local ArmorIQ service is not running, so telemetry was not changed. Run /armor settings telemetry on later."
+        if reply.startswith("Sign in first"):
+            return f"\n\n{reply} Run /armor settings telemetry on after you sign in."
         if not reply.startswith("Telemetry is on"):
             return f"\n\n{reply}"
         return ""

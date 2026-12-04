@@ -101,7 +101,7 @@ class Events:
 
     def emit(self, event: str, data: dict) -> None:
         try:
-            self.queue.put_nowait({"event": event, "data": _clean(data, 0, set())})
+            self.queue.put_nowait({"event": event, "data": _clean(data, 0, set()), "at": time.time()})
         except queue.Full:
             self._drop()
             return
@@ -148,7 +148,7 @@ class Events:
 
     def _spool(self, item: dict) -> None:
         try:
-            line = (json.dumps({**item, "at": time.time()}, default=str) + "\n").encode("utf-8")
+            line = (json.dumps({"at": time.time(), **item}, default=str) + "\n").encode("utf-8")
             _private_dirs(self.spool_path.parent)
             fd = os.open(self.spool_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "ab") as fh:

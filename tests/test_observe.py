@@ -1,5 +1,6 @@
 import json
 import stat
+import time
 
 import pytest
 
@@ -279,3 +280,25 @@ def test_spooled_events_carry_the_time(tmp_path):
     events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
     events.process({"event": "post_tool_call", "data": {}})
     assert isinstance(json.loads(spool.read_text())["at"], float)
+
+
+def test_live_events_carry_the_time_they_happened(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    before = time.time()
+    events.hook("post_llm_call")(session_id="s", turn_id="t", model="m")
+    item = events.queue.get_nowait()
+    assert before <= item["at"] <= time.time()
+
+
+def test_a_spooled_event_keeps_the_time_it_happened(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "post_tool_call", "data": {}, "at": 1_790_000_000.5})
+    assert json.loads(spool.read_text())["at"] == 1_790_000_000.5
+
+
+def test_auxiliary_calls_keep_the_call_count(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_auxiliary_call")(session_id="s", aux_task="title", model="m", api_call_count=3, ended_at=1.5)
+    data = events.queue.get_nowait()["data"]
+    assert data["api_call_count"] == 3 and data["ended_at"] == 1.5

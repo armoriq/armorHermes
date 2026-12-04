@@ -97,4 +97,30 @@ describe("toStepUsage", () => {
     expect(toStepUsage({ event: "post_api_request" }, conversationOf)).toBeNull();
     expect(toStepUsage(event("post_api_request", { session_id: "", conversation_id: "" }), conversationOf)).toBeNull();
   });
+
+  test("an ended_at outside 2000 to 2100 falls back to now instead of breaking the hour", () => {
+    const before = Date.now();
+    for (const ended_at of [1e13, -5, 1e300, 1]) {
+      const step = toStepUsage(event("post_api_request", { ended_at }), conversationOf);
+      expect(step!.at).toBeGreaterThanOrEqual(before);
+      expect(step!.at).toBeLessThanOrEqual(Date.now());
+    }
+  });
+
+  test("fractional token counts are rounded to whole numbers", () => {
+    const step = toStepUsage(event("post_api_request", { usage: { ...usage, input_tokens: 5.5, output_tokens: 2.4 } }), conversationOf);
+    expect(step!.entry.inputTokens).toBe(6);
+    expect(step!.entry.outputTokens).toBe(2);
+    expect(Number.isInteger(step!.reasoningTokens)).toBe(true);
+  });
+
+  test("a key or session longer than 200 characters becomes a stable short hash", () => {
+    const long = "x".repeat(300);
+    const a = toStepUsage(event("post_api_request", { api_request_id: long }), () => long);
+    const b = toStepUsage(event("post_api_request", { api_request_id: long }), () => long);
+    expect(a!.messageId.length).toBeLessThanOrEqual(200);
+    expect(String(a!.sessionId).length).toBeLessThanOrEqual(200);
+    expect(a!.messageId).toBe(b!.messageId);
+    expect(toStepUsage(event("post_api_request", { api_request_id: "short" }), conversationOf)!.messageId).toBe("short");
+  });
 });

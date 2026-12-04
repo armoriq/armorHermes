@@ -1,13 +1,15 @@
 import { computeCostUsd, MODEL_PRICES } from "@armoriq/sdk/dist/observability/model-prices.js";
 import type { SessionID, StepUsage, TokenUsageEntry } from "../core/types.ts";
+import { boundedId, validAt, wholeCount } from "../core/usage.ts";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-// A token count: a finite, non-negative number. Anything else makes the whole event unusable.
-const count = (value: unknown): number | null =>
+// A token count: a finite, non-negative number, rounded. Anything else makes the whole event unusable.
+const count = wholeCount;
+const seconds = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 
 // Absent cache and reasoning buckets are 0; a present but malformed one invalidates the event.
@@ -44,10 +46,11 @@ export function toStepUsage(event: unknown, conversationOf: (session: string) =>
   const key = requestId || (text(data.turn_id) && callCount !== null ? `${text(data.turn_id)}:${callCount}` : "");
   if (!key) return null;
 
-  const endedAt = count(data.ended_at);
-  const at = endedAt === null ? Date.now() : Math.round(endedAt * 1000);
+  const endedAt = seconds(data.ended_at);
+  const endedMs = endedAt === null ? Number.NaN : Math.round(endedAt * 1000);
+  const at = validAt(endedMs) ? endedMs : Date.now();
   const entry: TokenUsageEntry = {
-    model: text(data.model) || "unknown",
+    model: (text(data.model) || "unknown").slice(0, 128),
     inputTokens,
     outputTokens,
     cacheReadTokens,
@@ -55,8 +58,8 @@ export function toStepUsage(event: unknown, conversationOf: (session: string) =>
   };
   const auxTask = kind === "post_auxiliary_call" ? text(data.aux_task) : "";
   return {
-    sessionId: conversationOf(session) as SessionID,
-    messageId: key,
+    sessionId: boundedId(conversationOf(session)) as SessionID,
+    messageId: boundedId(key),
     partId: "",
     at,
     repo: "",

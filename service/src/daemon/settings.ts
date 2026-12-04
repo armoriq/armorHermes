@@ -46,7 +46,7 @@ export interface Consent {
   current(): boolean;
   // The moment consent was granted, so a spooled event from before it is not exported.
   since(): string | null;
-  // Reads the file again. Called after a settings command, never on a hook.
+  // Reads the file again. Called after every command and on a timer, never on a hook.
   refresh(): void;
 }
 

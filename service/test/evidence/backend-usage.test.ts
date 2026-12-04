@@ -11,6 +11,7 @@ import {
   enqueueBatches,
   isFenced,
   mergeSteps,
+  parseSessionState,
   queuedBatches,
   readSession,
   refuse,
@@ -33,7 +34,7 @@ const step = (key: string, sessionId = "ses_1"): StepUsage => ({
   sessionId: sessionId as SessionID,
   messageId: key,
   partId: "",
-  at: 0,
+  at: Date.parse("2026-12-01T00:00:00Z"),
   repo: "/repo",
   entry: { model: "m", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 },
   reasoningTokens: 0,
@@ -250,5 +251,22 @@ describe("a malformed queued record", () => {
     const [queued] = await queuedBatches(dir);
     expect(queued!.batch.calls).toEqual([]);
     expect(queued!.batch.snapshots).toHaveLength(1);
+  });
+
+  test("two API-key logins with no user id never share a folder", () => {
+    const envLogin = (apiKey: string) => ({ backend: "https://api.test", apiKey, userId: "", deviceId: "d1", orgId: "", email: "", deviceName: "n" });
+    const a = scopeDir("/data", envLogin("ak_A") as never);
+    const b = scopeDir("/data", envLogin("ak_B") as never);
+    expect(a).not.toBe(b);
+    expect(a).not.toContain("ak_A");
+  });
+});
+
+describe("parseSessionState", () => {
+  test("a stored step whose time is out of range is dropped", () => {
+    const stored = { model: "m", inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const good = { sessionId: "s", messageId: "a", partId: "", at: Date.parse("2026-12-01T10:00:00Z"), repo: "", entry: stored, reasoningTokens: 0, costUsd: null };
+    const state = parseSessionState({ steps: [good, { ...good, messageId: "b", at: 1e23 }] });
+    expect(state.steps.map((s) => s.messageId)).toEqual(["a"]);
   });
 });

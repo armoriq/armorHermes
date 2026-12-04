@@ -63,6 +63,18 @@ describe("backfillSteps", () => {
     expect(unknown!.costUsd).toBeNull();
   });
 
+  test("a start time outside 2000 to 2100 is skipped, and counts are whole numbers", () => {
+    expect(backfillSteps([row({ started_at: 1e13 }), row({ started_at: 5 })])).toEqual([]);
+    const [step] = backfillSteps([row({ input_tokens: 10.6 })]);
+    expect(step!.entry.inputTokens).toBe(11);
+  });
+
+  test("a long id or model gives a key the SDK accepts", () => {
+    const [step] = backfillSteps([row({ id: "i".repeat(300), model: "m".repeat(300) })]);
+    expect(step!.messageId.length).toBeLessThanOrEqual(200);
+    expect(String(step!.sessionId).length).toBeLessThanOrEqual(200);
+  });
+
   test("duplicate session and model rows count once", () => {
     expect(backfillSteps([row(), row({ input_tokens: 999 })])).toHaveLength(1);
   });
@@ -111,7 +123,8 @@ describe("backfillRequest", () => {
       file: f,
       token: () => token,
       consumeToken: () => void (token = null),
-      backfill: (s: readonly unknown[]) => void steps.push(s.length),
+      since: () => null as number | null,
+      backfill: async (s: readonly unknown[]) => (steps.push(s.length), true),
     } satisfies BackfillDeps;
     return { f, steps, setToken: (next: string | null) => (token = next), value };
   }
@@ -144,6 +157,46 @@ describe("backfillRequest", () => {
     expect(hasBackfilled(d.f, "b1")).toBe(false);
   });
 
+  test("501 rows with a valid token are refused without a marker", async () => {
+    const d = deps();
+    expect(await backfillRequest({ sessions: Array.from({ length: 501 }, (_, i) => row({ id: `s${i}` })), token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(d.steps).toEqual([]);
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+  });
+
+  test("a login that already has a marker is refused even with a valid token", async () => {
+    const d = deps();
+    markBackfilled(d.f, "b1");
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(d.steps).toEqual([]);
+  });
+
+  test("batches before the final one keep the token; the final one writes the marker", async () => {
+    const d = deps();
+    expect(await backfillRequest({ sessions: [row({ id: "a" })], token: "tok-1", final: false }, d.value)).toEqual({ accepted: 1 });
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+    expect(await backfillRequest({ sessions: [row({ id: "b" })], token: "tok-1", final: false }, d.value)).toEqual({ accepted: 1 });
+    expect(await backfillRequest({ sessions: [row({ id: "c" })], token: "tok-1", final: true }, d.value)).toEqual({ accepted: 1 });
+    expect(hasBackfilled(d.f, "b1")).toBe(true);
+    expect(await backfillRequest({ sessions: [row({ id: "d" })], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(d.steps).toEqual([1, 1, 1]);
+  });
+
+  test("a pump that did not save writes no marker", async () => {
+    const d = deps();
+    (d.value as { backfill: BackfillDeps["backfill"] }).backfill = async () => false;
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+  });
+
+  test("sessions active since consent are left to live counting", async () => {
+    const d = deps();
+    (d.value as { since: () => number | null }).since = () => 1_790_000_500_000;
+    const rows = [row({ id: "old", last_active: 1_790_000_100 }), row({ id: "live", last_active: 1_790_000_600 }), row({ id: "nolast", started_at: 1_790_000_900 })];
+    expect(await backfillRequest({ sessions: rows, token: "tok-1" }, d.value)).toEqual({ accepted: 3 });
+    expect(d.steps).toEqual([1]);
+  });
+
   test("rows that are all bad are refused without a marker", async () => {
     const d = deps();
     expect(await backfillRequest({ sessions: [row({ id: "" })], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
@@ -163,7 +216,8 @@ describe("backfill token", () => {
       file: f,
       token: () => token,
       consumeToken: () => void (token = null),
-      backfill: (s: readonly unknown[]) => void calls.push(s.length),
+      since: () => null as number | null,
+      backfill: async (s: readonly unknown[]) => (calls.push(s.length), true),
     } satisfies BackfillDeps;
     return { f, calls, setToken: (next: string | null) => (token = next), value };
   };
@@ -196,6 +250,7 @@ describe("backfill token", () => {
     (d.value as { backfill: BackfillDeps["backfill"] }).backfill = async () => {
       await gate;
       d.calls.push(1);
+      return true;
     };
     const call = backfillRequest({ sessions: [row()], token: "tok-1" }, d.value);
     expect(hasBackfilled(d.f, "b1")).toBe(false);

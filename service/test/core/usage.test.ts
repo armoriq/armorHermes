@@ -71,9 +71,9 @@ describe("bucketByHour", () => {
 
 describe("snapshots", () => {
   test("carry armored, a bounded repo and the revision", () => {
-    const [bucket] = bucketByHour([step("a", 0, { model: "m" }, "ses_1")]);
+    const [bucket] = bucketByHour([step("a", at("2026-12-01T00:00:00Z"), { model: "m" }, "ses_1")]);
     const [snapshot] = toSnapshots([{ ...bucket!, repo: "r".repeat(500) }], 7);
-    expect(snapshot).toMatchObject({ sessionId: "ses_1", usageDate: "1970-01-01", usageHour: 0, revision: 7, armored: true });
+    expect(snapshot).toMatchObject({ sessionId: "ses_1", usageDate: "2026-12-01", usageHour: 0, revision: 7, armored: true });
     expect(snapshot!.repo).toHaveLength(200);
   });
 
@@ -136,5 +136,13 @@ describe("packBatches", () => {
       expect(batch.snapshots.reduce((n, s) => n + s.entries.length, 0)).toBeLessThanOrEqual(MAX_BATCH_ENTRIES);
       expect(Buffer.byteLength(JSON.stringify({ generation: "g", batchId: "b", ...batch }))).toBeLessThanOrEqual(MAX_BATCH_BYTES);
     }
+  });
+
+  test("bucketByHour skips a step whose time is out of range instead of throwing", () => {
+    const good = step("good", at("2026-12-01T10:15:00Z"), { model: "m" });
+    const bad = { ...good, messageId: "bad", at: 1e23 };
+    const buckets = bucketByHour([bad, good]);
+    expect(buckets).toHaveLength(1);
+    expect(buckets[0]!.usageHour).toBe(10);
   });
 });

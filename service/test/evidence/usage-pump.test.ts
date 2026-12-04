@@ -204,6 +204,21 @@ describe("usage pump", () => {
     s.cleanup();
   });
 
+  test("a later turn re-sends the whole day, so the backend keeps both turns", async () => {
+    const s = setup();
+    s.pump.turnStarted("ses_1", "turn-1", 1_000);
+    s.pump.turnEnded("ses_1", "turn-1", 1_100);
+    s.pump.start();
+    await until(() => s.latency.length > 0);
+    s.pump.turnStarted("ses_1", "turn-2", 2_000);
+    s.pump.turnEnded("ses_1", "turn-2", 2_300);
+    s.pump.kick();
+    await until(() => s.latency.length > 1);
+    await s.pump.stop();
+    expect(s.latency[1]).toMatchObject({ sessionId: "ses_1", sampleCount: 2, totalMs: 400 });
+    s.cleanup();
+  });
+
   test("telemetry off records no latency", async () => {
     const s = setup({ telemetry: () => false });
     s.pump.turnStarted("ses_1", "turn-1", 1_000);
