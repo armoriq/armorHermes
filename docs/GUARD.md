@@ -2,7 +2,7 @@
 
 The guard (`armorhermes/guard.py`, with `programs.py` and `shell_syntax.py`) runs before the ArmorIQ daemon is asked, in every mode, Monitor included. It stops the agent from reading ArmorIQ or Hermes secrets and from changing the settings that keep ArmorIQ in control. Policy decisions about everything else belong to the daemon.
 
-It is defence in depth. The real lock for an organisation is the root-owned managed config (`/etc/hermes/config.yaml` pinning `plugins.enabled` and `plugins.disabled: []`), plus OS file permissions.
+It is defence in depth. For an organisation the strongest lock is the root-owned managed config (`/etc/hermes/config.yaml` pinning `plugins.enabled` and a `plugins.disabled` list without armorhermes), plus OS file permissions; it does not stop `--safe-mode`, `hermes plugins remove` or deleting the plugin folder.
 
 ## What it protects
 
@@ -49,4 +49,4 @@ Every Hermes home counts: in profile mode both the profile home and the default 
 - Unresolved variables in plain reads (`cat $FILE`) pass when nothing names a protected place; exporting a protected path is blocked instead.
 - Tools another plugin runs with `ctx.dispatch_tool` skip all hooks (Hermes limit).
 - Another plugin's `pre_tool_call` `modify` can change arguments after ArmorIQ decided (Hermes limit).
-- Hermes is started by the user; `--safe-mode` or a disabled plugin at launch is only prevented by the managed config.
+- Hermes is started by the user. `--safe-mode`, `hermes plugins remove armorhermes`, deleting `~/.hermes/plugins/armorhermes`, `--ignore-user-config` and a `HERMES_MANAGED_DIR` that points elsewhere all turn ArmorHermes off, and the org lock stops none of them: it pins only the plugin lists (so `hermes plugins disable` and `config set` cannot unload it), approvals and the runtime.

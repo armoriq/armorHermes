@@ -2,7 +2,7 @@
 // session. The service keeps protocol v1 and every request kind the previous release sends.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,8 +44,19 @@ function ask(kind: string, body: Record<string, unknown> = {}): Promise<Record<s
   });
 }
 
-describe("protocol v1 after an update", () => {
-  test.each([
+// Every kind the plugin sends, read from its source, so a new kind cannot ship without a row here.
+function pluginKinds(): Set<string> {
+  const dir = path.resolve(import.meta.dir, "../../../armorhermes");
+  const kinds = new Set<string>();
+  for (const file of readdirSync(dir).filter((name) => name.endsWith(".py"))) {
+    const text = readFileSync(path.join(dir, file), "utf8");
+    for (const match of text.matchAll(/\brequest\(\s*"([a-z_]+)"/g)) kinds.add(match[1] as string);
+    for (const match of text.matchAll(/ToolSpec\(\s*"[^"]+",\s*"([a-z_]+)"/g)) kinds.add(match[1] as string);
+  }
+  return kinds;
+}
+
+const ROWS: [string, Record<string, unknown>][] = [
     ["decide", { tool: "read_file", toolset: "", capability: "read", args: { path: "/tmp/x" }, ids, cwd: "/tmp", workspace: "/tmp" }],
     ["register_plan", { args: { goal: "g", steps: [] }, ids }],
     ["policy_read", { args: {}, ids }],
@@ -56,8 +67,17 @@ describe("protocol v1 after an update", () => {
     ["banner", { ids, platform: "cli" }],
     ["backfill", { sessions: [], ids, token: "nope", final: true }],
     ["event", { event: "post_tool_call", data: {}, at: 1 }],
-  ])("the %s kind is still handled", async (kind, body) => {
+];
+
+describe("protocol v1 after an update", () => {
+  test("every kind the plugin sends has a row", () => {
+    const tested = new Set(ROWS.map(([kind]) => kind));
+    expect([...pluginKinds()].filter((kind) => !tested.has(kind))).toEqual([]);
+    expect(pluginKinds().size).toBeGreaterThan(5);
+  });
+
+  test.each(ROWS)("the %s kind is answered without an error", async (kind, body) => {
     const reply = await ask(kind, body);
-    expect(reply.error).not.toBe("unknown request kind");
+    expect(reply.error).toBeUndefined();
   });
 });

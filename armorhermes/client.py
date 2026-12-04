@@ -15,6 +15,8 @@ from pathlib import Path
 
 PROTOCOL_VERSION = 1
 SIGNED_KINDS = frozenset({"command"})
+# Signed when the key is readable: the service trusts a banner's org claim only with a valid MAC.
+OPTIONALLY_SIGNED_KINDS = frozenset({"banner"})
 MAX_REPLY_BYTES = 1 << 20
 MAX_REQUEST_BYTES = 1 << 20
 DARWIN_SOL_LOCAL = 0
@@ -44,6 +46,11 @@ class Client:
         try:
             if kind in SIGNED_KINDS:
                 frame["auth"] = _request_mac(_read_key(self.key_path), request_id, kind, body)
+            elif kind in OPTIONALLY_SIGNED_KINDS:
+                try:
+                    frame["auth"] = _request_mac(_read_key(self.key_path), request_id, kind, body)
+                except (OSError, ValueError):
+                    pass
             payload = (json.dumps(frame, default=str) + "\n").encode("utf-8")
             if len(payload) > MAX_REQUEST_BYTES:
                 raise ValueError("request too large")
@@ -96,11 +103,11 @@ def _request_mac(key: bytes, request_id: str, kind: str, body: dict) -> str:
     def field(value: object) -> str:
         return value if isinstance(value, str) else ""
 
-    message = json.dumps(
-        ["request", request_id, kind, field(body.get("text")), field(ids.get("session_id")), field(ids.get("conversation_id"))],
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    fields = ["request", request_id, kind, field(body.get("text")), field(ids.get("session_id")), field(ids.get("conversation_id"))]
+    if kind == "banner":
+        org = body.get("org") if isinstance(body.get("org"), dict) else {}
+        fields += ["locked" if org.get("locked") is True else "", "telemetry" if org.get("telemetry") is True else ""]
+    message = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     return hmac.new(key, message.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
 

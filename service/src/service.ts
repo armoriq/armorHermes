@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
@@ -10,6 +11,7 @@ import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
 import type { Log, SessionID } from "./core/types.ts";
 import { createAuth, loginBinding, resolveBackend } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
+import { writeAtomic } from "./daemon/state.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
 import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
@@ -156,7 +158,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return login ? loginBinding(login) : null;
   };
   // Set by the first banner of each session from the plugin's read of the root-owned managed config.
-  let org: { locked: boolean; telemetry: boolean; since: string | null } = { locked: false, telemetry: false, since: null };
+  // The org claim comes from a signed banner and is kept in org.json, so a restart still knows the
+  // organisation had telemetry on and a later "off" still withdraws.
+  const orgFile = path.join(paths.stateDir, "org.json");
+  let org = readOrg(orgFile);
   const orgOn = () => org.telemetry && binding() !== null;
   const consent = createConsent(settingsFile(policyFile), binding, orgOn, () => org.since);
   const telemetry = () => consent.current();
@@ -347,11 +352,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
     },
     ...intent,
-    banner: async (body) => {
-      const stated = isRecord(body.org) ? body.org : {};
+    banner: async (body, meta) => {
       const was = consent.current();
-      const telemetry = stated.telemetry === true;
-      org = { locked: stated.locked === true, telemetry, since: telemetry && !org.telemetry ? new Date().toISOString() : org.since };
+      // Any process of this user can reach the socket; only the plugin holds daemon.key.
+      if (meta.signed && isRecord(body.org)) {
+        const telemetry = body.org.telemetry === true;
+        org = { locked: body.org.locked === true, telemetry, since: telemetry && !org.telemetry ? new Date().toISOString() : org.since };
+        writeOrg(orgFile, org);
+      }
       // An organisation that turns telemetry off later runs the same withdrawal as the user.
       if (was && !consent.current()) await withdraw();
       // An applied update shows once, on the first banner after the restart.
@@ -478,4 +486,25 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         auth.stop();
       })()),
   };
+}
+
+interface OrgState {
+  readonly locked: boolean;
+  readonly telemetry: boolean;
+  readonly since: string | null;
+}
+
+function readOrg(file: string): OrgState {
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    return { locked: raw.locked === true, telemetry: raw.telemetry === true, since: typeof raw.since === "string" ? raw.since : null };
+  } catch {
+    return { locked: false, telemetry: false, since: null };
+  }
+}
+
+function writeOrg(file: string, state: OrgState): void {
+  try {
+    writeAtomic(file, `${JSON.stringify(state)}\n`);
+  } catch {}
 }

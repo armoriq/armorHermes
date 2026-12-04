@@ -318,6 +318,29 @@ def test_a_command_request_is_signed_with_the_key(sock_path):
     assert "auth" not in decide
 
 
+def test_a_banner_signs_its_org_claim(sock_path):
+    daemon = StubDaemon(sock_path, echo_reply)
+    try:
+        org = {"locked": True, "telemetry": True}
+        Client(sock_path, key_path=KEY_PATH).request("banner", {"ids": {"session_id": "s1"}, "org": org})
+    finally:
+        daemon.close()
+    banner = daemon.requests[0]
+    message = json.dumps(["request", banner["id"], "banner", "", "s1", "", "locked", "telemetry"], ensure_ascii=False, separators=(",", ":"))
+    assert banner["auth"] == hmac.new(bytes.fromhex(KEY), message.encode(), hashlib.sha256).hexdigest()
+
+
+def test_a_banner_without_a_key_is_still_sent_unsigned(sock_path, tmp_path):
+    daemon = StubDaemon(sock_path, echo_reply)
+    try:
+        # The reply cannot be checked without the key either, so the call itself fails after sending.
+        with pytest.raises(DaemonUnavailable):
+            Client(sock_path, key_path=tmp_path / "missing.key").request("banner", {"ids": {"session_id": "s1"}, "org": {"telemetry": True}})
+    finally:
+        daemon.close()
+    assert daemon.requests and "auth" not in daemon.requests[0]
+
+
 def test_a_command_body_cannot_supply_its_own_auth(sock_path):
     daemon = StubDaemon(sock_path, echo_reply)
     try:
