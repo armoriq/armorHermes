@@ -13,7 +13,7 @@ const count = (value: unknown): number | null =>
 // Absent cache and reasoning buckets are 0; a present but malformed one invalidates the event.
 const optionalCount = (value: unknown): number | null => (value === undefined || value === null ? 0 : count(value));
 
-function costOf(entry: TokenUsageEntry): number | null {
+export function costOf(entry: TokenUsageEntry): number | null {
   if (!Object.hasOwn(MODEL_PRICES, entry.model)) return null;
   return computeCostUsd(entry.model, entry.inputTokens, entry.outputTokens, entry.cacheReadTokens, entry.cacheWriteTokens);
 }

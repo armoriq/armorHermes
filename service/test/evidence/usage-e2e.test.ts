@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -134,4 +134,46 @@ describe("usage over the socket", () => {
     expect(batches.length).toBe(before);
   });
 
+});
+
+describe("history backfill over the socket", () => {
+  test("the banner asks once, and the rows are accepted once", async () => {
+    const banner = await ask("banner", { ids: { session_id: "ses_e2e" }, platform: "cli" });
+    expect(banner.backfill).toBe(true);
+
+    const sessions = [
+      {
+        id: "old-session",
+        started_at: 1_780_000_000,
+        model: "claude-sonnet-5",
+        input_tokens: 5_000,
+        output_tokens: 500,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
+        cost_usd: 0.25,
+      },
+    ];
+    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 1 });
+    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 0 });
+    expect(existsSync(path.join(dir, ".armoriq", "armorhermes", "backfill.json"))).toBe(true);
+
+    const banner2 = await ask("banner", { ids: { session_id: "ses_e2e_2" }, platform: "cli" });
+    expect(banner2.backfill).toBeUndefined();
+  });
+
+  test("more than 500 rows is refused", async () => {
+    const sessions = Array.from({ length: 501 }, (_, i) => ({
+      id: `s${i}`,
+      started_at: 1_780_000_000 + i,
+      model: "m",
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      reasoning_tokens: 0,
+      cost_usd: 0,
+    }));
+    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 0 });
+  });
 });

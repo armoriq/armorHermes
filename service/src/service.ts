@@ -20,6 +20,7 @@ import { createAuditPump } from "./evidence/audit-pump.ts";
 import { createTracePump } from "./evidence/trace-pump.ts";
 import { createUsagePump } from "./evidence/usage-pump.ts";
 import { coreDecision, createHermesAudit } from "./hermes/audit.ts";
+import { backfillNeeded, backfillRequest } from "./hermes/backfill.ts";
 import { createObserver, type EventSink } from "./hermes/observe.ts";
 import { toTraceEvents } from "./hermes/trace-events.ts";
 import { toStepUsage } from "./hermes/usage-events.ts";
@@ -77,6 +78,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   };
   const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
   const policyFile = path.join(paths.stateDir, "policy.json");
+  const backfillFile = path.join(paths.stateDir, "backfill.json");
   const policy = createPolicySource({
     path: policyFile,
     compile: (raw) => compilePolicy(raw, HERMES_VOCABULARY),
@@ -277,7 +279,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
     },
     ...intent,
-    banner: async (body) => ({ text: bannerText(view(conversationOf(body))) }),
+    banner: async (body) => {
+      const text = bannerText(view(conversationOf(body)));
+      return backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), binding()) ? { text, backfill: true } : { text };
+    },
     command: async (body) => {
       try {
         const reply = await runCommand(body);
@@ -295,6 +300,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       observer.onEvent(body);
       return {};
     },
+    backfill: async (body) =>
+      backfillRequest(body, { telemetry, binding, file: backfillFile, backfill: (steps) => usagePump.backfill(steps) }),
   };
 
   const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));

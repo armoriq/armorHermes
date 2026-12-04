@@ -30,10 +30,15 @@ A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 wi
 | `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
 | `trust_delegate` | Model calls `armoriq_trust_delegate` (also gated by `decide` first) | `args` (`delegatePublicKey`, `subtreePath`, `validitySeconds`), `ids` | `ok`, `text` |
 | `command` | The user runs `/armor <text>` (not `help`), or picks a template in the first-run picker (`template <name>`) | `text` (as typed, spacing kept), `ids` (`session_id`), `auth` | `text` (shown to the user only; empty is allowed and shown as "done") |
-| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner) |
+| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner), `backfill` (optional `true`) |
+| `backfill` | The plugin answers a banner that carried `backfill: true` | `sessions` (at most 500 rows: `id`, `started_at`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `cost_usd`), `ids` | `accepted` (number of rows taken) |
 | `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted) | ignored |
 
 `ok: false` makes the tool return `{"error": text}` to the model. A reply with no `text` counts as the daemon being unavailable for tools.
+
+## History backfill
+
+The service answers a `banner` with `backfill: true` only when telemetry is on for the current login, that login matches the consent binding, and `~/.armoriq/armorhermes/backfill.json` has no entry for it. The plugin then reads the newest session totals through Hermes' read-only `SessionDB` and sends one `backfill` request. It is sent once per login: the service writes the marker after the usage pump accepts the rows, and answers `accepted: 0` for a second request, for more than 500 rows, for no usable rows, or when telemetry is off. A failed read sends nothing and is not retried in that process.
 
 ## `decide`
 

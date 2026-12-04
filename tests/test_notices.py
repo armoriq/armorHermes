@@ -15,9 +15,9 @@ class FakeClient:
         return self.reply
 
 
-def make(client, posture="enforce"):
+def make(client, posture="enforce", backfill=None):
     posted = []
-    return Banner(client=client, posture=lambda: posture, notify=posted.append), posted
+    return Banner(client=client, posture=lambda: posture, notify=posted.append, backfill=backfill), posted
 
 
 def test_banner_comes_from_the_daemon_once_per_session():
@@ -68,3 +68,36 @@ def test_banner_memory_is_bounded():
     for i in range(5000):
         banner.on_session(session_id=f"s{i}")
     assert len(banner._seen) <= 1024
+
+
+def test_backfill_starts_once_when_the_daemon_asks():
+    import threading
+
+    done = threading.Event()
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True}), backfill=done.set)
+    banner.on_session(session_id="s1")
+    banner.on_session(session_id="s2")
+    assert done.wait(1.0)
+
+
+def test_no_backfill_without_the_flag():
+    import threading
+
+    done = threading.Event()
+    banner, _posted = make(FakeClient({"text": "hi"}), backfill=done.set)
+    banner.on_session(session_id="s1")
+    assert not done.wait(0.1)
+
+
+def test_backfill_runs_only_once_even_with_new_sessions():
+
+    calls = []
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True}), backfill=lambda: calls.append(1))
+    banner.on_session(session_id="s1")
+    banner.on_session(session_id="s2")
+    import time
+
+    deadline = time.time() + 1.0
+    while not calls and time.time() < deadline:
+        time.sleep(0.01)
+    assert calls == [1]

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .agent_tools import SPECS, TOOLSET, make_handler
+from .backfill import send_backfill
 from .client import Client
 from .commands import Commands
 from .gate import Gate
@@ -90,7 +91,12 @@ def wire(ctx: Any, settings: Settings) -> None:
         context=lambda: _decide_context(ctx, settings),
     )
     events = Events(client=client, spool_path=settings.spool_path)
-    banner = Banner(client=client, posture=posture, notify=notify)
+    banner = Banner(
+        client=client,
+        posture=posture,
+        notify=notify,
+        backfill=lambda: send_backfill(client, settings.hermes_home, {}),
+    )
     commands = Commands(
         client=client,
         posture=posture,
