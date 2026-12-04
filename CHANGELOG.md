@@ -17,6 +17,7 @@
 - Phase 4 observability, all behind one opt-in switch: OTel spans for turns, decisions, tools, generations and subagents with an 8 MB / 7 day spool; hourly token usage with SDK cost and turn latency; a one-time history backfill through Hermes' read-only reader; and an anonymous daily ping. The first-run picker asks the consent question, `/armor status` shows the source, and one switch (`/armor settings telemetry on|off`) gates all of it.
 - Phase 5 release build: one platform-independent `armorhermes-<version>.tar.gz` with the wrapper, the Node bundle and `release.json` (version, plugin commit, Node floor), `SHA256SUMS`, a version check across `plugin.yaml`, `service/package.json` and the CHANGELOG, and a release workflow that runs only on a `v*` tag or by hand.
 - Phase 5 service CLI: `armorhermes-service service install|uninstall|status` writes and controls one launchd agent (macOS) or systemd user unit (Linux), `check` asks a running service for one signed decision, and `version` prints the build. With no command the daemon still starts as before.
+- Phase 5 install command: `armorhermes-service install --from <dir>` copies the release into `~/.armoriq/armorhermes/bin`, writes the channel and backend config, starts the service, pins the Hermes plugin with `--ref`, runs `hermes plugins doctor` and one signed socket decision, then signs in. A failure restores the previous files, the previous plugin pin and the service, or leaves nothing behind with "Nothing was changed."
 
 ### Changed
 

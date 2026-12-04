@@ -12,6 +12,20 @@ export interface CheckResult {
 }
 
 const TIMEOUT_MS = 10_000;
+// Same limit and fallback as the server (daemon/server.ts): a binding path longer than sun_path
+// is reached by basename from its directory.
+const MAX_SOCKET_PATH_BYTES = 100;
+
+function connectTo(socketPath: string) {
+  if (Buffer.byteLength(socketPath) <= MAX_SOCKET_PATH_BYTES) return connect(socketPath);
+  const cwd = process.cwd();
+  process.chdir(path.dirname(socketPath));
+  try {
+    return connect(path.basename(socketPath));
+  } finally {
+    process.chdir(cwd);
+  }
+}
 
 export function check(socketPath: string, opts: { timeoutMs?: number } = {}): Promise<CheckResult> {
   if (!existsSync(socketPath)) return Promise.resolve({ ok: false, detail: `the service is not running: no socket at ${socketPath}` });
@@ -49,7 +63,7 @@ export function check(socketPath: string, opts: { timeoutMs?: number } = {}): Pr
       resolve(result);
     };
     const timer = setTimeout(() => finish({ ok: false, detail: `the service did not answer within ${opts.timeoutMs ?? TIMEOUT_MS} ms` }), opts.timeoutMs ?? TIMEOUT_MS);
-    const sock = connect(socketPath);
+    const sock = connectTo(socketPath);
     sock.setEncoding("utf8");
     sock.on("data", (chunk) => (data += chunk));
     sock.on("error", (error) => finish({ ok: false, detail: `cannot reach the service at ${socketPath}: ${error.message}` }));
