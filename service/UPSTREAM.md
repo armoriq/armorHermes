@@ -33,6 +33,8 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/decide-vocabulary.test.ts` | `test/core/decide-vocabulary.test.ts` | 0e6ec1077e76f1a6bcf67a5d3c9c3d2e49c45373 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit.test.ts` | `test/core/audit.test.ts` | 7703eabfd7d85368d202f727d29182f6846ec7ff |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/audit-product.test.ts` | `test/core/audit-product.test.ts` | 29a93b504a047cc42871556fbfae69cb79b7a088 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/core/src/usage.ts` | `src/core/usage.ts` (callKey keeps a Hermes api_request_id; titles and usageCallRecords left out) | 87baaf9e0587e412e66fd57ede91299c37d8325c |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/core/test/usage.test.ts` | `test/core/usage.test.ts` (Hermes steps instead of OpenCode parts; title cases left out) | 6cfc7f901c8bca7d5309ff061d831ad864c2ed35 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/outbox.ts` | `src/core/outbox.ts` | 9dcb5b8df97fe98f8bbaa4edc27c0e66069139a3 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/test/outbox.test.ts` | `test/core/outbox.test.ts` | 3ecfbae82f7106c5af83e57d77972b5cca6f631c |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/core/src/shared-lock.ts` | `src/core/shared-lock.ts` | b5f4e9d6c28e970fd6c41bd3b97f57f0e81682de |
@@ -96,6 +98,8 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/core/usage.ts` | phase 4: `callKey` returns `messageId` alone when `partId` is empty, so a Hermes record keeps its exact `api_request_id` (or `turn_id:api_call_count`); `toParts`/`splitParts` carry no session titles |
+| `src/core/types.ts` | phase 4: `StepUsage` gains `costUsd` (null for a model not in the SDK price table) and `auxTask`; the usage-sync wire is unchanged |
 | `src/adapter/shell.ts` | backslash-newline joined; values of `sh -o/-O/--rcfile` skipped before `-c`; `env -S` parsed as a command; `dynamic` flag on a program from a variable, glob or brace; a `#` after an expansion on the same line is not read as a comment, and the line is unreadable if that text has a quote, backtick, `$` or backslash |
 | `src/adapter/shell-policy.ts` | a dynamic program, or code fed to an interpreter on its input, needs approval |
 | `src/adapter/backend-http.ts` | the method may be PUT, for the profile draft route |
