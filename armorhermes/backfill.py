@@ -7,6 +7,7 @@ from typing import Any
 
 LOG = logging.getLogger("armorhermes")
 MAX_ROWS = 500
+_warned = False
 
 
 def _count(value: Any) -> int | None:
@@ -54,40 +55,59 @@ def _record(row: dict) -> dict | None:
     }
 
 
-def read_history(hermes_home: Path, limit: int = 5000) -> list[dict]:
+def read_history(hermes_home: Path, limit: int = 5000) -> list[dict[str, Any]]:
     """Per-session totals from Hermes' own read-only reader. A failure returns [] and is not retried."""
+    global _warned
     try:
         from hermes_state import SessionDB
 
         db = SessionDB(Path(hermes_home) / "state.db", read_only=True)
         try:
-            listed = db.list_sessions_rich(limit=limit, min_message_count=0, include_archived=True)
-            rows: list[dict] = []
+            listed = db.list_sessions_rich(
+                limit=limit, min_message_count=0, include_archived=True,
+                project_compression_tips=False, include_children=False,
+            )
+            groups: dict[str, dict[str, Any]] = {}
             for entry in listed:
                 if not isinstance(entry, dict):
                     continue
-                session_id = entry.get("id")
-                if not isinstance(session_id, str):
+                record = _record(entry)
+                if record is None:
                     continue
-                record = _record(db.get_session(session_id) or {})
-                if record is not None:
-                    rows.append(record)
-            return rows
+                # A compressed session is several rows; sum its lineage into the root id.
+                root = entry.get("_lineage_root_id")
+                key = root if isinstance(root, str) and root else record["id"]
+                group = groups.get(key)
+                if group is None:
+                    groups[key] = {**record, "id": key, "_newest": record["started_at"]}
+                    continue
+                for field in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens"):
+                    group[field] += record[field]
+                group["cost_usd"] = round(group["cost_usd"] + record["cost_usd"], 6)
+                group["started_at"] = min(group["started_at"], record["started_at"])
+                if record["started_at"] > group["_newest"]:
+                    group["_newest"] = record["started_at"]
+                    group["model"] = record["model"]
+            for group in groups.values():
+                group.pop("_newest", None)
+            return list(groups.values())
         finally:
             db.close()
     except Exception as exc:
-        LOG.debug("armorhermes: history backfill skipped (%s)", type(exc).__name__)
+        if not _warned:
+            _warned = True
+            LOG.warning("armorhermes: history backfill skipped (%s); this Hermes reader is not usable", type(exc).__name__)
         return []
 
 
-def send_backfill(client: Any, hermes_home: Path, ids: dict, limit: int = MAX_ROWS) -> int:
+def send_backfill(client: Any, hermes_home: Path, ids: dict[str, Any], token: str, limit: int = MAX_ROWS) -> int:
     """Posts the newest session totals once. Returns the number the service accepted."""
     rows = read_history(hermes_home)
     if not rows:
         return 0
     newest = sorted(rows, key=lambda r: r["started_at"], reverse=True)[:limit]
     try:
-        reply = client.request("backfill", {"sessions": newest, "ids": ids})
+        reply = client.request("backfill", {"sessions": newest, "ids": ids, "token": token})
     except Exception as exc:
         LOG.debug("armorhermes: history backfill not sent (%s)", type(exc).__name__)
         return 0

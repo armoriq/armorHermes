@@ -15,9 +15,9 @@ class FakeClient:
         return self.reply
 
 
-def make(client, posture="enforce", backfill=None):
+def make(client, posture="enforce", backfill=None, home=None):
     posted = []
-    return Banner(client=client, posture=lambda: posture, notify=posted.append, backfill=backfill), posted
+    return Banner(client=client, posture=lambda: posture, notify=posted.append, backfill=backfill, home=home or (lambda: __import__("pathlib").Path("/tmp/hermes-home"))), posted
 
 
 def test_banner_comes_from_the_daemon_once_per_session():
@@ -74,7 +74,7 @@ def test_backfill_starts_once_when_the_daemon_asks():
     import threading
 
     done = threading.Event()
-    banner, _posted = make(FakeClient({"text": "hi", "backfill": True}), backfill=done.set)
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True, "backfillToken": "tok-1"}), backfill=lambda *a: done.set())
     banner.on_session(session_id="s1")
     banner.on_session(session_id="s2")
     assert done.wait(1.0)
@@ -84,7 +84,7 @@ def test_no_backfill_without_the_flag():
     import threading
 
     done = threading.Event()
-    banner, _posted = make(FakeClient({"text": "hi"}), backfill=done.set)
+    banner, _posted = make(FakeClient({"text": "hi"}), backfill=lambda *a: done.set())
     banner.on_session(session_id="s1")
     assert not done.wait(0.1)
 
@@ -92,7 +92,7 @@ def test_no_backfill_without_the_flag():
 def test_backfill_runs_only_once_even_with_new_sessions():
 
     calls = []
-    banner, _posted = make(FakeClient({"text": "hi", "backfill": True}), backfill=lambda: calls.append(1))
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True, "backfillToken": "tok-1"}), backfill=lambda *a: calls.append(1) or 1)
     banner.on_session(session_id="s1")
     banner.on_session(session_id="s2")
     import time
@@ -101,3 +101,126 @@ def test_backfill_runs_only_once_even_with_new_sessions():
     while not calls and time.time() < deadline:
         time.sleep(0.01)
     assert calls == [1]
+
+
+def test_backfill_receives_the_banner_token():
+    import threading
+
+    got = []
+    done = threading.Event()
+
+    def backfill(token, home):
+        got.append(token)
+        done.set()
+        return 1
+
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True, "backfillToken": "tok-1"}), backfill=backfill)
+    banner.on_session(session_id="s1")
+    assert done.wait(1.0)
+    assert got == ["tok-1"]
+
+
+def test_backfill_needs_a_token():
+    import threading
+
+    done = threading.Event()
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True}), backfill=lambda token, home: done.set())
+    banner.on_session(session_id="s1")
+    assert not done.wait(0.1)
+
+
+def test_the_same_token_runs_once_and_a_new_token_runs_again():
+    import time
+
+    got = []
+
+    def backfill(token, home):
+        got.append(token)
+        return 1
+
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True, "backfillToken": "t1"}), backfill=backfill)
+    banner.on_session(session_id="s1")
+    banner.on_session(session_id="s2")
+    deadline = time.time() + 1.0
+    while len(got) < 1 and time.time() < deadline:
+        time.sleep(0.01)
+    assert got == ["t1"]
+
+    banner.client = FakeClient({"text": "hi", "backfill": True, "backfillToken": "t2"})
+    banner.on_session(session_id="s3")
+    deadline = time.time() + 1.0
+    while len(got) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert got == ["t1", "t2"]
+
+
+def test_a_failed_backfill_is_retried_with_the_same_token():
+    import time
+
+    calls = []
+
+    def backfill(token, home):
+        calls.append(token)
+        return 0
+
+    banner, _posted = make(FakeClient({"text": "hi", "backfill": True, "backfillToken": "t1"}), backfill=backfill)
+    banner.on_session(session_id="s1")
+    deadline = time.time() + 1.0
+    while len(calls) < 1 and time.time() < deadline:
+        time.sleep(0.01)
+    banner.on_session(session_id="s2")
+    deadline = time.time() + 1.0
+    while len(calls) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert calls == ["t1", "t1"]
+
+
+def test_a_thread_that_cannot_start_does_not_break_the_banner(monkeypatch):
+    from armorhermes import notices
+
+    class Boom:
+        def __init__(self, *a, **k):
+            raise RuntimeError("no threads")
+
+    monkeypatch.setattr(notices.threading, "Thread", Boom)
+    banner, posted = make(FakeClient({"text": "still fine", "backfill": True, "backfillToken": "t1"}), backfill=lambda *a: 1)
+    banner.on_session(session_id="s1")
+    assert posted == ["still fine"]
+
+
+def test_backfill_reads_the_home_of_the_calling_thread():
+    import threading
+    from pathlib import Path
+
+    got = []
+    done = threading.Event()
+
+    def backfill(token, home):
+        got.append((token, home))
+        done.set()
+        return 1
+
+    banner, _posted = make(
+        FakeClient({"text": "hi", "backfill": True, "backfillToken": "t1"}),
+        backfill=backfill,
+        home=lambda: Path("/profiles/work"),
+    )
+    banner.on_session(session_id="s1")
+    assert done.wait(1.0)
+    assert got == [("t1", Path("/profiles/work"))]
+
+
+def test_a_slow_backfill_does_not_delay_the_session_hook():
+    import threading
+    import time
+
+    release = threading.Event()
+    banner, posted = make(
+        FakeClient({"text": "hi", "backfill": True, "backfillToken": "t1"}),
+        backfill=lambda token, home: (release.wait(2.0), 1)[1],
+    )
+    started = time.time()
+    banner.on_session(session_id="s1")
+    assert time.time() - started < 0.5
+    assert posted == ["hi"]
+    release.set()

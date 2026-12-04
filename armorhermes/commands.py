@@ -140,8 +140,7 @@ class Commands:
         answer = self._ask()
         if answer == KEEP:
             self._mark_first_run()
-            self._maybe_enable_telemetry(session_id)
-            return "First run: keeping the current policy.\n\n" + HELP
+            return "First run: keeping the current policy.\n\n" + HELP + self._maybe_enable_telemetry(session_id)
         if answer not in TEMPLATE_NAMES:
             return FIRST_RUN_LIST + "\n\n" + HELP
         reply = self._forward(f"template {answer}", session_id)
@@ -149,12 +148,18 @@ class Commands:
             return f"First run: the local ArmorIQ service is not running, so no policy changed. When it is back, run /armor template {answer}."
         if not reply.startswith("ArmorIQ: "):
             self._mark_first_run()
-            self._maybe_enable_telemetry(session_id)
+            return (reply or DONE) + self._maybe_enable_telemetry(session_id)
         return reply or DONE
 
-    def _maybe_enable_telemetry(self, session_id: str | None) -> None:
-        if self._ask_telemetry():
-            self._forward("settings telemetry on", session_id)
+    def _maybe_enable_telemetry(self, session_id: str | None) -> str:
+        if not self._ask_telemetry():
+            return ""
+        reply = self._forward("settings telemetry on", session_id)
+        if reply is None:
+            return "\n\nFirst run: the local ArmorIQ service is not running, so telemetry was not changed. Run /armor settings telemetry on later."
+        if not reply.startswith("Telemetry is on"):
+            return f"\n\n{reply}"
+        return ""
 
     def _ask_telemetry(self) -> bool | None:
         if self.picker is None:

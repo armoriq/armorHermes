@@ -1,5 +1,5 @@
 from armorhermes.client import DaemonUnavailable
-from armorhermes.commands import Commands
+from armorhermes.commands import TELEMETRY_QUESTION, Commands
 
 
 class FakeClient:
@@ -222,9 +222,6 @@ def test_a_service_error_after_a_pick_does_not_use_up_the_first_run(tmp_path):
     assert not (tmp_path / "state" / "first-run.json").exists()
 
 
-TELEMETRY_QUESTION = "Share traces, token usage, past session totals and an anonymous daily ping with ArmorIQ? You can change this with /armor settings telemetry on|off."
-
-
 def answers(*values):
     seen = []
 
@@ -279,3 +276,26 @@ def test_an_invalid_template_does_not_ask_about_telemetry(tmp_path):
     first_run(client, tmp_path, pick).handle("")
     assert len(seen) == 1
     assert client.calls == []
+
+
+def test_a_refused_telemetry_answer_is_shown_and_not_hidden(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient({"text": "Sign in first to share telemetry."})
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "Sign in first to share telemetry." in text
+    assert (tmp_path / "state" / "first-run.json").exists()
+
+
+def test_a_missed_telemetry_request_says_how_to_retry(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient(error=DaemonUnavailable("down"))
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "telemetry was not changed" in text
+    assert "/armor settings telemetry on" in text
+
+
+def test_a_successful_telemetry_answer_is_not_repeated(tmp_path):
+    pick, _seen = answers("keep", "yes")
+    client = FakeClient({"text": "Telemetry is on: traces and usage are shared with your ArmorIQ workspace."})
+    text = first_run(client, tmp_path, pick).handle("")
+    assert "Telemetry is on" not in text

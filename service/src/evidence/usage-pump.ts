@@ -45,9 +45,10 @@ export interface UsagePump {
   readonly name: "usage";
   record(step: StepUsage): void;
   // History rows from part 6 travel the same path; their keys are already unique.
-  backfill(steps: readonly StepUsage[]): void;
+  backfill(steps: readonly StepUsage[]): Promise<void>;
   turnStarted(sessionId: string, turnId: string, at: number): void;
   turnEnded(sessionId: string, turnId: string, at: number): void;
+  // Terminal lifecycle: start() once, stop() once. A stopped pump never starts again.
   start(): void;
   kick(): void;
   stop(): Promise<void>;
@@ -84,6 +85,9 @@ const PERSIST_DELAY_MS = 1_000;
 const BACKOFF_MIN_MS = 5_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
 const SESSION_MAX_AGE_MS = 30 * 24 * 3600_000;
+const MAX_STARTS = 512;
+const MAX_SAMPLES = 500;
+const MAX_SENT_LATENCY = 2_000;
 const STOP_WAIT_MS = 2_000;
 
 const loginKey = (l: Login) => JSON.stringify([l.backend, l.apiKey, l.userId, l.deviceId]);
@@ -151,6 +155,8 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     for (const [dir, state] of states) {
       const taken = state.steps;
       state.steps = [];
+      // Consent was withdrawn before this deferred write: drop the steps, never write them.
+      if (!telemetry()) continue;
       const bySession = new Map<string, StepUsage[]>();
       for (const step of taken) {
         const list = bySession.get(step.sessionId);
@@ -222,7 +228,7 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       await updateSession(dir, sessionId, async (state) => [change === "refuse" ? refuse(state, sent) : acknowledge(state, batch.generation, sent), undefined]);
   }
 
-  async function drain(dir: string, c: UsageClient): Promise<Outcome> {
+  async function drain(dir: string, c: UsageClient, login: Login): Promise<Outcome> {
     const release = await tryLock(queueLockPath(dir));
     if (!release) return { kind: "busy" };
     try {
@@ -230,6 +236,8 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       while ((items = await queuedBatches(dir)).length) {
         for (const item of items) {
           if (abandoned) return { kind: "kept", reason: "stopping" };
+          const now = uploads.login();
+          if (!telemetry() || !now || loginKey(now) !== loginKey(login)) return { kind: "kept", reason: "consent changed" };
           const res = await c.send(item.batch);
           if (isFenced(res)) return { kind: "fenced" };
           if (res.ok) {
@@ -268,7 +276,10 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
         const digest = JSON.stringify(payload);
         if (state.sentLatency.get(key) === digest) continue;
         const res = await c.recordLatency(payload);
-        if (res.ok) state.sentLatency.set(key, digest);
+        if (res.ok) {
+          state.sentLatency.set(key, digest);
+          if (state.sentLatency.size > MAX_SENT_LATENCY) state.sentLatency.delete(state.sentLatency.keys().next().value!);
+        }
         else {
           allOk = false;
           log.warn("latency: not sent", { usageDate: payload.usageDate, reason: res.reason });
@@ -276,6 +287,15 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       }
       if (allOk) state.samples.delete(sessionId);
     }
+  }
+
+  function addSample(state: DirState, sessionId: string, sample: Sample): void {
+    const list = state.samples.get(sessionId);
+    if (list) list.push(sample);
+    else state.samples.set(sessionId, [sample]);
+    const current = state.samples.get(sessionId)!;
+    if (current.length > MAX_SAMPLES) current.splice(0, current.length - MAX_SAMPLES);
+    while (state.samples.size > 1_000) state.samples.delete(state.samples.keys().next().value!);
   }
 
   async function prepare(): Promise<{ login: Login; dir: string; client: UsageClient } | null> {
@@ -311,8 +331,9 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
           throw e;
         }
       }
-      const outcome = await drain(dir, c);
-      await sendLatency(dir, c, login);
+      const outcome = await drain(dir, c, login);
+      const still = uploads.login();
+      if (telemetry() && still && loginKey(still) === loginKey(login)) await sendLatency(dir, c, login);
       if (outcome.kind !== "fenced") return outcome;
       log.info("usage: the stream has a new generation, capturing again");
       await clearQueue(dir);
@@ -384,14 +405,19 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       schedulePersist();
       if (started) this.kick();
     },
-    backfill(steps) {
-      for (const step of steps) this.record(step);
+    async backfill(steps) {
+      const ready = current();
+      if (!ready) return;
+      stateOf(ready.dir).steps.push(...steps);
+      await persist();
       this.kick();
     },
     turnStarted(sessionId, turnId, at) {
       const ready = current();
       if (!ready) return;
-      stateOf(ready.dir).starts.set(`${sessionId}\n${turnId}`, at);
+      const starts = stateOf(ready.dir).starts;
+      starts.set(`${sessionId}\n${turnId}`, at);
+      if (starts.size > MAX_STARTS) starts.delete(starts.keys().next().value!);
     },
     turnEnded(sessionId, turnId, at) {
       const ready = current();
@@ -401,10 +427,7 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       const start = state.starts.get(key);
       if (start === undefined) return;
       state.starts.delete(key);
-      const list = state.samples.get(sessionId);
-      const sample = { turnId, startedAtMs: start, durationMs: Math.max(0, at - start) };
-      if (list) list.push(sample);
-      else state.samples.set(sessionId, [sample]);
+      addSample(state, sessionId, { turnId, startedAtMs: start, durationMs: Math.max(0, at - start) });
       this.kick();
     },
     start() {

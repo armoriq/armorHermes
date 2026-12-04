@@ -154,8 +154,10 @@ describe("history backfill over the socket", () => {
         cost_usd: 0.25,
       },
     ];
-    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 1 });
-    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 0 });
+    const token = banner.backfillToken as string;
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+    expect(await ask("backfill", { sessions, ids: {}, token })).toEqual({ accepted: 1 });
+    expect(await ask("backfill", { sessions, ids: {}, token })).toEqual({ accepted: 0 });
     expect(existsSync(path.join(dir, ".armoriq", "armorhermes", "backfill.json"))).toBe(true);
 
     const banner2 = await ask("banner", { ids: { session_id: "ses_e2e_2" }, platform: "cli" });
@@ -174,6 +176,6 @@ describe("history backfill over the socket", () => {
       reasoning_tokens: 0,
       cost_usd: 0,
     }));
-    expect(await ask("backfill", { sessions, ids: {} })).toEqual({ accepted: 0 });
+    expect(await ask("backfill", { sessions, ids: {}, token: "wrong" })).toEqual({ accepted: 0 });
   });
 });

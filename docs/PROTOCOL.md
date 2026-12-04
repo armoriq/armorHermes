@@ -30,15 +30,15 @@ A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 wi
 | `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
 | `trust_delegate` | Model calls `armoriq_trust_delegate` (also gated by `decide` first) | `args` (`delegatePublicKey`, `subtreePath`, `validitySeconds`), `ids` | `ok`, `text` |
 | `command` | The user runs `/armor <text>` (not `help`), or picks a template in the first-run picker (`template <name>`) | `text` (as typed, spacing kept), `ids` (`session_id`), `auth` | `text` (shown to the user only; empty is allowed and shown as "done") |
-| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner), `backfill` (optional `true`) |
-| `backfill` | The plugin answers a banner that carried `backfill: true` | `sessions` (at most 500 rows: `id`, `started_at`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `cost_usd`), `ids` | `accepted` (number of rows taken) |
+| `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform` | `text` (shown to the user only; empty means no banner), `backfill` (optional `true`), `backfillToken` (required with `backfill`) |
+| `backfill` | The plugin answers a banner that carried `backfill: true` | `sessions` (at most 500 rows: `id`, `started_at`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `cost_usd`), `ids`, `token` (the `backfillToken` from the banner) | `accepted` (number of rows taken) |
 | `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted) | ignored |
 
 `ok: false` makes the tool return `{"error": text}` to the model. A reply with no `text` counts as the daemon being unavailable for tools.
 
 ## History backfill
 
-The service answers a `banner` with `backfill: true` only when telemetry is on for the current login, that login matches the consent binding, and `~/.armoriq/armorhermes/backfill.json` has no entry for it. The plugin then reads the newest session totals through Hermes' read-only `SessionDB` and sends one `backfill` request. It is sent once per login: the service writes the marker after the usage pump accepts the rows, and answers `accepted: 0` for a second request, for more than 500 rows, for no usable rows, or when telemetry is off. A failed read sends nothing and is not retried in that process.
+The service answers a `banner` with `backfill: true` and a `backfillToken` only when telemetry is on for the current login, that login matches the consent binding, and `~/.armoriq/armorhermes/backfill.json` has no entry for it. The token belongs to that login; a login switch makes it invalid, and it expires after 10 minutes. The plugin reads the newest session totals through Hermes' read-only reader for the profile that asked (`get_hermes_home()`, not the default profile) and sends one `backfill` request with the token. The service writes the marker only after the usage pump has persisted the rows, and answers `accepted: 0` for a missing or wrong token, a second request, more than 500 rows, no usable rows, or when telemetry is off. A failed read sends nothing and is not retried in that process; a failed send can retry with the same token.
 
 ## `decide`
 
@@ -82,13 +82,15 @@ The plugin caches one decision per `(session_id, tool_call_id, tool, args, cwd)`
 | `post_auxiliary_call` | `aux_task`, `model`, `provider`, `usage`, `api_duration` |
 | `pre_llm_call` | `model`, `is_first_turn`, `parent_session_id` |
 | `post_llm_call` | `model` |
-| `subagent_start` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role`, `child_goal` |
-| `subagent_stop` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role`, `child_status`, `child_summary`, `duration_ms` |
+| `subagent_start` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role` |
+| `subagent_stop` | `parent_session_id`, `child_session_id`, `child_subagent_id`, `parent_turn_id`, `child_role`, `child_status`, `duration_ms` |
 | `on_session_*` | `model`, `reason`, `completed`, `failed`, `interrupted`, `turn_exit_reason` |
+
+The subagent goal and summary are prompt and reply text, so they are not observed.
 
 `pre_api_request` is not observed: its payload can hold the whole request. A generation span is built from `post_api_request` or `api_request_error`, which carry `started_at` and `ended_at`. Prompt and reply text (`user_message`, `assistant_response`, `conversation_history`) is never on the list.
 
-Strings are capped at 8000 characters and common secret shapes (`sk-…`, `ak_live_…`, GitHub and Slack tokens, AWS keys, bearer tokens) are replaced with `[redacted]`. Events the daemon does not accept are appended to `~/.armoriq/armorhermes/spool/events.jsonl` (owner-only, no symlinks, 5 MiB cap); the daemon drains it. At process exit, queued events go to the spool.
+Strings are capped at 8000 characters and common secret shapes (`sk-…`, `ak_live_…`, GitHub and Slack tokens, AWS keys, bearer tokens) are replaced with `[redacted]`. Events the daemon does not accept are appended to `~/.armoriq/armorhermes/spool/events.jsonl` (owner-only, no symlinks, 5 MiB cap); the daemon drains it. A spooled line also carries `at` (epoch seconds). Telemetry never exports a spooled line from before the consent time; audit still reads it. At process exit, queued events go to the spool.
 
 ## When the daemon does not answer
 

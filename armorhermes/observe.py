@@ -3,11 +3,13 @@ from __future__ import annotations
 import atexit
 import json
 import logging
+import math
 import os
 import queue
 import re
 import stat
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,19 +30,17 @@ FIELDS = {
     "api_request_error": (
         "model", "provider", "api_duration", "started_at", "ended_at", "status_code", "retryable", "reason",
     ),
-    "post_auxiliary_call": ("aux_task", "model", "provider", "usage", "api_duration"),
+    "post_auxiliary_call": ("aux_task", "model", "provider", "usage", "api_duration", "api_call_count", "ended_at"),
     "pre_llm_call": ("model", "is_first_turn", "parent_session_id"),
     "post_llm_call": ("model",),
-    "subagent_start": (
-        "parent_session_id", "child_session_id", "child_subagent_id", "parent_turn_id", "child_role", "child_goal",
-    ),
+    "subagent_start": ("parent_session_id", "child_session_id", "child_subagent_id", "parent_turn_id", "child_role"),
     "subagent_stop": (
         "parent_session_id", "child_session_id", "child_subagent_id", "parent_turn_id", "child_role", "child_status",
-        "child_summary", "duration_ms",
+        "duration_ms",
     ),
     "on_session_start": ("model",),
     "on_session_open": ("reason",),
-    "on_session_end": ("completed", "failed", "interrupted", "turn_exit_reason", "model"),
+    "on_session_end": ("completed", "failed", "interrupted", "turn_exit_reason", "model", "reason"),
     "on_session_finalize": ("reason",),
 }  # fmt: skip
 SECRET = re.compile(
@@ -53,6 +53,12 @@ SECRET = re.compile(
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}"
     r"|eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"
     r"|(?i:bearer)\s+[A-Za-z0-9._~+/=\-]{12,}"
+    r"|AIza[0-9A-Za-z_\-]{35}"
+    r"|hf_[A-Za-z0-9]{20,}"
+    r"|glpat-[A-Za-z0-9_\-]{20,}"
+    r"|npm_[A-Za-z0-9]{20,}"
+    r"|xai-[A-Za-z0-9]{20,}"
+    r"|[a-z][a-z0-9+.\-]*://[^\s/:@]+:[^\s/@]+@"
     r"|(?i:\"?(?:password|passwd|secret|aws_secret_access_key|api[_-]?key|token|authorization)\"?)"
     r"\s*[=:]\s*\"?(?i:bearer\s+)?[^\s\"',;]{4,}\"?",
     re.DOTALL,
@@ -142,7 +148,7 @@ class Events:
 
     def _spool(self, item: dict) -> None:
         try:
-            line = (json.dumps(item, default=str) + "\n").encode("utf-8")
+            line = (json.dumps({**item, "at": time.time()}, default=str) + "\n").encode("utf-8")
             _private_dirs(self.spool_path.parent)
             fd = os.open(self.spool_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "ab") as fh:
@@ -175,6 +181,8 @@ def _clean(value: Any, depth: int, seen: set[int]) -> Any:
     if isinstance(value, str):
         text = SECRET.sub(REDACTED, value)
         return text if len(text) <= MAX_VALUE_CHARS else text[:MAX_VALUE_CHARS] + f"...<{len(text)} chars>"
+    if isinstance(value, float) and not math.isfinite(value):
+        return f"<{value}>"
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if depth >= MAX_DEPTH or id(value) in seen:

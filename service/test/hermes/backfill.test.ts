@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Settings } from "../../src/daemon/settings.ts";
-import { backfillNeeded, backfillRequest, backfillSteps, hasBackfilled, markBackfilled } from "../../src/hermes/backfill.ts";
+import { backfillNeeded, backfillRequest, backfillSteps, hasBackfilled, markBackfilled, type BackfillDeps } from "../../src/hermes/backfill.ts";
 
 let dir = "";
 afterEach(() => {
@@ -37,7 +37,7 @@ describe("backfillSteps", () => {
     expect(step!.at).toBe(1_790_000_000_000);
     expect(step!.entry).toEqual({ model: "claude-sonnet-5", inputTokens: 100, outputTokens: 10, cacheReadTokens: 3, cacheWriteTokens: 4 });
     expect(step!.reasoningTokens).toBe(2);
-    expect(step!.costUsd).toBe(0.01);
+    expect(step!.costUsd).toBeGreaterThan(0);
   });
 
   test("bad rows are skipped, never thrown", () => {
@@ -88,12 +88,12 @@ describe("marker", () => {
 });
 
 describe("backfillNeeded", () => {
-  const on: Settings = { telemetry: true, binding: "b1" };
+  const on: Settings = { telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" };
   test("only for a live consent and a binding with no marker", () => {
     const f = file();
     expect(backfillNeeded(f, on, "b1")).toBe(true);
     expect(backfillNeeded(f, on, "b2")).toBe(false);
-    expect(backfillNeeded(f, { telemetry: false, binding: "b1" }, "b1")).toBe(false);
+    expect(backfillNeeded(f, { telemetry: false, binding: "b1", telemetrySince: null }, "b1")).toBe(false);
     expect(backfillNeeded(f, on, null)).toBe(false);
     markBackfilled(f, "b1");
     expect(backfillNeeded(f, on, "b1")).toBe(false);
@@ -103,41 +103,121 @@ describe("backfillNeeded", () => {
 describe("backfillRequest", () => {
   function deps(telemetry = true, binding: string | null = "b1") {
     const steps: number[] = [];
+    let token: string | null = "tok-1";
     const f = file();
-    return { f, steps, value: { telemetry: () => telemetry, binding: () => binding, file: f, backfill: (s: readonly unknown[]) => void steps.push(s.length) } };
+    const value = {
+      telemetry: () => telemetry,
+      binding: () => binding,
+      file: f,
+      token: () => token,
+      consumeToken: () => void (token = null),
+      backfill: (s: readonly unknown[]) => void steps.push(s.length),
+    } satisfies BackfillDeps;
+    return { f, steps, setToken: (next: string | null) => (token = next), value };
   }
 
-  test("accepts valid rows once, then refuses", () => {
+  test("accepts valid rows once, then refuses", async () => {
     const d = deps();
-    expect(backfillRequest({ sessions: [row(), row({ id: "ses_2" })] }, d.value)).toEqual({ accepted: 2 });
+    expect(await backfillRequest({ sessions: [row(), row({ id: "ses_2" })], token: "tok-1" }, d.value)).toEqual({ accepted: 2 });
     expect(d.steps).toEqual([2]);
     expect(hasBackfilled(d.f, "b1")).toBe(true);
-    expect(backfillRequest({ sessions: [row({ id: "ses_3" })] }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [row({ id: "ses_3" })], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
     expect(d.steps).toEqual([2]);
   });
 
-  test("telemetry off accepts nothing and writes no marker", () => {
+  test("telemetry off accepts nothing and writes no marker", async () => {
     const d = deps(false);
-    expect(backfillRequest({ sessions: [row()] }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
     expect(existsSync(d.f)).toBe(false);
   });
 
-  test("signed out accepts nothing", () => {
+  test("signed out accepts nothing", async () => {
     const d = deps(true, null);
-    expect(backfillRequest({ sessions: [row()] }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
   });
 
-  test("more than 500 rows or no rows is refused without a marker", () => {
+  test("more than 500 rows or no rows is refused without a marker", async () => {
     const d = deps();
-    expect(backfillRequest({ sessions: Array.from({ length: 501 }, (_, i) => row({ id: `s${i}` })) }, d.value)).toEqual({ accepted: 0 });
-    expect(backfillRequest({ sessions: [] }, d.value)).toEqual({ accepted: 0 });
-    expect(backfillRequest({}, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: Array.from({ length: 501 }, (_, i) => row({ id: `s${i}` })) }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({}, d.value)).toEqual({ accepted: 0 });
     expect(hasBackfilled(d.f, "b1")).toBe(false);
   });
 
-  test("rows that are all bad are refused without a marker", () => {
+  test("rows that are all bad are refused without a marker", async () => {
     const d = deps();
-    expect(backfillRequest({ sessions: [row({ id: "" })] }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [row({ id: "" })], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
     expect(hasBackfilled(d.f, "b1")).toBe(false);
+  });
+});
+
+
+describe("backfill token", () => {
+  const deps = (binding = "b1") => {
+    const f = file();
+    let token: string | null = "tok-1";
+    const calls: number[] = [];
+    const value = {
+      telemetry: () => true,
+      binding: () => binding,
+      file: f,
+      token: () => token,
+      consumeToken: () => void (token = null),
+      backfill: (s: readonly unknown[]) => void calls.push(s.length),
+    } satisfies BackfillDeps;
+    return { f, calls, setToken: (next: string | null) => (token = next), value };
+  };
+
+  test("a request without the banner token is refused", async () => {
+    const d = deps();
+    expect(await backfillRequest({ sessions: [row()] }, d.value)).toEqual({ accepted: 0 });
+    expect(await backfillRequest({ sessions: [row()], token: "wrong" }, d.value)).toEqual({ accepted: 0 });
+    expect(d.calls).toEqual([]);
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+  });
+
+  test("an account switch invalidates the pending token", async () => {
+    const d = deps("b2");
+    d.setToken(null);
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(hasBackfilled(d.f, "b2")).toBe(false);
+  });
+
+  test("an accepted request consumes the token so it cannot be replayed", async () => {
+    const d = deps();
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 1 });
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+  });
+
+  test("the marker waits for the pump to persist", async () => {
+    const d = deps();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    (d.value as { backfill: BackfillDeps["backfill"] }).backfill = async () => {
+      await gate;
+      d.calls.push(1);
+    };
+    const call = backfillRequest({ sessions: [row()], token: "tok-1" }, d.value);
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+    release();
+    expect(await call).toEqual({ accepted: 1 });
+    expect(hasBackfilled(d.f, "b1")).toBe(true);
+  });
+
+  test("a pump that throws writes no marker", async () => {
+    const d = deps();
+    (d.value as { backfill: BackfillDeps["backfill"] }).backfill = async () => {
+      throw new Error("disk full");
+    };
+    expect(await backfillRequest({ sessions: [row()], token: "tok-1" }, d.value)).toEqual({ accepted: 0 });
+    expect(hasBackfilled(d.f, "b1")).toBe(false);
+  });
+});
+
+describe("history cost", () => {
+  test("Hermes' stored cost never overrides the SDK table, so cost agrees with tokens", () => {
+    const [step] = backfillSteps([row({ cost_usd: 0.01 })]);
+    expect(step!.costUsd).not.toBe(0.01);
+    expect(step!.costUsd).toBeGreaterThan(0);
   });
 });

@@ -95,7 +95,8 @@ def wire(ctx: Any, settings: Settings) -> None:
         client=client,
         posture=posture,
         notify=notify,
-        backfill=lambda: send_backfill(client, settings.hermes_home, {}),
+        backfill=lambda token, home: send_backfill(client, home, {}, token),
+        home=_hermes_home(settings),
     )
     commands = Commands(
         client=client,
@@ -117,6 +118,18 @@ def wire(ctx: Any, settings: Settings) -> None:
         ctx.register_tool(spec.name, TOOLSET, spec.schema, make_handler(client, spec.kind))
     ctx.register_command("armor", commands.handle, description="ArmorIQ status and policy", args_hint="<command>")
     ctx.register_system_prompt_section("armoriq", DIRECTIVE)
+
+
+def _hermes_home(settings: Settings) -> Callable[[], Path]:
+    def home() -> Path:
+        try:
+            from hermes_constants import get_hermes_home
+
+            return Path(get_hermes_home())
+        except Exception:
+            return settings.hermes_home
+
+    return home
 
 
 def _default_template(ctx: Any) -> str:

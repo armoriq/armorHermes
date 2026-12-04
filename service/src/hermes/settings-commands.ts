@@ -14,22 +14,25 @@ export function settingsCommand(text: string, deps: SettingsCommandDeps): string
   const rest = text.trim().replace(/^settings\b\s*/i, "").trim();
   const file = settingsFile(deps.stateFile);
   const settings = loadSettings(file);
-  if (!rest || rest.toLowerCase() === "telemetry") return settingsText(settings);
+  if (!rest || rest.toLowerCase() === "telemetry") return settingsText(settings, deps.binding?.() ?? null);
 
   const telemetry = rest.match(/^telemetry\s+(\S+)$/i);
   if (!telemetry) return USAGE;
   const value = (telemetry[1] ?? "").toLowerCase();
   if (value !== "on" && value !== "off") return "Use /armor settings telemetry on or off.";
   if (value === "off") {
-    saveSettings(file, { ...settings, telemetry: false });
+    saveSettings(file, { ...settings, telemetry: false, telemetrySince: null });
     return "Telemetry is off: traces and usage stay on this device.";
   }
   const binding = deps.binding?.() ?? null;
   if (!binding) return SIGN_IN;
-  saveSettings(file, { telemetry: true, binding });
+  saveSettings(file, { telemetry: true, binding, telemetrySince: new Date().toISOString() });
   return "Telemetry is on: traces and usage are shared with your ArmorIQ workspace.";
 }
 
-function settingsText(settings: Settings): string {
-  return ["ArmorHermes settings:", `  Telemetry: ${settings.telemetry ? "on" : "off"}`, "", "  /armor settings telemetry on|off"].join("\n");
+function settingsText(settings: Settings, binding: string | null): string {
+  // Show what the service actually does now, not what was stored for a previous account.
+  const on = settings.telemetry && binding !== null && settings.binding === binding;
+  const label = on ? "on" : settings.telemetry && binding !== null && settings.binding !== binding ? "off (on for another account)" : "off";
+  return ["ArmorHermes settings:", `  Telemetry: ${label}`, "", "  /armor settings telemetry on|off"].join("\n");
 }

@@ -59,3 +59,24 @@ describe("observer", () => {
     expect(reached).toBe(1);
   });
 });
+
+
+describe("spooled events and consent time", () => {
+  test("an event spooled before consent is audited but not exported", () => {
+    const { calls, audit } = recorder();
+    const seen: unknown[] = [];
+    const observer = createObserver({
+      audit,
+      sinks: [(event) => seen.push(event)],
+      telemetry: () => true,
+      telemetrySince: () => "2026-12-04T10:00:00.000Z",
+    });
+    observer.onEvent({ event: "post_tool_call", data: {}, at: Date.parse("2026-12-04T09:59:00Z") / 1000 });
+    expect(calls).toHaveLength(1);
+    expect(seen).toHaveLength(0);
+    observer.onEvent({ event: "post_tool_call", data: {}, at: Date.parse("2026-12-04T10:01:00Z") / 1000 });
+    expect(seen).toHaveLength(1);
+    observer.onEvent({ event: "post_tool_call", data: {} });
+    expect(seen).toHaveLength(2);
+  });
+});

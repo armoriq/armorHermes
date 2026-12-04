@@ -16,7 +16,7 @@ def make_db(path: Path) -> None:
         conn.execute(
             "CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, started_at REAL, input_tokens INTEGER, "
             "output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, reasoning_tokens INTEGER, "
-            "estimated_cost_usd REAL, actual_cost_usd REAL)"
+            "estimated_cost_usd REAL, actual_cost_usd REAL, lineage_root TEXT)"
         )
         conn.commit()
     finally:
@@ -28,7 +28,7 @@ def add_session(path: Path, **row) -> None:
     try:
         cols = [
             "id", "model", "started_at", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
-            "reasoning_tokens", "estimated_cost_usd", "actual_cost_usd",
+            "reasoning_tokens", "estimated_cost_usd", "actual_cost_usd", "lineage_root",
         ]
         values = {
             "model": "claude-sonnet-5",
@@ -60,11 +60,21 @@ class FakeSessionDB:
             raise RuntimeError("locked or quarantined")
         self.conn = sqlite3.connect(path)
 
-    def list_sessions_rich(self, limit=20, min_message_count=1, include_archived=False):
-        rows = self.conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT ?", (limit,)).fetchall()
-        return [{"id": row[0]} for row in rows]
+    gets: ClassVar[int] = 0
+
+    def list_sessions_rich(self, limit=20, min_message_count=1, include_archived=False, project_compression_tips=True, include_children=False):
+        cur = self.conn.execute("SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?", (limit,))
+        rows = []
+        for row in cur.fetchall():
+            entry = dict(zip([c[0] for c in cur.description], row))
+            root = entry.pop("lineage_root", None)
+            if root:
+                entry["_lineage_root_id"] = root
+            rows.append(entry)
+        return rows
 
     def get_session(self, session_id):
+        FakeSessionDB.gets += 1
         cur = self.conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,))
         row = cur.fetchone()
         if row is None:
@@ -79,6 +89,7 @@ class FakeSessionDB:
 def hermes(monkeypatch, tmp_path):
     FakeSessionDB.opens = []
     FakeSessionDB.fail = False
+    FakeSessionDB.gets = 0
     module = types.ModuleType("hermes_state")
     module.SessionDB = FakeSessionDB
     monkeypatch.setitem(sys.modules, "hermes_state", module)
@@ -125,13 +136,29 @@ def test_the_reader_is_opened_read_only(hermes):
     assert FakeSessionDB.opens == [(hermes / "state.db", True)]
 
 
-def test_a_failing_reader_returns_empty_and_is_not_retried(hermes):
+def test_the_list_row_is_used_without_one_read_per_session(hermes):
+    add_session(hermes, id="s1")
+    add_session(hermes, id="s2")
+    read_history(hermes)
+    assert FakeSessionDB.gets == 0
+
+
+def test_a_failing_reader_returns_empty_and_warns_once(hermes, caplog):
+    from armorhermes import backfill
+
+    backfill._warned = False
     FakeSessionDB.fail = True
-    assert read_history(hermes) == []
-    assert len(FakeSessionDB.opens) == 1
+    with caplog.at_level("WARNING"):
+        assert read_history(hermes) == []
+        assert read_history(hermes) == []
+    assert len(FakeSessionDB.opens) == 2
+    assert sum("history backfill" in r.message for r in caplog.records) == 1
 
 
 def test_a_missing_db_returns_empty(monkeypatch, tmp_path):
+    from armorhermes import backfill
+
+    backfill._warned = False
     module = types.ModuleType("hermes_state")
     module.SessionDB = FakeSessionDB
     monkeypatch.setitem(sys.modules, "hermes_state", module)
@@ -164,12 +191,12 @@ def test_send_backfill_posts_at_most_500_rows(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(backfill, "read_history", lambda *a, **k: rows)
     client = FakeClient(accepted=500)
-    assert send_backfill(client, tmp_path, {"session_id": "s1"}) == 500
+    assert send_backfill(client, tmp_path, {"session_id": "s1"}, "tok-1") == 500
     kind, body = client.calls[0]
     assert kind == "backfill"
     assert len(body["sessions"]) == 500
     assert body["sessions"][0]["id"] == "s500"
-    assert body["ids"] == {"session_id": "s1"}
+    assert body["ids"] == {"session_id": "s1"} and body["token"] == "tok-1"
 
 
 def test_send_backfill_does_nothing_without_rows(tmp_path, monkeypatch):
@@ -177,7 +204,7 @@ def test_send_backfill_does_nothing_without_rows(tmp_path, monkeypatch):
 
     monkeypatch.setattr(backfill, "read_history", lambda *a, **k: [])
     client = FakeClient()
-    assert send_backfill(client, tmp_path, {}) == 0
+    assert send_backfill(client, tmp_path, {}, "tok-1") == 0
     assert client.calls == []
 
 
@@ -190,4 +217,15 @@ def test_send_backfill_is_silent_when_the_daemon_is_down(tmp_path, monkeypatch):
         def request(self, kind, body):
             raise ConnectionError("down")
 
-    assert send_backfill(Down(), tmp_path, {}) == 0
+    assert send_backfill(Down(), tmp_path, {}, "tok-1") == 0
+
+
+def test_compaction_segments_of_one_lineage_are_summed(hermes):
+    add_session(hermes, id="root", started_at=1_790_000_000.0, input_tokens=100, output_tokens=10, estimated_cost_usd=0.1)
+    add_session(hermes, id="child", started_at=1_790_000_100.0, input_tokens=50, output_tokens=5, estimated_cost_usd=0.05, lineage_root="root")
+    rows = read_history(hermes)
+    assert len(rows) == 1
+    assert rows[0]["id"] == "root"
+    assert rows[0]["input_tokens"] == 150 and rows[0]["output_tokens"] == 15
+    assert rows[0]["cost_usd"] == 0.15
+    assert rows[0]["started_at"] == 1_790_000_000.0

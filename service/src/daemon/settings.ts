@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { writeAtomic } from "./state.ts";
 
-export type Settings = { readonly telemetry: boolean; readonly binding: string | null };
+export type Settings = { readonly telemetry: boolean; readonly binding: string | null; readonly telemetrySince: string | null };
 
-export const DEFAULT_SETTINGS: Settings = { telemetry: false, binding: null };
+export const DEFAULT_SETTINGS: Settings = { telemetry: false, binding: null, telemetrySince: null };
 
 export function settingsFile(stateFile: string): string {
   return path.join(path.dirname(stateFile), "settings.json");
@@ -29,7 +29,8 @@ export function loadSettings(file: string): Settings {
     return DEFAULT_SETTINGS;
   }
   if (!isRecord(raw)) return DEFAULT_SETTINGS;
-  return { telemetry: raw.telemetry === true, binding: nonEmpty(raw.binding) ? raw.binding : null };
+  const since = nonEmpty(raw.telemetrySince) && Number.isFinite(Date.parse(raw.telemetrySince)) ? raw.telemetrySince : null;
+  return { telemetry: raw.telemetry === true, binding: nonEmpty(raw.binding) ? raw.binding : null, telemetrySince: since };
 }
 
 export function saveSettings(file: string, settings: Settings): void {
@@ -39,4 +40,24 @@ export function saveSettings(file: string, settings: Settings): void {
 // Consent belongs to a login: it counts only while the same binding is signed in.
 export function telemetryOn(settings: Settings, binding: string | null): boolean {
   return settings.telemetry && binding !== null && settings.binding === binding;
+}
+
+export interface Consent {
+  current(): boolean;
+  // The moment consent was granted, so a spooled event from before it is not exported.
+  since(): string | null;
+  // Reads the file again. Called after a settings command, never on a hook.
+  refresh(): void;
+}
+
+// Cached in memory: reading settings.json on every event would put disk I/O on the tool path.
+export function createConsent(file: string, binding: () => string | null): Consent {
+  let settings = loadSettings(file);
+  return {
+    current: () => telemetryOn(settings, binding()),
+    since: () => settings.telemetrySince,
+    refresh: () => {
+      settings = loadSettings(file);
+    },
+  };
 }

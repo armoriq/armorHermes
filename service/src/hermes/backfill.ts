@@ -73,7 +73,8 @@ export function backfillSteps(rows: unknown): StepUsage[] {
       repo: "",
       entry,
       reasoningTokens,
-      costUsd: cost !== null && cost > 0 ? cost : costOf(entry),
+      // The SDK table and the token counts come from the same source, so cost agrees with tokens.
+      costUsd: costOf(entry) ?? (cost !== null && cost > 0 ? cost : null),
     });
   }
   return steps;
@@ -83,23 +84,31 @@ export type BackfillDeps = {
   readonly telemetry: () => boolean;
   readonly binding: () => string | null;
   readonly file: string;
-  readonly backfill: (steps: readonly StepUsage[]) => void;
+  // The token minted with the banner reply; null when no request is pending for this login.
+  readonly token: () => string | null;
+  readonly consumeToken: () => void;
+  readonly backfill: (steps: readonly StepUsage[]) => void | Promise<void>;
 };
 
-// The plugin sends once per login. A refusal (off, signed out, too many rows, all bad) writes no marker.
-export function backfillRequest(body: unknown, deps: BackfillDeps): { accepted: number } {
+// The plugin sends once per login. A refusal (off, signed out, wrong token, too many rows, all bad)
+// writes no marker. The marker is written only after the pump has persisted the rows.
+export async function backfillRequest(body: unknown, deps: BackfillDeps): Promise<{ accepted: number }> {
   if (!deps.telemetry()) return { accepted: 0 };
   const binding = deps.binding();
   if (!binding || hasBackfilled(deps.file, binding)) return { accepted: 0 };
+  const sent = isRecord(body) && typeof body.token === "string" ? body.token : "";
+  const expected = deps.token();
+  if (!sent || !expected || sent !== expected) return { accepted: 0 };
   const sessions = isRecord(body) && Array.isArray(body.sessions) ? body.sessions : null;
   if (!sessions || sessions.length === 0 || sessions.length > MAX_BACKFILL_ROWS) return { accepted: 0 };
   const steps = backfillSteps(sessions);
   if (steps.length === 0) return { accepted: 0 };
   try {
-    deps.backfill(steps);
+    await deps.backfill(steps);
   } catch {
     return { accepted: 0 };
   }
+  deps.consumeToken();
   markBackfilled(deps.file, binding);
   return { accepted: steps.length };
 }

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
@@ -14,7 +15,7 @@ import { fileLog } from "./daemon/log.ts";
 import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
-import { loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
+import { createConsent, loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
 import { createTracePump } from "./evidence/trace-pump.ts";
@@ -127,7 +128,20 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     const login = auth.uploadLogin();
     return login ? loginBinding(login) : null;
   };
-  const telemetry = () => telemetryOn(loadSettings(settingsFile(policyFile)), binding());
+  const consent = createConsent(settingsFile(policyFile), binding);
+  const telemetry = () => consent.current();
+  // One pending backfill token per login. A banner repeats it until the rows are accepted or it expires.
+  let pendingBackfill: { token: string; binding: string; expiresAt: number } | null = null;
+  const backfillTokenFor = (who: string) => {
+    const now = Date.now();
+    if (pendingBackfill && pendingBackfill.binding === who && pendingBackfill.expiresAt > now) return pendingBackfill.token;
+    pendingBackfill = { token: randomBytes(16).toString("hex"), binding: who, expiresAt: now + 10 * 60_000 };
+    return pendingBackfill.token;
+  };
+  const pendingBackfillToken = () => {
+    const who = binding();
+    return who && pendingBackfill && pendingBackfill.binding === who && pendingBackfill.expiresAt > Date.now() ? pendingBackfill.token : null;
+  };
   const usagePump = createUsagePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
   const tracePump = createTracePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
   const conversationOfSession = (session: string) => sessions.conversationOf(session);
@@ -145,7 +159,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const traceSink: EventSink = (event) => {
     for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
   };
-  const observer = createObserver({ audit, sinks: [usageSink, traceSink], telemetry });
+  const observer = createObserver({ audit, sinks: [usageSink, traceSink], telemetry, telemetrySince: () => consent.since() });
 
   const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
   let firstBundlePull: Promise<unknown> = Promise.resolve();
@@ -284,12 +298,16 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     ...intent,
     banner: async (body) => {
       const text = bannerText(view(conversationOf(body)));
-      return backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), binding()) ? { text, backfill: true } : { text };
+      const who = binding();
+      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who)
+        ? { text, backfill: true, backfillToken: backfillTokenFor(who) }
+        : { text };
     },
     command: async (body) => {
       try {
         const reply = await runCommand(body);
         if (/^settings\b/i.test(String(body.text ?? "").trim())) {
+          consent.refresh();
           usagePump.kick();
           tracePump.kick();
         }
@@ -304,7 +322,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       return {};
     },
     backfill: async (body) =>
-      backfillRequest(body, { telemetry, binding, file: backfillFile, backfill: (steps) => usagePump.backfill(steps) }),
+      backfillRequest(body, {
+        telemetry,
+        binding,
+        file: backfillFile,
+        token: pendingBackfillToken,
+        consumeToken: () => void (pendingBackfill = null),
+        backfill: (steps) => usagePump.backfill(steps),
+      }),
   };
 
   const quietly = (work: Promise<unknown>, what: string) => work.catch((error) => log.error(`${what} failed`, { error: String(error) }));

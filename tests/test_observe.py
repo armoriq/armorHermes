@@ -155,6 +155,10 @@ def test_existing_spool_is_tightened(tmp_path):
         "password=hunter2hunter2",
         "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
         "Authorization: Bearer abc/def+ghi=jkl0123456789mnop",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+        "hf_abcdefghijklmnopqrstuvwxyz012345",
+        "glpat-abcdefghijklmnopqrst",
+        "postgres://bob:s3cr3t@db.example/x",
     ],
 )
 def test_more_secret_shapes_are_redacted(tmp_path, secret):
@@ -162,7 +166,7 @@ def test_more_secret_shapes_are_redacted(tmp_path, secret):
     events.hook("post_tool_call")(tool_name="t", result=f"before {secret} after", args={})
     text = events.queue.get_nowait()["data"]["result"]
     assert "[redacted]" in text
-    for fragment in ("hunter2", "wJalrXUtnFEMI", "MIIEvQIB", "abc/def", "dozjgNry", "abcdefghijklmnop"):
+    for fragment in ("hunter2", "wJalrXUtnFEMI", "MIIEvQIB", "abc/def", "dozjgNry", "abcdefghijklmnop", "AIzaSyA123", "hf_abcdef", "glpat-abcdef", "s3cr3t"):
         assert fragment not in text
 
 
@@ -199,9 +203,10 @@ def test_subagent_fields_use_child_names(tmp_path):
         goal="wrong",
     )
     data = events.queue.get_nowait()["data"]
-    assert data["child_role"] == "leaf" and data["child_goal"] == "Run echo child."
+    assert data["child_role"] == "leaf"
     assert data["parent_turn_id"] == "turn-1" and data["child_subagent_id"] == "sa-0"
     assert "role" not in data and "goal" not in data
+    assert "child_goal" not in data
 
 
 def test_llm_hooks_drop_message_text(tmp_path):
@@ -248,3 +253,29 @@ def test_post_api_request_keeps_api_call_count(tmp_path):
     events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
     events.hook("post_api_request")(session_id="s", api_request_id="r1", api_call_count=3, model="m")
     assert events.queue.get_nowait()["data"]["api_call_count"] == 3
+
+
+def test_subagent_reply_text_is_never_queued(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("subagent_start")(parent_session_id="p", child_session_id="c", child_role="leaf", child_goal="secret task")
+    events.hook("subagent_stop")(
+        parent_session_id="p", child_session_id="c", child_status="completed", child_summary="secret reply", duration_ms=5
+    )
+    text = json.dumps([events.queue.get_nowait(), events.queue.get_nowait()])
+    assert "secret task" not in text and "secret reply" not in text
+    assert "leaf" in text and "completed" in text
+
+
+def test_non_finite_floats_are_serializable(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(), spool_path=spool, start_worker=False)
+    events.emit("post_api_request", {"api_duration": float("nan"), "started_at": float("inf")})
+    item = events.queue.get_nowait()
+    json.dumps(item, allow_nan=False)
+
+
+def test_spooled_events_carry_the_time(tmp_path):
+    spool = tmp_path / "s.jsonl"
+    events = Events(client=FakeClient(error=DaemonUnavailable("down")), spool_path=spool, start_worker=False)
+    events.process({"event": "post_tool_call", "data": {}})
+    assert isinstance(json.loads(spool.read_text())["at"], float)

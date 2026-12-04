@@ -3,8 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Login, StepUsage } from "../../src/core/types.ts";
-import type { UsageBatch, UsageClient, UsageResult } from "../../src/evidence/backend-usage.ts";
-import { queuedBatches, scopeDir } from "../../src/evidence/backend-usage.ts";
+import { enqueueBatches, queuedBatches, scopeDir, type UsageBatch, type UsageClient, type UsageResult } from "../../src/evidence/backend-usage.ts";
 import { createUsagePump } from "../../src/evidence/usage-pump.ts";
 
 const quiet = { info() {}, warn() {}, error() {} };
@@ -22,7 +21,7 @@ function login(over: Partial<Login> = {}): Login {
   };
 }
 
-function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<unknown> | null; fenceFirst?: boolean } = {}) {
+function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<unknown> | null; fenceFirst?: boolean; afterSend?: () => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ah-pump-"));
   let current: Login | null = login();
   const reports: number[] = [];
@@ -30,6 +29,7 @@ function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<un
   const latency: unknown[] = [];
   let fenced = false;
   let initializations = 0;
+  let sends = 0;
   const uploads = {
     client: { product: "armorhermes", version: "0.1.0" },
     headers: {},
@@ -45,7 +45,9 @@ function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<un
       }
       const failure = options.fail?.();
       if (failure) return failure;
+      sends += 1;
       batches.push(batch);
+      options.afterSend?.();
       return { ok: true, value: null };
     },
     recordLatency: async (payload) => {
@@ -63,6 +65,7 @@ function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<un
     batches,
     latency,
     reports,
+    sends: () => sends,
     client,
     setLogin: (next: Login | null) => (current = next),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
@@ -124,12 +127,12 @@ describe("usage pump", () => {
     s.pump.record(step("req-1", Date.UTC(2026, 9, 11, 10)));
     s.pump.start();
     await until(async () => (await queuedBatches(scopeDir(s.dir, login()))).length > 0);
-    await s.pump.stop();
+    const before = s.sends();
 
     telemetry = false;
-    s.pump.start();
+    s.pump.kick();
     await Bun.sleep(80);
-    expect(s.batches).toEqual([]);
+    expect(s.sends()).toBe(before);
     expect((await queuedBatches(scopeDir(s.dir, login()))).length).toBe(1);
     await s.pump.stop();
     expect(existsSync(scopeDir(s.dir, login()))).toBe(true);
@@ -137,18 +140,18 @@ describe("usage pump", () => {
   });
 
   test("a login switch never sends the old account's steps under the new login", async () => {
-    let telemetry = true;
-    const s = setup({ telemetry: () => telemetry, fail: () => ({ ok: false, status: 401, retryable: true, reason: "auth" }) });
+    const s = setup({ telemetry: () => true, fail: () => ({ ok: false, status: 401, retryable: true, reason: "auth" }) });
     s.pump.record(step("req-1", Date.UTC(2026, 9, 11, 10)));
     s.pump.start();
     await until(async () => (await queuedBatches(scopeDir(s.dir, login()))).length > 0);
-    await s.pump.stop();
+    const before = s.sends();
 
-    telemetry = false;
     s.setLogin(login({ userId: "user-2", apiKey: "ak_other" }));
-    s.pump.start();
+    s.pump.kick();
     await Bun.sleep(80);
-    expect(s.batches).toEqual([]);
+    expect(s.sends()).toBe(before);
+    expect((await queuedBatches(scopeDir(s.dir, login()))).length).toBe(1);
+    expect(existsSync(scopeDir(s.dir, login({ userId: "user-2", apiKey: "ak_other" })))).toBe(false);
     await s.pump.stop();
     s.cleanup();
   });
@@ -214,11 +217,60 @@ describe("usage pump", () => {
 
   test("backfill steps are persisted and sent like live steps", async () => {
     const s = setup();
-    s.pump.backfill([step("history:ses_1:claude-sonnet-5", Date.UTC(2026, 8, 1, 9), 5_000)]);
+    await s.pump.backfill([step("history:ses_1:claude-sonnet-5", Date.UTC(2026, 8, 1, 9), 5_000)]);
     s.pump.start();
     await until(() => s.batches.length > 0);
     await s.pump.stop();
     expect(s.batches[0]?.snapshots[0]?.entries[0]?.inputTokens).toBe(5_000);
+    s.cleanup();
+  });
+});
+
+
+describe("consent and bounds", () => {
+  test("a step queued before consent was withdrawn is never written", async () => {
+    let telemetry = true;
+    const s = setup({ telemetry: () => telemetry });
+    s.pump.record(step("req-1", Date.UTC(2026, 9, 11, 10)));
+    telemetry = false;
+    await Bun.sleep(20);
+    await s.pump.stop();
+    expect(existsSync(join(s.dir, "usage"))).toBe(false);
+    s.cleanup();
+  });
+
+  test("a pass stops sending when consent is withdrawn between batches", async () => {
+    let telemetry = true;
+    const s = setup({
+      telemetry: () => telemetry,
+      afterSend: () => {
+        telemetry = false;
+      },
+    });
+    const dir = scopeDir(s.dir, login());
+    await enqueueBatches(dir, [
+      { generation: "g1", batchId: crypto.randomUUID(), snapshots: [{ sessionId: "s", usageDate: "2026-10-11", usageHour: 1, revision: 1, armored: true, entries: [] }], calls: [], sessions: [] },
+      { generation: "g1", batchId: crypto.randomUUID(), snapshots: [{ sessionId: "s", usageDate: "2026-10-11", usageHour: 2, revision: 1, armored: true, entries: [] }], calls: [], sessions: [] },
+    ] satisfies UsageBatch[]);
+    s.pump.start();
+    await until(() => s.sends() > 0);
+    await Bun.sleep(50);
+    expect(s.sends()).toBe(1);
+    expect((await queuedBatches(dir)).length).toBe(1);
+    await s.pump.stop();
+    s.cleanup();
+  });
+
+  test("latency samples are bounded per session", async () => {
+    const s = setup();
+    for (let i = 0; i < 700; i++) {
+      s.pump.turnStarted("ses_1", `turn-${i}`, 1_000);
+      s.pump.turnEnded("ses_1", `turn-${i}`, 1_010);
+    }
+    s.pump.start();
+    await until(() => s.latency.length > 0, 5_000);
+    await s.pump.stop();
+    expect((s.latency[0] as { sampleCount: number }).sampleCount).toBeLessThanOrEqual(500);
     s.cleanup();
   });
 });

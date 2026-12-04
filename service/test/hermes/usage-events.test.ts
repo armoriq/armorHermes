@@ -80,6 +80,16 @@ describe("toStepUsage", () => {
     expect(step!.entry.inputTokens).toBe(100);
   });
 
+  test("an auxiliary call without a request id keys on turn and call count", () => {
+    const step = toStepUsage(
+      { event: "post_auxiliary_call", data: { session_id: "s1", turn_id: "t1", api_call_count: 2, aux_task: "review", model: "m", ended_at: 1700000000, usage } },
+      conversationOf,
+    );
+    expect(callKey(step!)).toBe("t1:2");
+    expect(step!.at).toBe(1700000000000);
+    expect(step!.auxTask).toBe("review");
+  });
+
   test("other events and malformed payloads are ignored", () => {
     expect(toStepUsage({ event: "post_tool_call", data: {} }, conversationOf)).toBeNull();
     expect(toStepUsage(null, conversationOf)).toBeNull();

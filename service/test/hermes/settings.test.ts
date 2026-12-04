@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, loadSettings, saveSettings, settingsFile, telemetryOn } from "../../src/daemon/settings.ts";
+import { createConsent, DEFAULT_SETTINGS, loadSettings, saveSettings, settingsFile, telemetryOn } from "../../src/daemon/settings.ts";
 import { settingsCommand } from "../../src/hermes/settings-commands.ts";
 
 let dir = "";
@@ -22,24 +22,37 @@ describe("settings store", () => {
     const { file } = files();
     expect(loadSettings(file)).toEqual(DEFAULT_SETTINGS);
     writeFileSync(file, "{ nope");
-    expect(loadSettings(file)).toEqual({ telemetry: false, binding: null });
+    expect(loadSettings(file)).toEqual({ telemetry: false, binding: null, telemetrySince: null });
     writeFileSync(file, JSON.stringify({ telemetry: "yes" }));
-    expect(loadSettings(file)).toEqual({ telemetry: false, binding: null });
+    expect(loadSettings(file)).toEqual({ telemetry: false, binding: null, telemetrySince: null });
   });
 
   test("a saved setting is read back", () => {
     const { file } = files();
-    saveSettings(file, { telemetry: true, binding: "b1" });
-    expect(loadSettings(file)).toEqual({ telemetry: true, binding: "b1" });
+    saveSettings(file, { telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" });
+    expect(loadSettings(file)).toEqual({ telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" });
   });
 
   test("telemetry counts only for the binding that consented", () => {
-    const on = { telemetry: true, binding: "b1" } as const;
+    const on = { telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" } as const;
     expect(telemetryOn(on, "b1")).toBe(true);
     expect(telemetryOn(on, "b2")).toBe(false);
     expect(telemetryOn(on, null)).toBe(false);
-    expect(telemetryOn({ telemetry: false, binding: "b1" }, "b1")).toBe(false);
-    expect(telemetryOn({ telemetry: true, binding: null }, "b1")).toBe(false);
+    expect(telemetryOn({ telemetry: false, binding: "b1", telemetrySince: null }, "b1")).toBe(false);
+    expect(telemetryOn({ telemetry: true, binding: null, telemetrySince: null }, "b1")).toBe(false);
+  });
+
+  test("consent is cached in memory and refreshed when asked", () => {
+    const { file } = files();
+    saveSettings(file, { telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" });
+    const consent = createConsent(file, () => "b1");
+    expect(consent.current()).toBe(true);
+    expect(consent.since()).toBe("2026-12-04T10:00:00.000Z");
+    rmSync(file);
+    expect(consent.current()).toBe(true);
+    saveSettings(file, { telemetry: false, binding: "b1", telemetrySince: null });
+    consent.refresh();
+    expect(consent.current()).toBe(false);
   });
 });
 
@@ -56,9 +69,10 @@ describe("/armor settings", () => {
   test("on and off change it and persist", () => {
     const { stateFile, file } = files();
     expect(run("settings telemetry on", stateFile)).toContain("Telemetry is on");
-    expect(loadSettings(file)).toEqual({ telemetry: true, binding: "b1" });
+    expect(loadSettings(file)).toMatchObject({ telemetry: true, binding: "b1" });
+    expect(loadSettings(file).telemetrySince).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(run("settings telemetry off", stateFile)).toContain("Telemetry is off");
-    expect(loadSettings(file)).toEqual({ telemetry: false, binding: "b1" });
+    expect(loadSettings(file)).toEqual({ telemetry: false, binding: "b1", telemetrySince: null });
   });
 
   test("signed out, on is refused and nothing is written", () => {
@@ -83,5 +97,14 @@ describe("/armor settings", () => {
   test("not a settings command returns null", () => {
     const { stateFile } = files();
     expect(run("list", stateFile)).toBeNull();
+  });
+});
+
+describe("settings shows the effective consent", () => {
+  test("a consent stored for another account reads as off", () => {
+    const { stateFile, file } = files();
+    saveSettings(file, { telemetry: true, binding: "b1", telemetrySince: "2026-12-04T10:00:00.000Z" });
+    expect(settingsCommand("settings", { stateFile, binding: () => "b2" })).toContain("Telemetry: off (on for another account)");
+    expect(settingsCommand("settings", { stateFile, binding: () => "b1" })).toContain("Telemetry: on");
   });
 });
