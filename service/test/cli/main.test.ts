@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCli, type CliDeps } from "../../src/cli/main.ts";
@@ -12,7 +12,7 @@ function deps(home = mkdtempSync(path.join(tmpdir(), "armorhermes-cli-"))): { de
     out,
     err,
     deps: {
-      env: { HOME: home },
+      env: { HOME: home, HERMES_MANAGED_DIR: path.join(home, "managed") },
       platform: "darwin",
       run: () => ({ code: 0, output: "" }),
       out: (line) => out.push(line),
@@ -69,6 +69,28 @@ describe("the service CLI", () => {
     try {
       expect(await runCli(["service", "status"], d.deps)).toBe(0);
       expect(d.out).toEqual(["missing"]);
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("uninstall prints what it kept", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["uninstall"], d.deps)).toBe(0);
+      expect(d.out.join("\n")).toContain("the login and data are kept");
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("uninstall under an org lock fails with the admin message", async () => {
+    const d = deps();
+    try {
+      mkdirSync(path.join(d.home, "managed"), { recursive: true });
+      writeFileSync(path.join(d.home, "managed", "config.yaml"), "plugins:\n  enabled:\n    - armorhermes\n");
+      expect(await runCli(["uninstall"], d.deps)).toBe(1);
+      expect(d.err.join("\n")).toContain("Ask your admin");
     } finally {
       rmSync(d.home, { recursive: true, force: true });
     }

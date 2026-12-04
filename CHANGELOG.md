@@ -19,6 +19,7 @@
 - Phase 5 service CLI: `armorhermes-service service install|uninstall|status` writes and controls one launchd agent (macOS) or systemd user unit (Linux), `check` asks a running service for one signed decision, and `version` prints the build. With no command the daemon still starts as before.
 - Phase 5 install command: `armorhermes-service install --from <dir>` copies the release into `~/.armoriq/armorhermes/bin`, writes the channel and backend config, starts the service, pins the Hermes plugin with `--ref`, runs `hermes plugins doctor` and one signed socket decision, then signs in. A failure restores the previous files, the previous plugin pin and the service, or leaves nothing behind with "Nothing was changed."
 - Phase 5 shell installer: `install_armorhermes.sh` (and `_dev`) checks Hermes 0.23.5+, Node 22+ and the Hermes venv Python before the download, verifies `SHA256SUMS`, unpacks the one archive and hands off to `armorhermes-service install`. Shell tests run every step against fake tools in a temp HOME.
+- Phase 5 uninstall and org lock: `--uninstall [--purge] [--logout]` stops and removes the service, plugin and binaries, keeps the login and data (removing the ArmorHermes profile or product data only when asked), and refuses under an org lock. `--org [--org-telemetry]` writes a root-owned managed config that pins both plugin lists, manual approvals and Hermes' own OpenAI runtime (`model.openai_runtime: auto`, not the Codex app-server), and optionally org telemetry. A malformed managed file is refused, never overwritten.
 
 ### Changed
 

@@ -17,9 +17,17 @@ build_release() { # <out> [version] [plugin-sha]
 }
 
 make_fake_tools() { # <fake bin dir> <home>
-  local fake=$1 home=$2
+  local fake=$1 home=$2 py
   mkdir -p "${fake}" "${home}/hermes-agent/venv/bin"
-  ln -sf "$(command -v python3)" "${home}/hermes-agent/venv/bin/python"
+  # The org-lock script needs PyYAML. Prefer a Python that has it; otherwise the shell test skips.
+  if python3 -c 'import yaml' >/dev/null 2>&1; then
+    py="$(command -v python3)"
+  elif [[ -x "${HOME}/.hermes/hermes-agent/venv/bin/python" ]] && "${HOME}/.hermes/hermes-agent/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
+    py="${HOME}/.hermes/hermes-agent/venv/bin/python"
+  else
+    py="$(command -v python3)"
+  fi
+  ln -sf "${py}" "${home}/hermes-agent/venv/bin/python"
   cat > "${fake}/hermes" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -51,6 +59,20 @@ if [[ "${1:-}" == "-p" ]]; then printf '21\n'; exit 0; fi
 exit 1
 SH
   chmod +x "$1/node"
+}
+
+# The tests never run the real sudo: it would change the real /etc/hermes. The fake runs the command
+# as the current user against a temp HERMES_MANAGED_DIR.
+make_fake_sudo() { # <fake bin dir>
+  cat > "$1/sudo" <<'SH'
+#!/usr/bin/env bash
+exec "$@"
+SH
+  chmod +x "$1/sudo"
+}
+
+file_mode() { # <file>
+  python3 -c 'import os,stat,sys; print(format(stat.S_IMODE(os.stat(sys.argv[1]).st_mode), "04o"))' "$1"
 }
 
 start_daemon() { # <home> <release dir>

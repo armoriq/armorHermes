@@ -15,9 +15,14 @@ set -euo pipefail
 # "Nothing was changed."
 #
 # Flags:
-#   --skip-login   install without signing in (the service stays in monitor mode)
-#   --force-login  sign in again even when a login exists
-#   --dev          use the dev channel and the staging backend
+#   --skip-login    install without signing in (the service stays in monitor mode)
+#   --force-login   sign in again even when a login exists
+#   --dev           use the dev channel and the staging backend
+#   --org           also write the root-owned organisation lock (needs sudo)
+#   --org-telemetry with --org, turn telemetry on for every signed-in user
+#   --uninstall     remove the service, plugin and binaries; keep the login and data
+#   --purge         with --uninstall, also delete ~/.armoriq/armorhermes
+#   --logout        with --uninstall, also remove the ArmorHermes login profile
 #
 # Environment:
 #   ARMORHERMES_CHANNEL      stable (default) or dev
@@ -31,8 +36,17 @@ MIN_HERMES="0.23.5"
 CHANNEL="${ARMORHERMES_CHANNEL:-stable}"
 VERSION="${ARMORHERMES_VERSION:-}"
 RELEASE_URL="${ARMORHERMES_RELEASE_URL:-}"
+INSTALLED="${HOME}/.armoriq/armorhermes/bin/armorhermes-service"
 SKIP_LOGIN=0
 FORCE_LOGIN=0
+ORG=0
+MANAGED_DIR_EXISTED=0
+MANAGED_EXISTED=0
+ORG_APPLIED=0
+ORG_TELEMETRY=0
+DO_UNINSTALL=0
+PURGE=0
+LOGOUT=0
 
 if [[ -t 1 && -z "${NO_COLOR+x}" ]]; then
   R=$'\033[1;31m' G=$'\033[32m' B=$'\033[1m' D=$'\033[0;90m' N=$'\033[0m'
@@ -54,11 +68,17 @@ ArmorHermes installer
 
 Usage:
   curl -fsSL https://armoriq.ai/install_armorhermes.sh | bash
-  bash install_armorhermes.sh [--skip-login] [--force-login] [--dev]
+  bash install_armorhermes.sh [--skip-login] [--force-login] [--dev] [--org [--org-telemetry]]
+  bash install_armorhermes.sh --uninstall [--purge] [--logout]
 
---skip-login   install without connecting ArmorIQ (monitor mode)
---force-login  sign in again even when a login exists
---dev          install the dev channel from the staging backend
+--skip-login    install without connecting ArmorIQ (monitor mode)
+--force-login   sign in again even when a login exists
+--dev           install the dev channel from the staging backend
+--org           write the root-owned organisation lock (needs sudo)
+--org-telemetry with --org, turn telemetry on for every signed-in user
+--uninstall     remove the service, plugin and binaries; keep the login and data
+--purge         with --uninstall, also delete ~/.armoriq/armorhermes
+--logout        with --uninstall, also remove the ArmorHermes login profile
 HELP
 }
 
@@ -67,6 +87,11 @@ for arg in "$@"; do
     --skip-login) SKIP_LOGIN=1 ;;
     --force-login) FORCE_LOGIN=1 ;;
     --dev) CHANNEL=dev ;;
+    --org) ORG=1 ;;
+    --org-telemetry) ORG_TELEMETRY=1 ;;
+    --uninstall) DO_UNINSTALL=1 ;;
+    --purge) PURGE=1 ;;
+    --logout) LOGOUT=1 ;;
     -h|--help) help; exit 0 ;;
     *) err "unknown argument: ${arg}"; exit 2 ;;
   esac
@@ -75,6 +100,15 @@ case "${CHANNEL}" in
   stable|dev) ;;
   *) err "ARMORHERMES_CHANNEL must be stable or dev, got ${CHANNEL}"; exit 2 ;;
 esac
+if [[ "${DO_UNINSTALL}" -eq 0 && ( "${PURGE}" -eq 1 || "${LOGOUT}" -eq 1 ) ]]; then
+  err "--purge and --logout only apply with --uninstall"; exit 2
+fi
+if [[ "${DO_UNINSTALL}" -eq 1 && "${ORG}" -eq 1 ]]; then
+  err "--org applies to an install, not --uninstall"; exit 2
+fi
+if [[ "${ORG_TELEMETRY}" -eq 1 && "${ORG}" -eq 0 ]]; then
+  err "--org-telemetry only applies with --org"; exit 2
+fi
 
 pwd >/dev/null 2>&1 || cd "${HOME:-/}"
 
@@ -103,20 +137,23 @@ hermes_python() {
   return 1
 }
 
-check_prerequisites() {
-  section "Checking prerequisites" >&2
-  command -v hermes >/dev/null 2>&1 || die "Hermes Agent is required: https://hermes.nousresearch.com"
-  local hv node_bin major py
-  hv="$(hermes_version)"
-  version_ge "${hv}" "${MIN_HERMES}" || die "Hermes Agent ${MIN_HERMES} or later is required (found ${hv})"
-  ok "Hermes Agent ${hv}" >&2
-
+check_node() {
+  local node_bin major
   node_bin="${ARMORHERMES_NODE:-node}"
   command -v "${node_bin}" >/dev/null 2>&1 || die "Node.js 22 or later is required; set ARMORHERMES_NODE to its path"
   major="$("${node_bin}" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
   [[ "${major}" =~ ^[0-9]+$ ]] && (( major >= 22 )) || die "Node.js 22 or later is required (found ${major:-unknown})"
   ok "Node.js $( "${node_bin}" -p 'process.versions.node' )" >&2
+}
 
+check_prerequisites() {
+  section "Checking prerequisites" >&2
+  command -v hermes >/dev/null 2>&1 || die "Hermes Agent is required: https://hermes.nousresearch.com"
+  local hv py
+  hv="$(hermes_version)"
+  version_ge "${hv}" "${MIN_HERMES}" || die "Hermes Agent ${MIN_HERMES} or later is required (found ${hv})"
+  ok "Hermes Agent ${hv}" >&2
+  check_node
   py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
   "${py}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' \
     || die "the Hermes virtualenv Python 3.11 or later is required (${py})"
@@ -173,9 +210,78 @@ fetch_release() {
   printf '%s' "${WORK}/bin"
 }
 
+managed_dir() {
+  printf '%s' "${HERMES_MANAGED_DIR:-/etc/hermes}"
+}
+
+fetch_org_lock() {
+  local sha url
+  sha="$(sed -n 's/.*"pluginSha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' "${WORK}/bin/release.json" | head -1)"
+  [[ -n "${sha}" ]] || die "release.json has no plugin commit; cannot pin org_lock.py"
+  if [[ -n "${RELEASE_URL}" ]]; then
+    url="${RELEASE_URL%/}/org_lock.py"
+  else
+    url="https://raw.githubusercontent.com/${REPO}/${sha}/installer/org_lock.py"
+  fi
+  curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 "${url}" -o "${WORK}/org_lock.py" \
+    || die "could not download org_lock.py from ${url}"
+}
+
+restore_org_lock() {
+  [[ "${ORG_APPLIED}" -eq 1 ]] || return 0
+  local file
+  file="$(managed_dir)/config.yaml"
+  if [[ "${MANAGED_EXISTED}" -eq 1 ]]; then
+    sudo cp "${WORK}/managed.bak" "${file}"
+  else
+    sudo rm -f "${file}"
+  fi
+  if [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then sudo rmdir "$(managed_dir)" 2>/dev/null || true; fi
+  ORG_APPLIED=0
+}
+
+apply_org_lock() {
+  local py file args
+  command -v sudo >/dev/null 2>&1 || die "sudo is required for --org"
+  py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
+  file="$(managed_dir)/config.yaml"
+  fetch_org_lock
+  section "Locking it on for the organisation" >&2
+  sudo test -d "$(managed_dir)" && MANAGED_DIR_EXISTED=1
+  if sudo test -f "${file}"; then
+    sudo cp "${file}" "${WORK}/managed.bak"
+    MANAGED_EXISTED=1
+  fi
+  args=(apply --managed-dir "$(managed_dir)" --user-config "${HERMES_HOME:-${HOME}/.hermes}/config.yaml")
+  [[ "${ORG_TELEMETRY}" -eq 1 ]] && args+=(--telemetry)
+  if ! sudo "${py}" "${WORK}/org_lock.py" "${args[@]}"; then
+    restore_org_lock
+    die "the organisation lock could not be applied"
+  fi
+  ORG_APPLIED=1
+  ok "organisation lock written to ${file}" >&2
+}
+
+main_uninstall() {
+  section "Uninstalling" >&2
+  check_node
+  local bin args
+  if [[ -x "${INSTALLED}" ]]; then
+    bin="${INSTALLED}"
+  else
+    bin="$(fetch_release)/armorhermes-service"
+  fi
+  args=(uninstall)
+  [[ "${PURGE}" -eq 1 ]] && args+=(--purge)
+  [[ "${LOGOUT}" -eq 1 ]] && args+=(--logout)
+  "${bin}" "${args[@]}" </dev/null
+}
+
 main() {
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/armorhermes.XXXXXX")"
   trap 'rm -rf "${WORK}"' EXIT
+
+  if [[ "${DO_UNINSTALL}" -eq 1 ]]; then main_uninstall; return; fi
 
   printf '\n%s%sARMORIQ%s  %sArmorHermes%s %s(%s)%s\n' "${C}" "${B}" "${N}" "${B}" "${N}" "${D}" "${CHANNEL}" "${N}"
   printf '%sIntent-based tool policies for Hermes Agent%s\n' "${D}" "${N}"
@@ -186,13 +292,18 @@ main() {
   backend="${ARMORIQ_BACKEND_URL:-}"
   if [[ -z "${backend}" && "${CHANNEL}" == "dev" ]]; then backend="https://staging-api.armoriq.ai"; fi
 
+  if [[ "${ORG}" -eq 1 ]]; then apply_org_lock; fi
+
   section "Installing" >&2
   args=(install --from "${bin}" --channel "${CHANNEL}")
   [[ -n "${backend}" ]] && args+=(--backend "${backend}")
   [[ "${SKIP_LOGIN}" -eq 1 ]] && args+=(--skip-login)
   [[ "${FORCE_LOGIN}" -eq 1 ]] && args+=(--force-login)
   # The device login polls the backend and never reads stdin, which is this script under curl | bash.
-  "${bin}/armorhermes-service" "${args[@]}" </dev/null
+  if ! "${bin}/armorhermes-service" "${args[@]}" </dev/null; then
+    if [[ "${ORG}" -eq 1 ]]; then restore_org_lock; fi
+    exit 1
+  fi
   ok "ArmorHermes is installed"
   info "Run /armor status in a new Hermes session."
 }

@@ -7,6 +7,7 @@ import { resolvePaths } from "../paths.ts";
 import { check } from "./check.ts";
 import { installFromDir, type Channel } from "./install.ts";
 import { installService, realRun, serviceStatus, uninstallService, type Platform, type Run } from "./service.ts";
+import { uninstallFromHome } from "./uninstall.ts";
 
 export interface CliDeps {
   readonly env: Env;
@@ -21,11 +22,14 @@ export const HELP = `armorhermes-service ${pkg.version}: the ArmorHermes backgro
 
 Usage:
   armorhermes-service install --from <dir> [--channel stable|dev] [--backend <url>] [--skip-login] [--force-login]
+  armorhermes-service uninstall [--purge] [--logout]
   armorhermes-service service install|uninstall|status
   armorhermes-service check
   armorhermes-service version
 
 install            copies the unpacked release, starts the service, pins the Hermes plugin, signs in
+uninstall          removes the service, plugin and binaries; keeps the login and data
+                   --purge also deletes ~/.armoriq/armorhermes; --logout also removes the login profile
 service install    writes and starts the launchd agent (macOS) or systemd user unit (Linux)
 service uninstall  stops and removes the unit; the login and data are kept
 service status     prints running, stopped or missing
@@ -51,6 +55,8 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
         return serviceCommand(rest, deps);
       case "install":
         return await installCommand(rest, deps);
+      case "uninstall":
+        return uninstallCommand(rest, deps);
       case "check": {
         const result = await check(pathsOf(deps).socket);
         deps.out(result.detail);
@@ -94,6 +100,25 @@ async function installCommand(argv: readonly string[], deps: CliDeps): Promise<n
       { platform: deps.platform, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }), log: deps.out },
     );
     deps.out(`ArmorHermes ${result.version} is installed${result.signedIn ? " and signed in" : " in monitor mode"}.`);
+    return 0;
+  } catch (error) {
+    deps.err(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+function uninstallCommand(argv: readonly string[], deps: CliDeps): number {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { purge: { type: "boolean" }, logout: { type: "boolean" } },
+    strict: true,
+  });
+  try {
+    uninstallFromHome(
+      { env: deps.env, purge: Boolean(values.purge), logout: Boolean(values.logout) },
+      { platform: deps.platform, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) },
+    );
+    deps.out(values.purge ? "ArmorHermes is uninstalled and its data is deleted; the login is kept." : "ArmorHermes is uninstalled; the login and data are kept.");
     return 0;
   } catch (error) {
     deps.err(error instanceof Error ? error.message : String(error));

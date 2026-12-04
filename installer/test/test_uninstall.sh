@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+. "$(dirname "$0")/helpers.sh"
+
+home=$(new_home)
+fake=$(new_dir)
+release=$(new_dir)
+trap 'stop_daemon; rm -rf "${home}" "${fake}" "${release}"' EXIT
+RECORD="${home}/record"; : > "${RECORD}"; export RECORD
+make_fake_tools "${fake}" "${home}"
+make_fake_sudo "${fake}"
+build_release "${release}"
+cp "${ROOT}/installer/org_lock.py" "${release}/org_lock.py"
+start_daemon "${home}" "${release}"
+
+run_installer "${home}" "${fake}" "${release}" --skip-login >/dev/null 2>&1 || fail "the install failed"
+printf '{"profiles":{}}\n' > "${home}/.armoriq/credentials.json"
+assert_present "${home}/.armoriq/armorhermes/install.json"
+
+run_installer "${home}" "${fake}" "${release}" --uninstall >/dev/null 2>&1 || fail "the uninstall failed"
+assert_absent "${home}/.armoriq/armorhermes/bin"
+assert_present "${home}/.armoriq/credentials.json"
+assert_present "${home}/.armoriq/armorhermes/install.json"
+assert_absent "$(service_unit_file "${home}")"
+assert_file_contains "hermes plugins remove armorhermes" "${RECORD}"
+stop_daemon
+
+# --purge deletes the product data but not the credential store.
+run_installer "${home}" "${fake}" "${release}" --uninstall --purge >/dev/null 2>&1 || fail "the purge failed"
+assert_absent "${home}/.armoriq/armorhermes"
+assert_present "${home}/.armoriq/credentials.json"
+
+# Under an org lock, uninstall changes nothing and names the admin.
+if "${home}/hermes-agent/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
+  start_daemon "${home}" "${release}"
+  managed="${home}/managed"
+  HERMES_MANAGED_DIR="${managed}" run_installer "${home}" "${fake}" "${release}" --org --skip-login >/dev/null 2>&1 || fail "the org install failed"
+  status=0
+  output="$(HERMES_MANAGED_DIR="${managed}" run_installer "${home}" "${fake}" "${release}" --uninstall 2>&1)" || status=$?
+  (( status != 0 )) || fail "uninstall under an org lock must fail"
+  grep -qF "Ask your admin to remove the ArmorHermes lock first" <<< "${output}" || fail "expected the admin message, got: ${output}"
+  assert_present "${home}/.armoriq/armorhermes/bin"
+fi
