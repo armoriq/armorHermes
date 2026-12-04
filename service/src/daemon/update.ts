@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { Log } from "../core/types.ts";
 import type { Env } from "../paths.ts";
+import { PUBLIC_KEY_ENV, RELEASE_PUBLIC_KEY, verifySums } from "./release-key.ts";
 
 export const REPO = "armoriq/armorHermes";
 export const GITHUB_API = `https://api.github.com/repos/${REPO}`;
@@ -66,6 +67,8 @@ export interface UpdaterDeps {
   readonly intervalMs?: number;
   readonly firstCheckMs?: number;
   readonly healthyMs?: number;
+  // Test seam; the release key otherwise, or ARMORHERMES_RELEASE_PUBKEY with a URL override.
+  readonly publicKey?: string;
   // Runs the staged bundle's `version`; defaults to this node through exec.
   readonly smoke?: (dir: string) => Promise<ExecResult>;
 }
@@ -310,6 +313,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   const intervalMs = deps.intervalMs ?? CHECK_INTERVAL_MS;
   const overridden = deps.apiUrl !== undefined || Boolean(env[API_URL_ENV]?.trim());
   const apiUrl = (deps.apiUrl ?? (env[API_URL_ENV]?.trim() || GITHUB_API)).replace(/\/+$/, "");
+  const publicKey = deps.publicKey ?? ((overridden && env[PUBLIC_KEY_ENV]?.trim()) || RELEASE_PUBLIC_KEY);
   const stateFile = path.join(deps.dataDir, "update.json");
   const source = deps.pluginSource ?? (() => pluginSource(env));
   const smoke = deps.smoke ?? (async (dir: string) => deps.exec([process.execPath, path.join(dir, "armorhermes-service.js"), "version"]));
@@ -370,15 +374,19 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     // A stable release names its archive after its tag; dev has one archive per build.
     const archives = release.assets.filter((asset) => (dev ? /^armorhermes-.+\.tar\.gz$/.test(asset.name) : asset.name === `armorhermes-${label}.tar.gz`));
     const sums = release.assets.find((asset) => asset.name === "SHA256SUMS");
+    const signature = release.assets.find((asset) => asset.name === "SHA256SUMS.sig");
     if (archives.length !== 1) return rejected(`release ${release.tag} has ${archives.length} archives, expected one`);
     const archive = archives[0] as Asset;
     if (!sums) return rejected(`release ${release.tag} has no SHA256SUMS`);
-    if (!allowedUrl(archive.url, overridden) || !allowedUrl(sums.url, overridden)) return rejected("the release downloads are not on GitHub over https");
+    if (!signature) return rejected(`release ${release.tag} has no SHA256SUMS.sig`);
+    if (![archive, sums, signature].every((asset) => allowedUrl(asset.url, overridden))) return rejected("the release downloads are not on GitHub over https");
 
     let bytes: Uint8Array;
     let want: string | null;
     try {
-      want = sumFor(await (await get(sums.url, TIMEOUT_MS)).text(), archive.name);
+      const sumsText = await (await get(sums.url, TIMEOUT_MS)).text();
+      if (!verifySums(sumsText, await (await get(signature.url, TIMEOUT_MS)).text(), publicKey)) return rejected("SHA256SUMS does not match its release signature");
+      want = sumFor(sumsText, archive.name);
       if (want === null) return rejected(`SHA256SUMS has no entry for ${archive.name}`);
       const response = await get(archive.url, DOWNLOAD_TIMEOUT_MS);
       if (Number(response.headers.get("content-length") ?? 0) > MAX_DOWNLOAD_BYTES) return rejected(`the archive is larger than ${MAX_DOWNLOAD_BYTES} bytes`);

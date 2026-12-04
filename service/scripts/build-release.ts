@@ -1,8 +1,11 @@
 // Builds the release the installer downloads: one platform-independent armorhermes-<version>.tar.gz
 // holding the wrapper, the Node bundle and release.json, plus SHA256SUMS over every archive in --out.
 // Usage: bun scripts/build-release.ts --version <x.y.z> --plugin-sha <40-hex> [--out dist/release]
-// To install what it built, point the installer at the output:
-//   ARMORHERMES_RELEASE_URL="file://$PWD/service/dist/release" bash installer/install_armorhermes.sh
+// The release workflow then signs SHA256SUMS (scripts/sign-release.ts). To install a local build, sign
+// it with a key of your own and give the installer that key's public half:
+//   ARMORHERMES_RELEASE_SIGNING_KEY="$(cat my.pem)" bun scripts/sign-release.ts --dir dist/release
+//   ARMORHERMES_RELEASE_URL="file://$PWD/service/dist/release" ARMORHERMES_RELEASE_PUBKEY="$(cat my.pub)" \
+//     bash installer/install_armorhermes.sh
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";

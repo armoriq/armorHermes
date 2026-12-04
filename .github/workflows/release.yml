@@ -29,7 +29,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       sha: ${{ steps.plan.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -56,6 +56,16 @@ jobs:
               version="$(sed -n 's/^version: *"\{0,1\}\([0-9][^"]*\)"\{0,1\}$/\1/p' armorhermes/plugin.yaml | head -1)"
             fi
             if [ -z "$version" ]; then echo "::error::cannot read the version"; exit 1; fi
+            file_version="$(sed -n 's/^version: *"\{0,1\}\([0-9][^"]*\)"\{0,1\}$/\1/p' armorhermes/plugin.yaml | head -1)"
+            if [ "$version" != "$file_version" ]; then
+              echo "::error::the tag says $version but armorhermes/plugin.yaml says $file_version"
+              exit 1
+            fi
+            # A stable release ships only reviewed code.
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::$(git rev-parse HEAD) is not on main"
+              exit 1
+            fi
             tag="v$version"
             if ! grep -q "^## \[$version\]" CHANGELOG.md; then
               echo "::error::CHANGELOG.md has no ## [$version] section"
@@ -67,6 +77,10 @@ jobs:
             if [ -z "$version" ]; then echo "::error::cannot read the version"; exit 1; fi
           fi
 
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::the version must be x.y.z"
+            exit 1
+          fi
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -76,7 +90,7 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
@@ -90,8 +104,10 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - run: bun scripts/check-version.ts
-      - run: bun install --frozen-lockfile
+      - run: bun scripts/check-version.ts --tag "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+      - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: service
       - run: bun run typecheck
         working-directory: service
@@ -105,7 +121,7 @@ jobs:
     needs: [plan, test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
@@ -116,10 +132,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: service
-      - run: bun scripts/build-release.ts --version "${{ needs.plan.outputs.version }}" --plugin-sha "${{ needs.plan.outputs.sha }}" --out dist/release
+      - run: bun scripts/build-release.ts --version "$VERSION" --plugin-sha "$SHA" --out dist/release
         working-directory: service
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release
@@ -134,7 +153,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
@@ -142,6 +161,15 @@ jobs:
         with:
           name: release
           path: dist/release
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.3.14"
+          no-cache: true
+      # Signed here, away from `bun install`, so no package script ever runs next to the key.
+      - name: Sign SHA256SUMS
+        env:
+          ARMORHERMES_RELEASE_SIGNING_KEY: ${{ secrets.ARMORHERMES_RELEASE_SIGNING_KEY }}
+        run: bun service/scripts/sign-release.ts --dir dist/release
       - name: Draft or replace the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -151,7 +179,7 @@ jobs:
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -euo pipefail
-          assets=(dist/release/armorhermes-*.tar.gz dist/release/SHA256SUMS)
+          assets=(dist/release/armorhermes-*.tar.gz dist/release/SHA256SUMS dist/release/SHA256SUMS.sig)
           if [ "$CHANNEL" = dev ]; then
             gh release delete dev-latest --yes --cleanup-tag 2>/dev/null || true
             gh release create dev-latest "${assets[@]}" \
@@ -159,6 +187,11 @@ jobs:
               --notes "Development build from $SHA. Not for public use."
           else
             if gh release view "$TAG" >/dev/null 2>&1; then
+              # Assets of a published release are never replaced; only a draft is rebuilt.
+              if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]; then
+                echo "::error::$TAG is already published; cut a new version"
+                exit 1
+              fi
               gh release upload "$TAG" "${assets[@]}" --clobber
             else
               gh release create "$TAG" "${assets[@]}" \

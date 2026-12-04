@@ -7,8 +7,8 @@ set -euo pipefail
 #   curl -fsSL https://armoriq.ai/install_armorhermes.sh | bash
 #   bash install_armorhermes.sh [--skip-login] [--force-login] [--dev]
 #
-# Downloads one platform-independent release archive, checks it against the release's SHA256SUMS,
-# unpacks it and runs `armorhermes-service install`, which copies the service into
+# Downloads one platform-independent release archive, checks the release's SHA256SUMS against its
+# Ed25519 signature (SHA256SUMS.sig) and the archive against SHA256SUMS, unpacks it and runs `armorhermes-service install`, which copies the service into
 # ~/.armoriq/armorhermes/bin, starts the launchd agent (macOS) or systemd user unit (Linux), pins the
 # Hermes plugin with `hermes plugins install ... --ref <commit>`, verifies it and signs in.
 # Re-running upgrades in place. Everything is checked before the first write: a failed step says
@@ -27,11 +27,18 @@ set -euo pipefail
 # Environment:
 #   ARMORHERMES_CHANNEL      stable (default) or dev
 #   ARMORHERMES_VERSION      release version to install, such as 0.1.0 (default: the newest)
-#   ARMORHERMES_RELEASE_URL  directory URL holding the archive and SHA256SUMS, instead of GitHub
+#   ARMORHERMES_RELEASE_URL  directory URL holding the archive, SHA256SUMS and SHA256SUMS.sig, instead of GitHub
+#   ARMORHERMES_RELEASE_PUBKEY  with ARMORHERMES_RELEASE_URL, the PEM key that signed that release
+#   ARMORHERMES_NODE         the Node.js 22+ binary, when `node` on PATH is older or missing
 #   ARMORIQ_BACKEND_URL      backend origin (default https://api.armoriq.ai; dev staging)
 #   HERMES_PYTHON            the Hermes venv Python, when it cannot be found from `hermes --version`
 
 REPO="armoriq/armorHermes"
+# Must match service/src/daemon/release-key.ts.
+RELEASE_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAh0+QQtLJWNnFLlHMDsYTtaFVquIo+27B7Xwv9mdw66Y=
+-----END PUBLIC KEY-----"
+NODE_BIN="${ARMORHERMES_NODE:-node}"
 MIN_HERMES="0.23.5"
 CHANNEL="${ARMORHERMES_CHANNEL:-stable}"
 VERSION="${ARMORHERMES_VERSION:-}"
@@ -138,12 +145,11 @@ hermes_python() {
 }
 
 check_node() {
-  local node_bin major
-  node_bin="${ARMORHERMES_NODE:-node}"
-  command -v "${node_bin}" >/dev/null 2>&1 || die "Node.js 22 or later is required; set ARMORHERMES_NODE to its path"
-  major="$("${node_bin}" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+  local major
+  command -v "${NODE_BIN}" >/dev/null 2>&1 || die "Node.js 22 or later is required; set ARMORHERMES_NODE to its path"
+  major="$("${NODE_BIN}" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
   [[ "${major}" =~ ^[0-9]+$ ]] && (( major >= 22 )) || die "Node.js 22 or later is required (found ${major:-unknown})"
-  ok "Node.js $( "${node_bin}" -p 'process.versions.node' )" >&2
+  ok "Node.js $( "${NODE_BIN}" -p 'process.versions.node' )" >&2
 }
 
 check_prerequisites() {
@@ -178,6 +184,33 @@ sha256() {
   fi
 }
 
+# The release key is replaced only for a release URL override (tests and local releases).
+release_key() {
+  if [[ -n "${RELEASE_URL}" && -n "${ARMORHERMES_RELEASE_PUBKEY:-}" ]]; then printf '%s' "${ARMORHERMES_RELEASE_PUBKEY}"
+  else printf '%s' "${RELEASE_PUBLIC_KEY}"
+  fi
+}
+
+# Node verifies the Ed25519 signature: it is already required, and openssl builds differ.
+verify_signature() { # <file> <signature file>
+  ARMORHERMES_VERIFY_KEY="$(release_key)" "${NODE_BIN}" -e '
+    const { verify } = require("crypto");
+    const { readFileSync } = require("fs");
+    const [file, sig] = process.argv.slice(1);
+    const signature = Buffer.from(readFileSync(sig, "utf8").trim(), "base64");
+    process.exit(signature.length === 64 && verify(null, readFileSync(file), process.env.ARMORHERMES_VERIFY_KEY, signature) ? 0 : 1);
+  ' -- "$1" "$2" 2>/dev/null
+}
+
+download() { # <url> <file> [curl args...]
+  local url=$1 file=$2
+  shift 2
+  local proto=()
+  # Only the GitHub default is pinned to https; an override may be file:// for a local release.
+  [[ -z "${RELEASE_URL}" ]] && proto=(--proto '=https' --proto-redir '=https')
+  curl -fL --connect-timeout 15 --retry 2 ${proto[@]+"${proto[@]}"} "$@" "${url}" -o "${file}"
+}
+
 # Prints the directory holding the verified, unpacked release.
 fetch_release() {
   command -v curl >/dev/null 2>&1 || die "curl is required"
@@ -186,22 +219,27 @@ fetch_release() {
   base="$(release_base)"
   section "Preparing the release" >&2
   info "Fetching the ${CHANNEL} release" >&2
-  curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 "${base}/SHA256SUMS" -o "${WORK}/SHA256SUMS" \
+  download "${base}/SHA256SUMS" "${WORK}/SHA256SUMS" -sS --max-time 60 \
     || die "could not download ${base}/SHA256SUMS"
+  download "${base}/SHA256SUMS.sig" "${WORK}/SHA256SUMS.sig" -sS --max-time 60 \
+    || die "could not download ${base}/SHA256SUMS.sig"
+  verify_signature "${WORK}/SHA256SUMS" "${WORK}/SHA256SUMS.sig" \
+    || die "SHA256SUMS does not match its release signature"
+  ok "Release signature verified" >&2
   if [[ -n "${VERSION}" ]]; then
     archive="armorhermes-${VERSION#v}.tar.gz"
   else
     archive="$(awk '$2 ~ /^armorhermes-.*\.tar\.gz$/ { print $2; exit }' "${WORK}/SHA256SUMS")"
   fi
-  [[ -n "${archive}" ]] || die "SHA256SUMS has no armorhermes archive"
-  want="$(awk -v f="${archive}" '$2 == f || $2 == "*" f { print $1 }' "${WORK}/SHA256SUMS")"
-  [[ "${want}" =~ ^[[:xdigit:]]{64}$ ]] || die "SHA256SUMS has no entry for ${archive}"
+  [[ "${archive}" =~ ^armorhermes-[0-9A-Za-z.+-]+\.tar\.gz$ ]] || die "SHA256SUMS has no valid armorhermes archive name"
+  want="$(awk -v f="${archive}" '$2 == f || $2 == "*" f { print tolower($1) }' "${WORK}/SHA256SUMS")"
+  [[ "${want}" =~ ^[0-9a-f]{64}$ ]] || die "SHA256SUMS has no entry for ${archive}"
   info "Downloading ${archive}" >&2
   local progress=(-sS)
   [[ -t 2 ]] && progress=(--progress-bar)
-  curl -fL --connect-timeout 15 --max-time 300 --retry 2 "${progress[@]}" "${base}/${archive}" -o "${WORK}/${archive}" \
+  download "${base}/${archive}" "${WORK}/${archive}" --max-time 300 "${progress[@]}" \
     || die "could not download ${base}/${archive}"
-  got="$(sha256 "${WORK}/${archive}")"
+  got="$(sha256 "${WORK}/${archive}" | tr 'A-F' 'a-f')"
   [[ "${got}" == "${want}" ]] || die "checksum mismatch for ${archive}: expected ${want}, got ${got}"
   ok "Download verified (${archive})" >&2
   mkdir -p "${WORK}/bin"

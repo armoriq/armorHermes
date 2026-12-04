@@ -11,9 +11,20 @@ DAEMON_PID=""
 new_home() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-home.XXXXXX"; }
 new_dir() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-test.XXXXXX"; }
 
+# Each test release is signed with its own throwaway key, kept beside it; the installer only accepts
+# that key together with ARMORHERMES_RELEASE_URL.
+sign_release() { # <out>
+  local out=$1
+  if [[ ! -f "${out}/.test-key.pem" ]]; then
+    ( cd "${out}" && bun -e 'const c=require("crypto"),f=require("fs");const k=c.generateKeyPairSync("ed25519");f.writeFileSync(".test-key.pem",k.privateKey.export({type:"pkcs8",format:"pem"}));f.writeFileSync(".test-key.pub",k.publicKey.export({type:"spki",format:"pem"}))' )
+  fi
+  ( cd "${ROOT}/service" && ARMORHERMES_RELEASE_SIGNING_KEY="$(cat "${out}/.test-key.pem")" bun scripts/sign-release.ts --dir "${out}" >/dev/null )
+}
+
 build_release() { # <out> [version] [plugin-sha]
   local out=$1 version=${2:-0.1.0} sha=${3:-${SHA}}
   ( cd "${ROOT}/service" && bun scripts/build-release.ts --version "${version}" --plugin-sha "${sha}" --out "${out}" >/dev/null )
+  sign_release "${out}"
 }
 
 make_fake_tools() { # <fake bin dir> <home>
@@ -101,7 +112,7 @@ run_installer() { # <home> <fake bin> <release> [args...]
   shift 3
   env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON \
     PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
-    ARMORHERMES_RELEASE_URL="file://${release}" \
+    ARMORHERMES_RELEASE_URL="file://${release}" ARMORHERMES_RELEASE_PUBKEY="$(cat "${release}/.test-key.pub")" \
     bash "${ROOT}/installer/install_armorhermes.sh" "$@"
 }
 
@@ -110,7 +121,7 @@ run_dev_installer() { # <home> <fake bin> <release> [args...]
   shift 3
   env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON -u ARMORHERMES_CHANNEL \
     PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
-    ARMORHERMES_RELEASE_URL="file://${release}" \
+    ARMORHERMES_RELEASE_URL="file://${release}" ARMORHERMES_RELEASE_PUBKEY="$(cat "${release}/.test-key.pub")" \
     bash "${ROOT}/installer/install_armorhermes_dev.sh" "$@"
 }
 

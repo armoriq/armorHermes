@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,6 +8,9 @@ import { pluginSource, takeUpdateNotice, createUpdater, isNewerVersion, realExec
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OLD = "fedcba9876543210fedcba9876543210fedcba98";
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
+const KEYS = generateKeyPairSync("ed25519");
+const PUBLIC_KEY = KEYS.publicKey.export({ type: "spki", format: "pem" }).toString();
+const signed = (text: string) => sign(null, Buffer.from(text), KEYS.privateKey).toString("base64");
 
 function makeArchive(version: string, pluginSha = SHA, builtAt = "2026-01-01T00:00:00.000Z"): { dir: string; file: string; bytes: Buffer } {
   const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-archive-"));
@@ -36,7 +39,12 @@ function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.
     sums: `${sum}  ${name}\n`,
     body: archive.bytes as Uint8Array,
     tag: `v${version}`,
-    assets: [{ name, browser_download_url: "https://dl/archive" }, { name: "SHA256SUMS", browser_download_url: "https://dl/sums" }],
+    sig: null as string | null,
+    assets: [
+      { name, browser_download_url: "https://dl/archive" },
+      { name: "SHA256SUMS", browser_download_url: "https://dl/sums" },
+      { name: "SHA256SUMS.sig", browser_download_url: "https://dl/sig" },
+    ],
   };
   const fetch = async (url: string | URL | Request): Promise<Response> => {
     state.fetches += 1;
@@ -46,6 +54,7 @@ function releaseServer(archive: { file: string; bytes: Buffer }, version = "0.2.
       return Response.json({ tag_name: state.tag, assets: state.assets });
     }
     if (href === "https://dl/sums") return new Response(state.sums);
+    if (href === "https://dl/sig") return new Response(state.sig ?? signed(state.sums));
     if (href === "https://dl/archive") return new Response(state.body as unknown as BodyInit);
     return new Response("not found", { status: 404 });
   };
@@ -71,6 +80,7 @@ function fixture(over: Partial<UpdaterDeps> = {}, options: { version?: string; p
     },
     now: () => 0,
     apiUrl: "https://api.test/repos/armoriq/armorHermes",
+    publicKey: PUBLIC_KEY,
     // The staged bundle answers `version` with its release.json version.
     smoke: async (dir) => ({ code: 0, output: JSON.parse(readFileSync(path.join(dir, "release.json"), "utf8")).version }),
     pluginSource: () => options.pluginSource ?? "installer",
@@ -245,6 +255,37 @@ describe("update review fixes", () => {
       expect((await box.updater.check()).kind).toBe("unreachable");
       expect(readFileSync(path.join(f.bin, "armorhermes-service.js"), "utf8")).toBe("// old\n");
       expect(f.restarts).toEqual([]);
+    } finally {
+      f.clean();
+    }
+  });
+
+  test("SHA256SUMS without a valid signature is rejected", async () => {
+    const f = fixture();
+    f.server.state.sig = signed("something else");
+    const unsigned = fixture();
+    unsigned.server.state.assets = unsigned.server.state.assets.filter((asset) => asset.name !== "SHA256SUMS.sig");
+    try {
+      const bad = await createUpdater(f.deps).check();
+      expect(bad.kind === "rejected" && bad.reason).toContain("signature");
+      const missing = await createUpdater(unsigned.deps).check();
+      expect(missing.kind === "rejected" && missing.reason).toContain("SHA256SUMS.sig");
+      expect(readFileSync(path.join(f.bin, "armorhermes-service.js"), "utf8")).toBe("// old\n");
+    } finally {
+      f.clean();
+      unsigned.clean();
+    }
+  });
+
+  test("the release key is replaced only together with an update URL override", async () => {
+    const f = fixture({ env: { ARMORHERMES_RELEASE_PUBKEY: PUBLIC_KEY } });
+    const { publicKey: _key, apiUrl: _api, ...deps } = f.deps;
+    const fetch = f.deps.fetch;
+    const viaGithub = { ...deps, fetch: (url: string, init: RequestInit) => fetch(String(url).replace("https://api.github.com/repos/armoriq/armorHermes", "https://api.test/x").replace("https://objects.githubusercontent.com/", "https://dl/"), init) } as UpdaterDeps;
+    f.server.state.assets = f.server.state.assets.map((asset) => ({ ...asset, browser_download_url: asset.browser_download_url.replace("https://dl/", "https://objects.githubusercontent.com/") }));
+    try {
+      const result = await createUpdater(viaGithub).check();
+      expect(result.kind === "rejected" && result.reason).toContain("signature");
     } finally {
       f.clean();
     }

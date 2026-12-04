@@ -12,6 +12,7 @@ build_release "${release}"
 
 archive="$(basename "$(printf '%s' "${release}"/armorhermes-*.tar.gz)")"
 printf '%064d  %s\n' 0 "${archive}" > "${release}/SHA256SUMS"
+sign_release "${release}"
 
 status=0
 output="$(run_installer "${home}" "${fake}" "${release}" --skip-login 2>&1)" || status=$?

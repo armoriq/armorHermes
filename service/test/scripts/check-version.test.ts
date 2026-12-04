@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { versionProblems } from "../../../scripts/check-version.ts";
 
-function repo(files: { plugin?: string; pkg?: string; changelog?: string }): string {
+function repo(files: { plugin?: string; pkg?: string; changelog?: string; pyproject?: string; runtime?: string }): string {
   const root = mkdtempSync(path.join(tmpdir(), "armorhermes-version-"));
+  // pyproject.toml and runtime.py follow plugin.yaml unless a test sets them.
+  const base = files.plugin?.match(/version: "([^"]+)"/)?.[1] ?? "0.0.0";
+  writeFileSync(path.join(root, "pyproject.toml"), files.pyproject ?? `[project]\nname = "armorhermes"\nversion = "${base}"\n`);
+  mkdirSync(path.join(root, "armorhermes"), { recursive: true });
+  writeFileSync(path.join(root, "armorhermes", "runtime.py"), files.runtime ?? `VERSION = "${base}"\n`);
   if (files.plugin !== undefined) {
-    mkdirSync(path.join(root, "armorhermes"), { recursive: true });
     writeFileSync(path.join(root, "armorhermes", "plugin.yaml"), files.plugin);
   }
   if (files.pkg !== undefined) {
@@ -68,6 +72,28 @@ describe("versionProblems", () => {
     const root = repo({ plugin: plugin("1.2.3"), changelog: "# Changelog\n" });
     try {
       expect(versionProblems(root).join("\n")).toContain("service/package.json");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reports pyproject.toml and runtime.py versions that disagree", () => {
+    const root = repo({ plugin: plugin("1.2.3"), pkg: pkg("1.2.3"), changelog: "## [Unreleased]\n", pyproject: '[project]\nversion = "1.2.0"\n', runtime: 'VERSION = "1.1.0"\n' });
+    try {
+      const problems = versionProblems(root).join("\n");
+      expect(problems).toContain("pyproject.toml has 1.2.0");
+      expect(problems).toContain("armorhermes/runtime.py has 1.1.0");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a release tag must be plain x.y.z and match the files", () => {
+    const root = repo({ plugin: plugin("1.2.3"), pkg: pkg("1.2.3"), changelog: "## [1.2.3]\n" });
+    try {
+      expect(versionProblems(root, "1.2.3")).toEqual([]);
+      expect(versionProblems(root, "1.2.4").join("\n")).toContain("tag 1.2.4");
+      expect(versionProblems(root, "1.2.3$(id)").join("\n")).toContain("x.y.z");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
