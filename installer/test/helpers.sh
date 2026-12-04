@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Shared fixtures for the installer shell tests. Never touches the real ~/.hermes, ~/.armoriq,
+# launchd or systemd: every path is under a temp HOME and every system tool is a fake on PATH.
+set -euo pipefail
+
+HELPERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${HELPERS_DIR}/../.." && pwd)"
+SHA="0123456789abcdef0123456789abcdef01234567"
+DAEMON_PID=""
+
+new_home() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-home.XXXXXX"; }
+new_dir() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-test.XXXXXX"; }
+
+build_release() { # <out> [version] [plugin-sha]
+  local out=$1 version=${2:-0.1.0} sha=${3:-${SHA}}
+  ( cd "${ROOT}/service" && bun scripts/build-release.ts --version "${version}" --plugin-sha "${sha}" --out "${out}" >/dev/null )
+}
+
+make_fake_tools() { # <fake bin dir> <home>
+  local fake=$1 home=$2
+  mkdir -p "${fake}" "${home}/hermes-agent/venv/bin"
+  ln -sf "$(command -v python3)" "${home}/hermes-agent/venv/bin/python"
+  cat > "${fake}/hermes" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "--version" ]]; then
+  printf 'Hermes Agent v%s (2026.9.24) · stable · local test\n' "${FAKE_HERMES_VERSION:-0.23.5}"
+  printf 'Install directory: %s\n' "${FAKE_HERMES_DIR:?}"
+  exit 0
+fi
+printf 'hermes %s\n' "$*" >> "${RECORD:?}"
+exit 0
+SH
+  cat > "${fake}/launchctl" <<'SH'
+#!/usr/bin/env bash
+printf 'launchctl %s\n' "$*" >> "${RECORD:?}"
+exit 0
+SH
+  cat > "${fake}/systemctl" <<'SH'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "${RECORD:?}"
+exit 0
+SH
+  chmod +x "${fake}/hermes" "${fake}/launchctl" "${fake}/systemctl"
+}
+
+make_old_node() { # <fake bin dir>
+  cat > "$1/node" <<'SH'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-p" ]]; then printf '21\n'; exit 0; fi
+exit 1
+SH
+  chmod +x "$1/node"
+}
+
+start_daemon() { # <home> <release dir>
+  local home=$1 release=$2
+  mkdir -p "${home}/support"
+  tar -xzf "${release}"/armorhermes-*.tar.gz -C "${home}/support"
+  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u ARMORIQ_API_KEY \
+    HOME="${home}" "${home}/support/armorhermes-service" >"${home}/daemon.log" 2>&1 &
+  DAEMON_PID=$!
+  local i
+  for i in $(seq 1 200); do
+    [[ -S "${home}/.armoriq/armorhermes/daemon.sock" ]] && return 0
+    sleep 0.05
+  done
+  kill "${DAEMON_PID}" 2>/dev/null || true
+  cat "${home}/daemon.log" >&2 || true
+  return 1
+}
+
+stop_daemon() {
+  if [[ -n "${DAEMON_PID}" ]]; then kill "${DAEMON_PID}" 2>/dev/null || true; wait "${DAEMON_PID}" 2>/dev/null || true; DAEMON_PID=""; fi
+}
+
+run_installer() { # <home> <fake bin> <release> [args...]
+  local home=$1 fake=$2 release=$3
+  shift 3
+  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON \
+    PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
+    ARMORHERMES_RELEASE_URL="file://${release}" \
+    bash "${ROOT}/installer/install_armorhermes.sh" "$@"
+}
+
+run_dev_installer() { # <home> <fake bin> <release> [args...]
+  local home=$1 fake=$2 release=$3
+  shift 3
+  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON -u ARMORHERMES_CHANNEL \
+    PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
+    ARMORHERMES_RELEASE_URL="file://${release}" \
+    bash "${ROOT}/installer/install_armorhermes_dev.sh" "$@"
+}
+
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+
+assert_contains() { grep -qF -- "$1" "$2" || fail "expected '$1' in $2"; }
+assert_absent() { [[ ! -e "$1" ]] || fail "expected $1 to be absent"; }
+assert_present() { [[ -e "$1" ]] || fail "expected $1"; }
+assert_file_contains() { grep -qF -- "$1" "$2" || fail "expected '$1' in $2"; }
+
+assert_order() { # <file> <first> <second>
+  local first second
+  first=$(grep -nF -- "$2" "$1" | head -1 | cut -d: -f1)
+  second=$(grep -nF -- "$3" "$1" | head -1 | cut -d: -f1)
+  [[ -n "${first}" && -n "${second}" ]] || fail "missing '$2' or '$3' in $1"
+  (( first < second )) || fail "expected '$2' (line ${first}) before '$3' (line ${second})"
+}
+
+service_unit_file() { # <home>
+  case "$(uname -s)" in
+    Darwin) printf '%s/Library/LaunchAgents/ai.armoriq.armorhermes.plist' "$1" ;;
+    Linux) printf '%s/.config/systemd/user/armorhermes.service' "$1" ;;
+    *) return 1 ;;
+  esac
+}
