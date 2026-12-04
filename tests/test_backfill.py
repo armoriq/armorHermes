@@ -292,3 +292,9 @@ def test_a_failed_read_sends_nothing_so_the_next_session_tries_again(tmp_path, m
     client = BatchClient()
     assert send_backfill(client, tmp_path, {}, "tok-1") == 0
     assert client.calls == []
+
+
+def test_half_token_counts_round_up_like_the_service(hermes):
+    add_session(hermes, id="half", input_tokens=2.5, output_tokens=0.5)
+    row = read_history(hermes)[0]
+    assert (row["input_tokens"], row["output_tokens"]) == (3, 1)

@@ -19,7 +19,7 @@ def _count(value: Any) -> int | None:
         return None
     if not math.isfinite(value) or value < 0 or value > MAX_TOKENS:
         return None
-    return round(value)
+    return math.floor(value + 0.5)
 
 
 def _time(value: Any) -> bool:

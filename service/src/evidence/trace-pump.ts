@@ -80,14 +80,14 @@ function toolOperation(call: ToolSpan) {
 // Arguments that hold prompt, reply or file text (a delegate_task goal, write_file content, a
 // message) are sent as their size only, as is any string over SHORT_TEXT. Paths, names, flags and
 // numbers stay, so a span still says what the tool did.
-const TEXT_KEYS = new Set(["content", "text", "message", "messages", "prompt", "goal", "context", "question", "answer", "body", "summary", "new_string", "old_string", "patch", "diff", "code", "input", "query"]);
+const TEXT_KEY = /content|text|message|prompt|goal|context|instruction|task|descr|title|choice|question|answer|query|code|diff|patch|body|summary|note|reason|data|string|input/i;
 const SHORT_TEXT = 256;
 
 export function spanArgs(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const shape = (v: unknown, textual: boolean): unknown => {
     if (typeof v === "string") return textual || v.length > SHORT_TEXT ? `[${v.length} chars]` : v;
     if (Array.isArray(v)) return v.map((item) => shape(item, textual));
-    if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x, textual || TEXT_KEYS.has(k.toLowerCase()))]));
+    if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x, textual || TEXT_KEY.test(k))]));
     return v;
   };
   return shape(value, false) as Record<string, unknown>;
@@ -116,6 +116,8 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   const telemetry = options.telemetry ?? (() => false);
   const sanitize = options.sanitize ?? sanitizeParams;
   let buffer: TraceEvent[] = [];
+  // Bumped by withdraw(). A runtime made before the bump never writes, even after a re-consent.
+  let generation = 0;
   let dropped = 0;
   const turns = new Map<string, Turn>();
   let sdk: Sdk | null = null;
@@ -161,12 +163,13 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       read: async () => stored,
       write: async (record: unknown) => void (stored = record),
     };
-    // The sink is the last gate: a turn that closes after consent is withdrawn writes nothing.
-    const guardedSink: SpanSink = {
+    // The sink is the last gate: a turn that closes after consent is withdrawn writes nothing,
+    // and neither does one from before a withdrawal that closes after a later re-consent.
+    const guardedSink = (born: number): SpanSink => ({
       write: async (batch) => {
-        if (telemetry()) await spool.sink.write(batch);
+        if (telemetry() && born === generation) await spool.sink.write(batch);
       },
-    };
+    });
     const make = () =>
       new s.ArmorIQTelemetryRuntime({
         backendEndpoint: login.backend,
@@ -174,7 +177,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
         client: uploads.client,
         sdkVersion: typeof s.VERSION === "string" ? s.VERSION : "unknown",
         options: { serviceName: PRODUCT },
-        spanSink: guardedSink,
+        spanSink: guardedSink(generation),
         leaseStore,
         onReloginRequired: (event) => uploads.report(event.status, { error: "relogin_required" }),
         ...options.runtimeOptions,
@@ -378,6 +381,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       if (started) void run();
     },
     async withdraw() {
+      generation += 1;
       buffer = [];
       dropped = 0;
       await Promise.all([applying?.catch(() => null), running?.catch(() => undefined)]);

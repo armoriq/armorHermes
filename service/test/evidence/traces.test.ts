@@ -133,6 +133,10 @@ describe("span arguments", () => {
       tasks: [{ goal: "write the report for the customer" }],
       command: "x".repeat(300),
       nested: { message: "hello there", limit: 5 },
+      instructions: "do it",
+      newString: "x",
+      file_text: "body",
+      choices: ["yes", "no"],
     });
     expect(out).toEqual({
       path: "/tmp/a.txt",
@@ -140,6 +144,10 @@ describe("span arguments", () => {
       tasks: [{ goal: "[33 chars]" }],
       command: "[300 chars]",
       nested: { message: "[11 chars]", limit: 5 },
+      instructions: "[5 chars]",
+      newString: "[1 chars]",
+      file_text: "[4 chars]",
+      choices: ["[3 chars]", "[2 chars]"],
     });
   });
 });
@@ -463,6 +471,85 @@ describe("consent and runtime hygiene", () => {
     pump.kick();
     await pump.stop();
     expect(writes).toBe(0);
+  });
+
+  test("a withdrawal that finishes after a quick re-consent still writes nothing from before", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let telemetry = true;
+    let writes = 0;
+    let opens = 0;
+    const sinks: Array<{ write(batch: unknown): Promise<void> }> = [];
+    const spool = { sink: { write: async () => void writes++ }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
+    const sdk = {
+      VERSION: "0.8.24",
+      ArmorIQTelemetryRuntime: class {
+        private readonly sink: { write(batch: unknown): Promise<void> };
+        constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
+          this.sink = options.spanSink;
+          sinks.push(options.spanSink);
+        }
+        close() {
+          return this.sink.write({ version: 1, binding: "b".repeat(64), spans: [], seal: "" });
+        }
+      },
+      OtelSession: class {
+        constructor() {
+          opens += 1;
+        }
+        refreshPolicy() {
+          return Promise.resolve();
+        }
+        beginRoot() {
+          return Promise.resolve({});
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+    };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => telemetry, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await until(() => opens > 0, 3_000);
+    telemetry = false;
+    const late = pump.withdraw();
+    telemetry = true;
+    await late;
+    for (const sink of sinks) await sink.write({ version: 1, binding: "b".repeat(64), spans: [], seal: "" });
+    expect(writes).toBe(0);
+    await pump.stop();
+  });
+
+  test.each(["consent", "login"] as const)("the upload is refused when the %s changes after the pass started", async (change) => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let telemetry = true;
+    let current = login("http://127.0.0.1:9");
+    const seen: boolean[] = [];
+    const spool = {
+      sink: { write: async () => undefined },
+      ship: async (_rt: unknown, opts: { allowed?: () => boolean }) => {
+        if (change === "consent") telemetry = false;
+        else current = { ...current, apiKey: "ak_other_key" };
+        seen.push(opts.allowed?.() ?? true);
+        return { shipped: 0, settled: 0, failed: 0, more: false, reasons: [] };
+      },
+      pending: async () => 0,
+    };
+    const sdk = { VERSION: "0.8.24", ArmorIQTelemetryRuntime: class { close() { return Promise.resolve(); } }, OtelSession: class {} };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => current), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => telemetry, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    await until(() => seen.length > 0, 3_000);
+    await pump.stop();
+    expect(seen[0]).toBe(false);
   });
 
   test("a turn idle past the limit is closed instead of held until stop", async () => {

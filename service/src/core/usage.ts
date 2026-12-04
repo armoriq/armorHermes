@@ -61,10 +61,11 @@ export function bucketByHour(steps: readonly StepUsage[]): HourBucket[] {
     const sum = hour.models.get(step.entry.model);
     if (!sum) hour.models.set(step.entry.model, { ...step.entry });
     else {
-      sum.inputTokens += step.entry.inputTokens;
-      sum.outputTokens += step.entry.outputTokens;
-      sum.cacheReadTokens += step.entry.cacheReadTokens;
-      sum.cacheWriteTokens += step.entry.cacheWriteTokens;
+      // An hour's sum is capped like one count, so a very busy hour is not refused for good.
+      sum.inputTokens = Math.min(sum.inputTokens + step.entry.inputTokens, MAX_TOKENS);
+      sum.outputTokens = Math.min(sum.outputTokens + step.entry.outputTokens, MAX_TOKENS);
+      sum.cacheReadTokens = Math.min(sum.cacheReadTokens + step.entry.cacheReadTokens, MAX_TOKENS);
+      sum.cacheWriteTokens = Math.min(sum.cacheWriteTokens + step.entry.cacheWriteTokens, MAX_TOKENS);
     }
   }
   return [...hours.entries()]

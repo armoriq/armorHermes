@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.stop();
 });
 
-async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0): Promise<Rig> {
+async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0, consentEveryMs?: number): Promise<Rig> {
   const seen: string[] = [];
   const server = Bun.serve({
     port: 0,
@@ -51,6 +51,7 @@ async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0): Prom
     fetch: async () => new Response("not found", { status: 404 }),
     pingFirstMs: 0,
     pingRetryMs: 20,
+    ...(consentEveryMs === undefined ? {} : { consentEveryMs }),
     ping: async (options) => {
       pings.push(options);
       await Bun.sleep(pingDelayMs);
@@ -162,6 +163,15 @@ describe("telemetry consent, end to end", () => {
     await everything(r, 1);
     const reply = await ask(r, "command", { text: "settings telemetry off", ids });
     expect(String(reply.text)).toContain("deleted");
+    await settle();
+    for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
+  });
+
+  test("a hand edit that turns telemetry off deletes what the service held", async () => {
+    const r = await rig("on", 0, 50);
+    await everything(r, 1);
+    writeFileSync(path.join(r.state, "settings.json"), JSON.stringify({ telemetry: false, binding: null }));
+    await until(() => !existsSync(path.join(r.state, "usage")) && !existsSync(path.join(r.state, "traces")));
     await settle();
     for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
   });

@@ -155,7 +155,12 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     return persisting;
   }
 
+  // Bumped by withdraw(). Work started before the bump writes nothing once it resumes, even if
+  // consent was given again meanwhile: the service deletes the files after a withdrawal.
+  let generation = 0;
+
   async function persistNow(): Promise<void> {
+    const born = generation;
     for (const [dir, state] of states) {
       const taken = state.steps;
       state.steps = [];
@@ -168,6 +173,7 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
         else bySession.set(step.sessionId, [step]);
       }
       for (const [sessionId, steps] of bySession) {
+        if (born !== generation || !telemetry()) break;
         try {
           await updateSession(dir, sessionId, async (s) => [mergeSteps(s, steps), undefined]);
           markDirty(dir, sessionId);
@@ -188,11 +194,12 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     persistTimer.unref?.();
   }
 
-  async function generationFor(dir: string, c: UsageClient, refresh: boolean): Promise<UsageResult<string>> {
+  async function generationFor(dir: string, c: UsageClient, refresh: boolean, born: number): Promise<UsageResult<string>> {
     const stored = refresh ? null : await storedGeneration(dir);
     if (stored) return { ok: true, value: stored };
     const res = await c.initialize();
     if (!res.ok) return res;
+    if (born !== generation) return { ok: false, retryable: true, reason: "consent changed" };
     await setGeneration(dir, res.value.generation);
     return { ok: true, value: res.value.generation };
   }
@@ -233,6 +240,7 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
   }
 
   async function drain(dir: string, c: UsageClient, login: Login): Promise<Outcome> {
+    const born = generation;
     const release = await tryLock(queueLockPath(dir));
     if (!release) return { kind: "busy" };
     try {
@@ -243,6 +251,8 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
           const now = uploads.login();
           if (!telemetry() || !now || loginKey(now) !== loginKey(login)) return { kind: "kept", reason: "consent changed" };
           const res = await c.send(item.batch);
+          // Consent was withdrawn while the batch was on the wire: record nothing after it.
+          if (born !== generation) return { kind: "kept", reason: "consent changed" };
           if (isFenced(res)) return { kind: "fenced" };
           if (res.ok) {
             await recordAcks(dir, item.batch, "ack");
@@ -319,15 +329,17 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
     const ready = await prepare();
     if (!ready) return { kind: "idle" };
     const { login, dir, client: c } = ready;
+    const born = generation;
     const state = stateOf(dir);
     if (!state.dirty.size && !(await queuedBatches(dir)).length && !state.samples.size) return { kind: "drained" };
 
     for (let attempt = 0; attempt < 2; attempt++) {
-      const gen = await generationFor(dir, c, attempt > 0);
+      const gen = await generationFor(dir, c, attempt > 0, born);
       if (!gen.ok) return failureOutcome(gen);
       const todo = [...state.dirty];
       state.dirty.clear();
       for (const [i, id] of todo.entries()) {
+        if (born !== generation) return { kind: "kept", reason: "consent changed" };
         try {
           await capture(dir, id, gen.value, login.deviceName);
         } catch (e) {
@@ -421,6 +433,7 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       return saved;
     },
     async withdraw() {
+      generation += 1;
       for (const state of states.values()) {
         state.steps = [];
         state.starts.clear();

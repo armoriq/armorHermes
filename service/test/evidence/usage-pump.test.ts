@@ -321,6 +321,28 @@ describe("consent and bounds", () => {
     s.cleanup();
   });
 
+  test("a send in flight when consent is withdrawn records nothing after it returns", async () => {
+    let telemetry = true;
+    const s = setup({
+      telemetry: () => telemetry,
+      afterSend: () => {
+        telemetry = false;
+        void s.pump.withdraw();
+        telemetry = true;
+      },
+    });
+    const dir = scopeDir(s.dir, login());
+    await enqueueBatches(dir, [
+      { generation: "g1", batchId: crypto.randomUUID(), snapshots: [{ sessionId: "s", usageDate: "2026-10-11", usageHour: 1, revision: 1, armored: true, entries: [] }], calls: [], sessions: [] },
+    ] satisfies UsageBatch[]);
+    s.pump.start();
+    await until(() => s.sends() > 0);
+    await s.pump.stop();
+    expect((await queuedBatches(dir)).length).toBe(1);
+    expect(existsSync(join(dir, "sessions"))).toBe(false);
+    s.cleanup();
+  });
+
   test("latency samples are bounded per session", async () => {
     const s = setup();
     for (let i = 0; i < 700; i++) {

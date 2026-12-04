@@ -62,6 +62,7 @@ export interface ServiceOptions {
   readonly ping?: typeof runPing;
   readonly pingFirstMs?: number;
   readonly pingRetryMs?: number;
+  readonly consentEveryMs?: number;
 }
 
 export interface RunningService {
@@ -175,6 +176,13 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     // bound is never sent: "telemetry on" from off deletes these folders before it starts.
     await withinMs(Promise.all([usagePump.withdraw(), tracePump.withdraw()]), WITHDRAW_WAIT_MS);
     deleteTelemetryFiles(paths.stateDir, log);
+  };
+  // Every consent read goes through here (commands and the timer for hand edits), so any path
+  // that turns consent off also withdraws.
+  const refreshConsent = async () => {
+    const was = consent.current();
+    consent.refresh();
+    if (was && !consent.current()) await withdraw();
   };
   const traceSink: EventSink = (event) => {
     for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
@@ -325,18 +333,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
     command: async (body) => {
       try {
-        const was = consent.current();
-        let reply: Record<string, unknown>;
         try {
-          reply = await runCommand(body);
+          return await runCommand(body);
         } finally {
           // Any command may change consent ("settings ..." or "policy settings ..."), so read it again.
-          consent.refresh();
+          await refreshConsent();
+          usagePump.kick();
+          tracePump.kick();
         }
-        if (was && !consent.current()) await withdraw();
-        usagePump.kick();
-        tracePump.kick();
-        return reply;
       } catch (error) {
         log.error("command failed", { error: String(error) });
         return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
@@ -391,7 +395,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     setInterval(drain, SPOOL_EVERY_MS),
     setInterval(() => void quietly(mcpGate.sync(), "MCP registry sync"), MCP_SYNC_EVERY_MS),
     // A hand edit or delete of settings.json takes effect within this period, without a restart.
-    setInterval(() => consent.refresh(), CONSENT_EVERY_MS),
+    setInterval(() => void refreshConsent().catch(() => undefined), options.consentEveryMs ?? CONSENT_EVERY_MS),
   ];
   for (const t of timers) t.unref?.();
   syncOrg();
