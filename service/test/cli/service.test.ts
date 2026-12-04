@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolvePaths, type Paths } from "../../src/paths.ts";
-import { installService, serviceStatus, serviceUnit, uninstallService, type Run } from "../../src/cli/service.ts";
+import { installService, serviceStatus, serviceUnit, uninstallService, unitRuntime, type Run } from "../../src/cli/service.ts";
+import { chmodSync, writeFileSync } from "node:fs";
 
 function paths(): Paths {
   const home = mkdtempSync(path.join(tmpdir(), "armorhermes-unit-"));
@@ -49,6 +50,7 @@ describe("serviceUnit", () => {
       expect(unit.text).toContain("Restart=on-failure");
       expect(unit.text).toContain("WantedBy=default.target");
       expect(unit.text).toContain("Description=ArmorIQ ArmorHermes service");
+      expect(unit.text).not.toContain("After=default.target");
     } finally {
       clean(p);
     }
@@ -80,19 +82,22 @@ describe("installService", () => {
         ["launchctl", "bootout", "gui/501/ai.armoriq.armorhermes"],
         ["launchctl", "bootstrap", "gui/501", unit.file],
       ]);
+      expect(statSync(p.logsDir).isDirectory()).toBe(true);
     } finally {
       clean(p);
     }
   });
 
-  test("Linux writes the unit and enables it now", () => {
+  test("Linux writes the unit, enables it and restarts it so an upgrade runs the new files", () => {
     const p = paths();
     const { run, calls } = fakeRun();
     try {
       const unit = installService({ platform: "linux", paths: p, run });
       expect(calls).toEqual([
+        ["systemctl", "--user", "show-environment"],
         ["systemctl", "--user", "daemon-reload"],
-        ["systemctl", "--user", "enable", "--now", "armorhermes.service"],
+        ["systemctl", "--user", "enable", "armorhermes.service"],
+        ["systemctl", "--user", "restart", "armorhermes.service"],
       ]);
       expect(existsSync(unit.file)).toBe(true);
     } finally {
@@ -112,9 +117,21 @@ describe("installService", () => {
     }
   });
 
-  test("a failed bootstrap leaves no unit behind", () => {
+  test("a failed bootstrap falls back to launchctl load", () => {
     const p = paths();
-    const { run } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 1, output: "boom" } : { code: 0, output: "" }));
+    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 5, output: "Input/output error" } : { code: 0, output: "" }));
+    try {
+      const unit = installService({ platform: "darwin", paths: p, run, uid: 501 });
+      expect(calls.at(-1)).toEqual(["launchctl", "load", "-w", unit.file]);
+      expect(existsSync(unit.file)).toBe(true);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a failed bootstrap and load leaves no unit behind", () => {
+    const p = paths();
+    const { run } = fakeRun((cmd) => (cmd[1] === "bootstrap" || cmd[1] === "load" ? { code: 1, output: "boom" } : { code: 0, output: "" }));
     try {
       expect(() => installService({ platform: "darwin", paths: p, run, uid: 501 })).toThrow(/launchctl bootstrap failed/);
       expect(existsSync(serviceUnit("darwin", p).file)).toBe(false);
@@ -127,7 +144,7 @@ describe("installService", () => {
     const p = paths();
     const unit = serviceUnit("darwin", p);
     mkdirSync(path.dirname(unit.file), { recursive: true });
-    const { run } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 1, output: "boom" } : { code: 0, output: "" }));
+    const { run } = fakeRun((cmd) => (cmd[1] === "bootstrap" || cmd[1] === "load" ? { code: 1, output: "boom" } : { code: 0, output: "" }));
     try {
       const first = installService({ platform: "darwin", paths: p, run: fakeRun().run, uid: 501 });
       const before = readFileSync(first.file, "utf8");
@@ -222,6 +239,63 @@ describe("serviceStatus", () => {
     try {
       expect(serviceStatus({ platform: "linux", paths: p, run: fakeRun(() => ({ code: 0, output: "active" })).run })).toBe("running");
       expect(serviceStatus({ platform: "linux", paths: p, run: fakeRun(() => ({ code: 3, output: "inactive" })).run })).toBe("stopped");
+    } finally {
+      clean(p);
+    }
+  });
+});
+
+describe("the unit's runtime", () => {
+  const runtime = { node: "/opt/homebrew/bin/node", path: "/Users/a/.local/bin:/opt/homebrew/bin:/usr/bin:/bin" };
+
+  test("the plist and the unit pass the absolute node and a PATH that finds hermes", () => {
+    const p = paths();
+    try {
+      const mac = serviceUnit("darwin", p, runtime).text;
+      expect(mac).toContain("<key>ARMORHERMES_NODE</key>\n    <string>/opt/homebrew/bin/node</string>");
+      expect(mac).toContain(`<key>PATH</key>\n    <string>${runtime.path}</string>`);
+      const linux = serviceUnit("linux", p, runtime).text;
+      expect(linux).toContain("Environment=ARMORHERMES_NODE=/opt/homebrew/bin/node");
+      expect(linux).toContain(`Environment=PATH=${runtime.path}`);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("unitRuntime uses this node and puts the hermes and node directories before the system ones", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-path-"));
+    try {
+      writeFileSync(path.join(dir, "hermes"), "#!/bin/sh\n");
+      chmodSync(path.join(dir, "hermes"), 0o755);
+      const found = unitRuntime({ PATH: `/nowhere:${dir}` }, "/opt/node/bin/node");
+      expect(found.node).toBe("/opt/node/bin/node");
+      expect(found.path.split(":")).toEqual([dir, "/opt/node/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("installService writes the runtime it is given", () => {
+    const p = paths();
+    try {
+      const unit = installService({ platform: "darwin", paths: p, run: fakeRun().run, uid: 501, runtime });
+      expect(readFileSync(unit.file, "utf8")).toContain("/opt/homebrew/bin/node");
+    } finally {
+      clean(p);
+    }
+  });
+});
+
+describe("no systemd user session", () => {
+  test("Linux without a user bus writes no unit and returns the command to start it by hand", () => {
+    const p = paths();
+    const { run, calls } = fakeRun((cmd) => (cmd[2] === "show-environment" ? { code: 1, output: "Failed to connect to bus" } : { code: 0, output: "" }));
+    try {
+      const unit = installService({ platform: "linux", paths: p, run });
+      expect(unit.kind).toBe("manual");
+      expect(unit.manual).toContain(path.join(p.binDir, "armorhermes-service"));
+      expect(existsSync(serviceUnit("linux", p).file)).toBe(false);
+      expect(calls).toEqual([["systemctl", "--user", "show-environment"]]);
     } finally {
       clean(p);
     }

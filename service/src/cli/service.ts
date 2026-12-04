@@ -2,9 +2,9 @@
 // pointing at the wrapper in ~/.armoriq/armorhermes/bin. The daemon in src/main.ts keeps no state
 // here; it runs exactly as it did when a launcher started it by hand.
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Paths } from "../paths.ts";
+import type { Env, Paths } from "../paths.ts";
 
 export const LABEL = "ai.armoriq.armorhermes";
 export const SYSTEMD_UNIT = "armorhermes";
@@ -14,18 +14,47 @@ export type Platform = NodeJS.Platform;
 
 export type Run = (cmd: readonly string[]) => { code: number; output: string };
 
+// launchd starts jobs with PATH=/usr/bin:/bin:/usr/sbin:/sbin and systemd with its own short PATH,
+// so neither finds a Homebrew, nvm or ~/.local node or hermes. The unit carries both.
+export interface UnitRuntime {
+  readonly node: string;
+  readonly path: string;
+}
+
 export interface ServiceDeps {
   readonly platform: Platform;
   readonly paths: Paths;
   readonly run: Run;
   // Defaults to the current process. Injected so a test never asks launchd for the real GUI domain.
   readonly uid?: number;
+  readonly runtime?: UnitRuntime;
 }
 
 export interface ServiceUnit {
   readonly file: string;
   readonly text: string;
-  readonly kind: "launchd" | "systemd";
+  readonly kind: "launchd" | "systemd" | "manual";
+  // Set when no service manager can run it: the command that starts the service by hand.
+  readonly manual?: string;
+}
+
+const SYSTEM_PATH = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+function executable(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The install runs under the node the wrapper chose, so that is the node the service keeps using.
+// ponytail: an nvm node pinned by version breaks if that version is removed; re-running the installer fixes it.
+export function unitRuntime(env: Env, node: string = process.execPath): UnitRuntime {
+  const hermes = (env.PATH ?? "").split(":").find((dir) => dir !== "" && executable(path.join(dir, "hermes")));
+  const dirs = [...(hermes ? [hermes] : []), path.dirname(node), ...SYSTEM_PATH];
+  return { node, path: [...new Set(dirs)].join(":") };
 }
 
 export const realRun: Run = (cmd) => {
@@ -48,7 +77,7 @@ function systemdEscape(s: string): string {
   return /[\s"\\]/.test(s) ? `"${escaped.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"` : escaped;
 }
 
-export function serviceUnit(platform: Platform, paths: Paths): ServiceUnit {
+export function serviceUnit(platform: Platform, paths: Paths, runtime: UnitRuntime = unitRuntime(process.env)): ServiceUnit {
   if (platform !== "darwin" && platform !== "linux") {
     throw new Error(`the background service supports macOS and Linux, not ${platform}`);
   }
@@ -70,6 +99,10 @@ export function serviceUnit(platform: Platform, paths: Paths): ServiceUnit {
   <dict>
     <key>HOME</key>
     <string>${xmlEscape(paths.home)}</string>
+    <key>ARMORHERMES_NODE</key>
+    <string>${xmlEscape(runtime.node)}</string>
+    <key>PATH</key>
+    <string>${xmlEscape(runtime.path)}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -96,10 +129,11 @@ export function serviceUnit(platform: Platform, paths: Paths): ServiceUnit {
   const text = `# Written by armorhermes-service. Restart=on-failure restarts any non-zero exit, including the updater's 75.
 [Unit]
 Description=ArmorIQ ArmorHermes service
-After=default.target
 
 [Service]
 Type=simple
+Environment=${systemdEscape(`ARMORHERMES_NODE=${runtime.node}`)}
+Environment=${systemdEscape(`PATH=${runtime.path}`)}
 ExecStart=${systemdEscape(bin)}
 Restart=on-failure
 RestartSec=5
@@ -134,19 +168,37 @@ function stopJob(deps: ServiceDeps): void {
   else deps.run(["systemctl", "--user", "disable", "--now", `${SYSTEMD_UNIT}.service`]);
 }
 
+// Containers and some servers have no user bus: the service is then started by hand.
+export function manualCommand(paths: Paths): string {
+  const log = path.join(paths.logsDir, "service.log");
+  return `nohup ${JSON.stringify(path.join(paths.binDir, DAEMON_WRAPPER))} >> ${JSON.stringify(log)} 2>&1 &`;
+}
+
+function startLaunchd(deps: ServiceDeps, file: string): void {
+  deps.run(["launchctl", "bootout", `${domain(deps)}/${LABEL}`]);
+  const booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
+  // bootstrap fails over SSH and when it races the bootout (EIO); the legacy load still works there.
+  if (booted.code !== 0 && deps.run(["launchctl", "load", "-w", file]).code !== 0) must(booted, "launchctl bootstrap");
+}
+
 // A failed start restores the unit that was there before, so a re-install never leaves a broken
 // service where a working one ran.
 export function installService(deps: ServiceDeps): ServiceUnit {
-  const unit = serviceUnit(deps.platform, deps.paths);
+  const unit = serviceUnit(deps.platform, deps.paths, deps.runtime);
+  if (deps.platform === "linux" && deps.run(["systemctl", "--user", "show-environment"]).code !== 0) {
+    return { file: "", text: "", kind: "manual", manual: manualCommand(deps.paths) };
+  }
+  mkdirSync(deps.paths.logsDir, { recursive: true, mode: 0o700 });
   const previous = existsSync(unit.file) ? readFileSync(unit.file, "utf8") : null;
   writeUnit(unit.file, unit.text);
   try {
     if (deps.platform === "darwin") {
-      deps.run(["launchctl", "bootout", `${domain(deps)}/${LABEL}`]);
-      must(deps.run(["launchctl", "bootstrap", domain(deps), unit.file]), "launchctl bootstrap");
+      startLaunchd(deps, unit.file);
     } else {
       must(deps.run(["systemctl", "--user", "daemon-reload"]), "systemctl daemon-reload");
-      must(deps.run(["systemctl", "--user", "enable", "--now", `${SYSTEMD_UNIT}.service`]), "systemctl enable");
+      must(deps.run(["systemctl", "--user", "enable", `${SYSTEMD_UNIT}.service`]), "systemctl enable");
+      // `enable --now` leaves a running unit alone, so an upgrade would keep the old daemon.
+      must(deps.run(["systemctl", "--user", "restart", `${SYSTEMD_UNIT}.service`]), "systemctl restart");
     }
   } catch (error) {
     if (previous === null) unlinkSync(unit.file);

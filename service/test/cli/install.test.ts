@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolvePaths } from "../../src/paths.ts";
-import { installFromDir, type InstallDeps } from "../../src/cli/install.ts";
+import { installFromDir, normalizeBackend, type InstallDeps } from "../../src/cli/install.ts";
+import { chmodSync } from "node:fs";
 import type { Run } from "../../src/cli/service.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -88,7 +89,7 @@ describe("installFromDir", () => {
 
   test("a service start failure leaves no bin directory and no unit", async () => {
     const src = source();
-    const h = harness(failed((cmd) => cmd[1] === "bootstrap"));
+    const h = harness(failed((cmd) => cmd[1] === "bootstrap" || cmd[1] === "load"));
     try {
       await expect(installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps)).rejects.toThrow(/Nothing was changed/);
       expect(existsSync(h.paths.binDir)).toBe(false);
@@ -216,5 +217,120 @@ describe("installFromDir", () => {
       clean(h.home);
       clean(src);
     }
+  });
+
+  test("a plugin Hermes already has is replaced with --force, which a plain install refuses", async () => {
+    const src = source();
+    const h = harness();
+    const hermesHome = path.join(h.home, ".hermes");
+    mkdirSync(path.join(hermesHome, "plugins", "armorhermes"), { recursive: true });
+    try {
+      await installFromDir({ env: { HOME: h.home, HERMES_HOME: hermesHome }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      expect(h.calls).toContainEqual(["hermes", "plugins", "install", "armoriq/armorHermes/armorhermes", "--enable", "--force", "--ref", SHA]);
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("a failed upgrade starts the previous service again", async () => {
+    const first = source("0.1.0", OLD);
+    const second = source("0.2.0", SHA);
+    const h = harness();
+    try {
+      await installFromDir({ env: { HOME: h.home }, sourceDir: first, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      const calls: string[][] = [];
+      const broken: InstallDeps = { ...h.deps, run: (cmd) => (calls.push([...cmd]), cmd[2] === "doctor" ? { code: 1, output: "boom" } : { code: 0, output: "" }) };
+      await expect(installFromDir({ env: { HOME: h.home }, sourceDir: second, channel: "stable", skipLogin: true, forceLogin: false }, broken)).rejects.toThrow(/Nothing was changed/);
+      const plist = path.join(h.home, "Library", "LaunchAgents", "ai.armoriq.armorhermes.plist");
+      expect(existsSync(plist)).toBe(true);
+      const doctor = calls.findIndex((cmd) => cmd[2] === "doctor");
+      expect(calls.slice(doctor).at(-1)).toEqual(["launchctl", "bootstrap", "gui/501", plist]);
+    } finally {
+      clean(h.home);
+      clean(first);
+      clean(second);
+    }
+  });
+
+  test("a copy that fails part-way restores every file it replaced", async () => {
+    const first = source("0.1.0", OLD);
+    const second = source("0.2.0", SHA);
+    const h = harness();
+    try {
+      await installFromDir({ env: { HOME: h.home }, sourceDir: first, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      writeFileSync(path.join(second, "armorhermes-service"), "#!/bin/sh\n# new\n", { mode: 0o755 });
+      chmodSync(path.join(second, "armorhermes-service.js"), 0o000);
+      await expect(installFromDir({ env: { HOME: h.home }, sourceDir: second, channel: "stable", skipLogin: true, forceLogin: false }, h.deps)).rejects.toThrow(/Nothing was changed/);
+      expect(readFileSync(path.join(h.paths.binDir, "armorhermes-service"), "utf8")).toBe(readFileSync(path.join(first, "armorhermes-service"), "utf8"));
+    } finally {
+      chmodSync(path.join(second, "armorhermes-service.js"), 0o644);
+      clean(h.home);
+      clean(first);
+      clean(second);
+    }
+  });
+
+  test("a release that is refused before the first write still says nothing was changed", async () => {
+    const src = source("0.1.0", "not-a-sha");
+    const h = harness();
+    try {
+      await expect(installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps)).rejects.toThrow(/40-character.*Nothing was changed/s);
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("Ctrl-C during the sign-in undoes the install", async () => {
+    const src = source();
+    const exits: number[] = [];
+    const h = harness({
+      hasLogin: () => false,
+      login: async () => {
+        process.emit("SIGINT", "SIGINT");
+        return false;
+      },
+      exit: (code) => void exits.push(code),
+    });
+    try {
+      await expect(installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: false, forceLogin: false }, h.deps)).rejects.toThrow(/Nothing was changed/);
+      expect(exits).toEqual([130]);
+      expect(existsSync(h.paths.binDir)).toBe(false);
+      expect(h.calls).toContainEqual(["hermes", "plugins", "remove", "armorhermes"]);
+      expect(process.listenerCount("SIGINT")).toBe(0);
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("without systemd the install finishes, skips the live check and prints the manual start", async () => {
+    const src = source();
+    const lines: string[] = [];
+    let checked = false;
+    const h = harness({
+      platform: "linux",
+      run: (cmd) => (cmd[2] === "show-environment" ? { code: 1, output: "no bus" } : { code: 0, output: "" }),
+      check: async () => ((checked = true), { ok: false, detail: "no socket" }),
+      log: (line) => lines.push(line),
+    });
+    try {
+      await installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      expect(checked).toBe(false);
+      expect(lines.join("\n")).toContain("nohup");
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+});
+
+describe("normalizeBackend", () => {
+  test("http is allowed only for a loopback backend", () => {
+    expect(normalizeBackend("http://localhost:3000")).toBe("http://localhost:3000");
+    expect(normalizeBackend("http://127.0.0.1:8080/")).toBe("http://127.0.0.1:8080");
+    expect(() => normalizeBackend("http://api.example.com")).toThrow(/https/);
+    expect(normalizeBackend("https://api.example.com")).toBe("https://api.example.com");
   });
 });

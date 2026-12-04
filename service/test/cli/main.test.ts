@@ -18,6 +18,7 @@ function deps(home = mkdtempSync(path.join(tmpdir(), "armorhermes-cli-"))): { de
       out: (line) => out.push(line),
       err: (line) => err.push(line),
       uid: 501,
+      logout: () => {},
     },
   };
 }
@@ -93,6 +94,34 @@ describe("the service CLI", () => {
       expect(d.err.join("\n")).toContain("Ask your admin");
     } finally {
       rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("an unknown flag is a usage error with exit 2", async () => {
+    const d = deps();
+    try {
+      expect(await runCli(["install", "--from", "/x", "--nope"], d.deps)).toBe(2);
+      expect(await runCli(["uninstall", "--nope"], d.deps)).toBe(2);
+      expect(d.err.join("\n")).toContain("--nope");
+    } finally {
+      rmSync(d.home, { recursive: true, force: true });
+    }
+  });
+
+  test("uninstall says exactly what it kept", async () => {
+    const cases: [string[], string][] = [
+      [["uninstall", "--logout"], "ArmorHermes is uninstalled and signed out; its data is kept."],
+      [["uninstall", "--purge"], "ArmorHermes is uninstalled and its data is deleted; the login is kept."],
+      [["uninstall", "--purge", "--logout"], "ArmorHermes is uninstalled, signed out and its data is deleted."],
+    ];
+    for (const [argv, line] of cases) {
+      const d = deps();
+      try {
+        expect(await runCli(argv, d.deps)).toBe(0);
+        expect(d.out).toContain(line);
+      } finally {
+        rmSync(d.home, { recursive: true, force: true });
+      }
     }
   });
 });

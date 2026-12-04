@@ -8,7 +8,7 @@ import path from "node:path";
 import { writeAtomic } from "../daemon/state.ts";
 import { resolvePaths, type Env, type Paths } from "../paths.ts";
 import { check as realCheck, type CheckResult } from "./check.ts";
-import { installService, serviceUnit, uninstallService, type Run } from "./service.ts";
+import { installService, serviceUnit, uninstallService, type Run, type ServiceUnit } from "./service.ts";
 
 export const PRODUCT = "armorhermes";
 export const PLUGIN_SOURCE = "armoriq/armorHermes/armorhermes";
@@ -48,6 +48,8 @@ export interface InstallDeps {
   readonly hasLogin?: (backend: string) => boolean;
   readonly login?: (backend: string, force: boolean) => Promise<boolean>;
   readonly log?: (line: string) => void;
+  // Test seam for the Ctrl-C path; defaults to process.exit.
+  readonly exit?: (code: number) => void;
 }
 
 export interface InstallResult {
@@ -63,6 +65,9 @@ export function normalizeBackend(url: string): string {
   } catch {
     throw new Error(`backend must be an http(s) URL, got ${url}`);
   }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  // The API key travels to the backend, so plain http is only for a local backend.
+  if (parsed.protocol === "http:" && !loopback) throw new Error(`backend must use https unless it is on this machine, got ${url}`);
   if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname.replace(/\/+$/, "") !== "") {
     throw new Error(`backend must be an http(s) origin such as ${DEFAULT_BACKENDS.stable}, got ${url}`);
   }
@@ -149,93 +154,154 @@ export async function deviceLogin(backend: string, force: boolean): Promise<bool
   return code === 0 && hasLogin(backend);
 }
 
-export async function installFromDir(opts: InstallOptions, deps: InstallDeps): Promise<InstallResult> {
-  const paths = resolvePaths(opts.env);
-  const backend = normalizeBackend(opts.env.ARMORIQ_BACKEND_URL || DEFAULT_BACKENDS[opts.channel]);
-  const release = readRelease(opts.sourceDir);
-  for (const name of PAYLOAD) {
-    if (!existsSync(path.join(opts.sourceDir, name))) throw new Error(`${name} is missing from ${opts.sourceDir}`);
+function pluginInstalled(env: Env): boolean {
+  const hermesHome = env.HERMES_HOME?.trim() || path.join(env.HOME || "", ".hermes");
+  return existsSync(path.join(hermesHome, "plugins", PRODUCT));
+}
+
+interface Prepared {
+  readonly paths: Paths;
+  readonly backend: string;
+  readonly release: Release;
+  readonly previous: Release | null;
+}
+
+// Everything that can refuse the install runs before the first write.
+function prepare(opts: InstallOptions, platform: NodeJS.Platform): Prepared {
+  try {
+    const paths = resolvePaths(opts.env);
+    const backend = normalizeBackend(opts.env.ARMORIQ_BACKEND_URL || DEFAULT_BACKENDS[opts.channel]);
+    const release = readRelease(opts.sourceDir);
+    for (const name of PAYLOAD) {
+      if (!existsSync(path.join(opts.sourceDir, name))) throw new Error(`${name} is missing from ${opts.sourceDir}`);
+    }
+    serviceUnit(platform, paths);
+    const previous = existsSync(path.join(paths.binDir, "release.json")) ? readRelease(paths.binDir) : null;
+    return { paths, backend, release, previous };
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}. Nothing was changed.`);
   }
-  // Refuse an unsupported platform and a broken existing install before the first write.
-  serviceUnit(deps.platform, paths);
-  const previous = existsSync(path.join(paths.binDir, "release.json")) ? readRelease(paths.binDir) : null;
+}
+
+export async function installFromDir(opts: InstallOptions, deps: InstallDeps): Promise<InstallResult> {
+  const { paths, backend, release, previous } = prepare(opts, deps.platform);
   const log = deps.log ?? (() => {});
+  const service = { platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) };
   const stateExisted = existsSync(paths.stateDir);
+  const unitExisted = existsSync(serviceUnit(deps.platform, paths).file);
   const configFile = path.join(paths.stateDir, "config.json");
   const undos: (() => void)[] = [];
+  let serviceTouched = false;
 
-  const rollback = (message: string): never => {
+  const undoAll = (): void => {
     for (const undo of undos.reverse()) {
       try {
         undo();
       } catch {}
     }
+    undos.length = 0;
     if (!stateExisted) rmSync(paths.stateDir, { recursive: true, force: true });
+    // An upgrade put the old files back; start the service that ran them before.
+    if (serviceTouched && unitExisted) {
+      try {
+        installService(service);
+      } catch {}
+    }
+  };
+  const rollback = (message: string): never => {
+    undoAll();
     throw new Error(`${message}. Nothing was changed.`);
   };
-
-  // 1. Payload and config.
-  const before = new Map<string, ReturnType<typeof fileState>>();
-  for (const name of PAYLOAD) before.set(name, fileState(path.join(paths.binDir, name)));
-  const beforeConfig = fileState(configFile);
+  const onSignal = (): void => {
+    undoAll();
+    (deps.exit ?? process.exit)(130);
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
   try {
-    for (const name of PAYLOAD) copyFile(path.join(opts.sourceDir, name), path.join(paths.binDir, name), EXECUTABLE.has(name) ? 0o755 : 0o644);
-    writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor: false })}\n`);
-  } catch (error) {
-    rollback(`could not write the release (${error instanceof Error ? error.message : String(error)})`);
+    return await installSteps();
+  } finally {
+    process.removeListener("SIGINT", onSignal);
+    process.removeListener("SIGTERM", onSignal);
   }
-  undos.push(() => {
-    for (const name of PAYLOAD) restore(path.join(paths.binDir, name), before.get(name) ?? null);
-    restore(configFile, beforeConfig);
-  });
-  log(`installed ArmorHermes ${release.version} in ${paths.binDir}`);
 
-  // 2. The background service.
-  try {
-    installService({ platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) });
-  } catch (error) {
-    rollback(`the service did not start (${error instanceof Error ? error.message : String(error)})`);
-  }
-  undos.push(() => uninstallService({ platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) }));
-  log("started the background service");
-
-  // 3. The plugin, pinned to the release's commit. Hermes scans it; a `dangerous` verdict stops here.
-  const pluginArgs = ["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", "--ref", release.pluginSha];
-  undos.push(() => {
-    if (previous && previous.pluginSha !== release.pluginSha) {
-      deps.run(["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", "--force", "--ref", previous.pluginSha]);
-    } else if (previous === null) {
-      deps.run(["hermes", "plugins", "remove", "armorhermes"]);
+  async function installSteps(): Promise<InstallResult> {
+    // 1. Payload and config. The undo is registered first: a copy that fails part-way has
+    // already replaced the files before it.
+    const before = new Map<string, ReturnType<typeof fileState>>();
+    for (const name of PAYLOAD) before.set(name, fileState(path.join(paths.binDir, name)));
+    const beforeConfig = fileState(configFile);
+    undos.push(() => {
+      for (const name of PAYLOAD) restore(path.join(paths.binDir, name), before.get(name) ?? null);
+      restore(configFile, beforeConfig);
+    });
+    try {
+      for (const name of PAYLOAD) copyFile(path.join(opts.sourceDir, name), path.join(paths.binDir, name), EXECUTABLE.has(name) ? 0o755 : 0o644);
+      writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor: false })}\n`);
+    } catch (error) {
+      rollback(`could not write the release (${error instanceof Error ? error.message : String(error)})`);
     }
-  });
-  const installed = deps.run(pluginArgs);
-  if (installed.code !== 0) rollback(`the Hermes plugin install failed${installed.output ? `: ${installed.output}` : ""}`);
-  log(`pinned the Hermes plugin at ${release.pluginSha.slice(0, 7)}`);
+    log(`installed ArmorHermes ${release.version} in ${paths.binDir}`);
 
-  // 4. Hermes' own registration check.
-  const doctor = deps.run(["hermes", "plugins", "doctor", "armorhermes", "--ci"]);
-  if (doctor.code !== 0) rollback(`hermes plugins doctor failed${doctor.output ? `: ${doctor.output}` : ""}`);
-  log("the plugin passed hermes plugins doctor");
+    // 2. The background service.
+    let unit: ServiceUnit;
+    serviceTouched = true;
+    undos.push(() => uninstallService(service));
+    try {
+      unit = installService(service);
+    } catch (error) {
+      return rollback(`the service did not start (${error instanceof Error ? error.message : String(error)})`);
+    }
+    if (unit.kind === "manual") {
+      log("systemd --user is not available here, so the service was not started.");
+      log(`Start it now and at every login with: ${unit.manual}`);
+    } else {
+      log("started the background service");
+    }
 
-  // 5. One real decision through the socket, with the reply checked against daemon.key.
-  const probe = deps.check ?? realCheck;
-  const checked = await checkWithRetry(paths.socket, probe, deps.checkWaitMs ?? CHECK_WAIT_MS);
-  if (!checked.ok) rollback(`the service check failed: ${checked.detail}`);
-  log(checked.detail);
+    // 3. The plugin, pinned to the release's commit. Hermes scans it; a `dangerous` verdict stops here.
+    // Hermes refuses to replace an installed plugin without --force.
+    const force = pluginInstalled(opts.env) ? ["--force"] : [];
+    const pluginArgs = ["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", ...force, "--ref", release.pluginSha];
+    undos.push(() => {
+      if (previous && previous.pluginSha !== release.pluginSha) {
+        deps.run(["hermes", "plugins", "install", PLUGIN_SOURCE, "--enable", "--force", "--ref", previous.pluginSha]);
+      } else if (previous === null) {
+        deps.run(["hermes", "plugins", "remove", "armorhermes"]);
+      }
+    });
+    const installed = deps.run(pluginArgs);
+    if (installed.code !== 0) rollback(`the Hermes plugin install failed${installed.output ? `: ${installed.output}` : ""}`);
+    log(`pinned the Hermes plugin at ${release.pluginSha.slice(0, 7)}`);
 
-  // 6. Sign in last: a failed doctor or check must never leave a login behind.
-  let signedIn = false;
-  if (opts.skipLogin) {
-    log("skipped the ArmorIQ sign-in; the service stays in monitor mode");
-  } else if (!opts.forceLogin && (deps.hasLogin ?? hasLogin)(backend)) {
-    signedIn = true;
-    log("reused the existing ArmorIQ login");
-  } else {
-    const ok = await (deps.login ?? deviceLogin)(backend, opts.forceLogin).catch(() => false);
-    if (!ok) rollback("the ArmorIQ sign-in did not finish");
-    signedIn = true;
-    log("signed in to ArmorIQ");
+    // 4. Hermes' own registration check.
+    const doctor = deps.run(["hermes", "plugins", "doctor", "armorhermes", "--ci"]);
+    if (doctor.code !== 0) rollback(`hermes plugins doctor failed${doctor.output ? `: ${doctor.output}` : ""}`);
+    log("the plugin passed hermes plugins doctor");
+
+    // 5. One real decision through the socket, with the reply checked against daemon.key. A service
+    // started by hand is not running yet, so there is nothing to ask.
+    if (unit.kind !== "manual") {
+      const probe = deps.check ?? realCheck;
+      const checked = await checkWithRetry(paths.socket, probe, deps.checkWaitMs ?? CHECK_WAIT_MS);
+      if (!checked.ok) rollback(`the service check failed: ${checked.detail}`);
+      log(checked.detail);
+    }
+
+    // 6. Sign in last: a failed doctor or check must never leave a login behind.
+    let signedIn = false;
+    if (opts.skipLogin) {
+      log("skipped the ArmorIQ sign-in; the service stays in monitor mode");
+    } else if (!opts.forceLogin && (deps.hasLogin ?? hasLogin)(backend)) {
+      signedIn = true;
+      log("reused the existing ArmorIQ login");
+    } else {
+      const ok = await (deps.login ?? deviceLogin)(backend, opts.forceLogin).catch(() => false);
+      if (!ok) rollback("the ArmorIQ sign-in did not finish");
+      signedIn = true;
+      log("signed in to ArmorIQ");
+    }
+
+    return { version: release.version, pluginSha: release.pluginSha, signedIn };
   }
-
-  return { version: release.version, pluginSha: release.pluginSha, signedIn };
 }

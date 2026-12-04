@@ -16,6 +16,8 @@ export interface CliDeps {
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
   readonly uid?: number;
+  // Test seam: the real logout edits ~/.armoriq/credentials.json through the SDK.
+  readonly logout?: (backend: string) => void;
 }
 
 export const HELP = `armorhermes-service ${pkg.version}: the ArmorHermes background service
@@ -68,8 +70,16 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
     }
   } catch (error) {
     deps.err(`armorhermes-service: ${error instanceof Error ? error.message : String(error)}`);
-    return 1;
+    // parseArgs refuses an unknown or malformed flag: a usage error, like an unknown command.
+    return (error as { code?: string }).code?.startsWith("ERR_PARSE_ARGS") ? 2 : 1;
   }
+}
+
+function uninstalled(purge: boolean, logout: boolean): string {
+  if (purge && logout) return "ArmorHermes is uninstalled, signed out and its data is deleted.";
+  if (purge) return "ArmorHermes is uninstalled and its data is deleted; the login is kept.";
+  if (logout) return "ArmorHermes is uninstalled and signed out; its data is kept.";
+  return "ArmorHermes is uninstalled; the login and data are kept.";
 }
 
 async function installCommand(argv: readonly string[], deps: CliDeps): Promise<number> {
@@ -116,9 +126,9 @@ function uninstallCommand(argv: readonly string[], deps: CliDeps): number {
   try {
     uninstallFromHome(
       { env: deps.env, purge: Boolean(values.purge), logout: Boolean(values.logout) },
-      { platform: deps.platform, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) },
+      { platform: deps.platform, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }), ...(deps.logout ? { logout: deps.logout } : {}) },
     );
-    deps.out(values.purge ? "ArmorHermes is uninstalled and its data is deleted; the login is kept." : "ArmorHermes is uninstalled; the login and data are kept.");
+    deps.out(uninstalled(Boolean(values.purge), Boolean(values.logout)));
     return 0;
   } catch (error) {
     deps.err(error instanceof Error ? error.message : String(error));
@@ -132,7 +142,7 @@ function serviceCommand(argv: readonly string[], deps: CliDeps): number {
   switch (action) {
     case "install": {
       const unit = installService(service);
-      deps.out(`installed ${unit.file}`);
+      deps.out(unit.kind === "manual" ? `systemd --user is not available; start the service with: ${unit.manual}` : `installed ${unit.file}`);
       return 0;
     }
     case "uninstall":
