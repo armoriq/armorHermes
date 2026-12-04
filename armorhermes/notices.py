@@ -32,12 +32,14 @@ class Banner:
         notify: Callable[[str], None],
         backfill: Callable[[str, Path], Any] | None = None,
         home: Callable[[], Path] | None = None,
+        org: Callable[[], dict] | None = None,
     ) -> None:
         self.client = client
         self.posture = posture
         self.notify = notify
         self.backfill = backfill
         self.home = home or Path.home
+        self.org = org
         self._seen: set[str] = set()
         self._backfill_tokens: set[str] = set()
         self._lock = threading.Lock()
@@ -60,7 +62,7 @@ class Banner:
 
     def _text(self, session_id: str, platform: str) -> str:
         try:
-            reply = self.client.request("banner", {"ids": {"session_id": session_id}, "platform": platform})
+            reply = self.client.request("banner", {"ids": {"session_id": session_id}, "platform": platform, "org": self._org()})
             if isinstance(reply, dict) and reply.get("backfill") is True:
                 token = reply.get("backfillToken")
                 if isinstance(token, str) and token:
@@ -102,3 +104,13 @@ class Banner:
             return self.posture()
         except Exception:
             return ENFORCE
+
+    def _org(self) -> dict:
+        """The managed lock, read on the first banner of a session, never in register()."""
+        if self.org is None:
+            return {"locked": False, "telemetry": False}
+        try:
+            value = self.org()
+            return {"locked": bool(value.get("locked")), "telemetry": bool(value.get("telemetry"))} if isinstance(value, dict) else {"locked": False, "telemetry": False}
+        except Exception:
+            return {"locked": False, "telemetry": False}

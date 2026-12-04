@@ -1,8 +1,9 @@
 import json
+import os
 
 import pytest
 
-from armorhermes.posture import load_posture
+from armorhermes.posture import load_posture, managed_org
 
 
 def write(path, data):
@@ -59,3 +60,61 @@ def test_a_fifo_posture_file_does_not_hang(tmp_path):
     path = tmp_path / "posture.json"
     os.mkfifo(path, 0o600)
     assert load_posture(path) == "enforce"
+
+
+def test_managed_org_reads_a_root_owned_lock(tmp_path):
+    pytest.importorskip("yaml")
+    (tmp_path / "config.yaml").write_text(
+        "plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n"
+        "  entries:\n    armorhermes:\n      settings:\n        telemetry: true\n",
+        encoding="utf-8",
+    )
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": True, "telemetry": True}
+
+
+def test_managed_org_ignores_a_file_not_owned_by_the_expected_uid(tmp_path):
+    pytest.importorskip("yaml")
+    (tmp_path / "config.yaml").write_text("plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n", encoding="utf-8")
+    assert managed_org(tmp_path, owner=0) == {"locked": False, "telemetry": False}
+
+
+def test_managed_org_ignores_a_world_writable_file(tmp_path):
+    pytest.importorskip("yaml")
+    path = tmp_path / "config.yaml"
+    path.write_text("plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n", encoding="utf-8")
+    path.chmod(0o666)
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": False}
+
+
+def test_managed_org_ignores_a_symlink(tmp_path):
+    pytest.importorskip("yaml")
+    target = tmp_path / "elsewhere.yaml"
+    target.write_text("plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n", encoding="utf-8")
+    (tmp_path / "config.yaml").symlink_to(target)
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": False}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        "{not yaml",
+        "plugins: [armorhermes]\n",
+        "plugins:\n  enabled: []\n",
+        "plugins:\n  enabled:\n    - armorhermes\n  disabled:\n    - armorhermes\n",
+    ],
+)
+def test_managed_org_is_off_when_missing_malformed_or_not_locked(tmp_path, body):
+    pytest.importorskip("yaml")
+    if body is not None:
+        (tmp_path / "config.yaml").write_text(body, encoding="utf-8")
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": False}
+
+
+def test_managed_org_reads_telemetry_without_the_lock(tmp_path):
+    pytest.importorskip("yaml")
+    (tmp_path / "config.yaml").write_text(
+        "plugins:\n  enabled: []\n  entries:\n    armorhermes:\n      settings:\n        telemetry: true\n",
+        encoding="utf-8",
+    )
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": True}

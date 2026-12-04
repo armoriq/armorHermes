@@ -12,6 +12,9 @@ export interface StatusView {
   readonly mcp: { readonly approved: number; readonly pending: number; readonly denied: number };
   readonly plan: { readonly id: string; readonly steps: number; readonly expiresAt: number | null } | null;
   readonly telemetry: boolean;
+  readonly telemetrySource: "you" | "org" | null;
+  // The organisation lock the plugin read from the root-owned managed config.
+  readonly org: { readonly locked: boolean; readonly telemetry: boolean };
 }
 
 const LOGIN = "`armoriq login --product armorhermes`";
@@ -47,7 +50,8 @@ export function statusText(view: StatusView): string {
     `Policy: ${policy}`,
     `Workspace v2 policies: ${view.v2.active} active, ${view.v2.shadow} shadow`,
     `MCP servers: ${view.mcp.approved} approved, ${view.mcp.pending} pending, ${view.mcp.denied} denied`,
-    `Telemetry: ${view.telemetry ? "on (you)" : "off"}`,
+    `Telemetry: ${view.telemetry ? `on (${view.telemetrySource ?? "you"})` : "off"}`,
+    `Org lock: ${view.org.locked ? "on" : "off"}`,
     `Plan: ${plan}`,
   ].join("\n");
 }

@@ -138,7 +138,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     const login = auth.uploadLogin();
     return login ? loginBinding(login) : null;
   };
-  const consent = createConsent(settingsFile(policyFile), binding);
+  // Set by the first banner of each session from the plugin's read of the root-owned managed config.
+  let org: { locked: boolean; telemetry: boolean; since: string | null } = { locked: false, telemetry: false, since: null };
+  const orgOn = () => org.telemetry && binding() !== null;
+  const consent = createConsent(settingsFile(policyFile), binding, orgOn, () => org.since);
   const telemetry = () => consent.current();
   // One pending backfill token per login. A banner repeats it until the rows are accepted or it expires.
   let pendingBackfill: { token: string; binding: string; expiresAt: number } | null = null;
@@ -259,6 +262,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
       telemetry: telemetry(),
+      telemetrySource: consent.source(),
+      org: { locked: org.locked, telemetry: orgOn() },
     };
   };
   const conversationOf = (body: Readonly<Record<string, unknown>>) => {
@@ -312,6 +317,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       tools: HERMES_VOCABULARY,
       orgPolicyActive: () => policy.current().origin === "backend",
       binding,
+      org: () => ({ locked: org.locked, telemetry: orgOn() }),
     });
     if (reply !== null) return { text: reply };
     return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
@@ -325,9 +331,15 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
     ...intent,
     banner: async (body) => {
+      const stated = isRecord(body.org) ? body.org : {};
+      const was = consent.current();
+      const telemetry = stated.telemetry === true;
+      org = { locked: stated.locked === true, telemetry, since: telemetry && !org.telemetry ? new Date().toISOString() : org.since };
+      // An organisation that turns telemetry off later runs the same withdrawal as the user.
+      if (was && !consent.current()) await withdraw();
       const text = bannerText(view(conversationOf(body)));
       const who = binding();
-      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who)
+      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who, orgOn())
         ? { text, backfill: true, backfillToken: backfillTokenFor(who) }
         : { text };
     },

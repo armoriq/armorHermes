@@ -97,7 +97,7 @@ jobs:
         working-directory: service
       - run: bun run test
         working-directory: service
-      - run: python -m pip install --quiet pytest ruff
+      - run: python -m pip install --quiet pytest ruff pyyaml
       - run: PYTHONPATH=. python -m pytest -q
       - run: ruff check .
 

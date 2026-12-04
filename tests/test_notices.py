@@ -15,9 +15,9 @@ class FakeClient:
         return self.reply
 
 
-def make(client, posture="enforce", backfill=None, home=None):
+def make(client, posture="enforce", backfill=None, home=None, org=None):
     posted = []
-    return Banner(client=client, posture=lambda: posture, notify=posted.append, backfill=backfill, home=home or (lambda: __import__("pathlib").Path("/tmp/hermes-home"))), posted
+    return Banner(client=client, posture=lambda: posture, notify=posted.append, backfill=backfill, home=home or (lambda: __import__("pathlib").Path("/tmp/hermes-home")), org=org), posted
 
 
 def test_banner_comes_from_the_daemon_once_per_session():
@@ -31,7 +31,7 @@ def test_banner_comes_from_the_daemon_once_per_session():
 def test_banner_request_carries_session_and_platform():
     client = FakeClient({"text": "hi"})
     make(client)[0].on_session(session_id="s1", platform="telegram")
-    assert client.calls == [("banner", {"ids": {"session_id": "s1"}, "platform": "telegram"})]
+    assert client.calls == [("banner", {"ids": {"session_id": "s1"}, "platform": "telegram", "org": {"locked": False, "telemetry": False}})]
 
 
 def test_empty_daemon_banner_posts_nothing():
@@ -233,3 +233,18 @@ def test_a_backfill_flag_that_is_not_true_starts_nothing():
     banner, _posted = make(FakeClient({"text": "hi", "backfill": "yes", "backfillToken": "t"}), backfill=lambda *a: done.set())
     banner.on_session(session_id="s1")
     assert not done.wait(0.1)
+
+
+def test_banner_carries_the_managed_org_state():
+    client = FakeClient({"text": "hi"})
+    make(client, org=lambda: {"locked": True, "telemetry": True})[0].on_session(session_id="s1", platform="cli")
+    assert client.calls[0][1]["org"] == {"locked": True, "telemetry": True}
+
+
+def test_a_broken_org_read_sends_no_lock():
+    def broken():
+        raise RuntimeError("no")
+
+    client = FakeClient({"text": "hi"})
+    make(client, org=broken)[0].on_session(session_id="s1", platform="cli")
+    assert client.calls[0][1]["org"] == {"locked": False, "telemetry": False}

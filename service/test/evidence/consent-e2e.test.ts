@@ -192,4 +192,31 @@ describe("telemetry consent, end to end", () => {
     await ask(r, "event", usageEvent(1));
     await until(() => r.seen.includes("/dashboard/token-usage/batch"));
   });
+
+  test("org telemetry turns consent on for a signed-in login", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    const status = await ask(r, "command", { text: "status", ids });
+    expect(String(status.text)).toContain("Telemetry: on (org)");
+    expect(String(status.text)).toContain("Org lock: on");
+    await everything(r, 1);
+    await until(() => r.seen.includes("/dashboard/token-usage/batch"));
+  });
+
+  test("settings telemetry off under org consent is refused", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    const reply = await ask(r, "command", { text: "settings telemetry off", ids });
+    expect(String(reply.text)).toContain("organisation turned telemetry on");
+  });
+
+  test("an organisation that turns telemetry off later withdraws and deletes", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    await everything(r, 1);
+    await settle();
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: false } });
+    await settle();
+    for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
+  });
 });
