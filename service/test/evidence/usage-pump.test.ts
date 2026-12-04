@@ -21,7 +21,7 @@ function login(over: Partial<Login> = {}): Login {
   };
 }
 
-function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<unknown> | null; fenceFirst?: boolean; afterSend?: () => void } = {}) {
+function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<unknown> | null; fenceFirst?: boolean; afterSend?: () => void; afterLatency?: () => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ah-pump-"));
   let current: Login | null = login();
   const reports: number[] = [];
@@ -52,6 +52,7 @@ function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<un
     },
     recordLatency: async (payload) => {
       latency.push(payload);
+      options.afterLatency?.();
       return { ok: true, value: null };
     },
   };
@@ -131,10 +132,9 @@ describe("usage pump", () => {
 
     telemetry = false;
     s.pump.kick();
-    await Bun.sleep(80);
+    await s.pump.stop();
     expect(s.sends()).toBe(before);
     expect((await queuedBatches(scopeDir(s.dir, login()))).length).toBe(1);
-    await s.pump.stop();
     expect(existsSync(scopeDir(s.dir, login()))).toBe(true);
     s.cleanup();
   });
@@ -148,7 +148,7 @@ describe("usage pump", () => {
 
     s.setLogin(login({ userId: "user-2", apiKey: "ak_other" }));
     s.pump.kick();
-    await Bun.sleep(80);
+    await s.pump.stop();
     expect(s.sends()).toBe(before);
     expect((await queuedBatches(scopeDir(s.dir, login()))).length).toBe(1);
     expect(existsSync(scopeDir(s.dir, login({ userId: "user-2", apiKey: "ak_other" })))).toBe(false);
@@ -269,10 +269,38 @@ describe("consent and bounds", () => {
     ] satisfies UsageBatch[]);
     s.pump.start();
     await until(() => s.sends() > 0);
-    await Bun.sleep(50);
+    await s.pump.stop();
     expect(s.sends()).toBe(1);
     expect((await queuedBatches(dir)).length).toBe(1);
+    s.cleanup();
+  });
+
+  test("a pass stops sending when the login changes between batches", async () => {
+    const s = setup({ afterSend: () => s.setLogin(login({ userId: "user-2", apiKey: "ak_other" })) });
+    const dir = scopeDir(s.dir, login());
+    await enqueueBatches(dir, [
+      { generation: "g1", batchId: crypto.randomUUID(), snapshots: [{ sessionId: "s", usageDate: "2026-10-11", usageHour: 1, revision: 1, armored: true, entries: [] }], calls: [], sessions: [] },
+      { generation: "g1", batchId: crypto.randomUUID(), snapshots: [{ sessionId: "s", usageDate: "2026-10-11", usageHour: 2, revision: 1, armored: true, entries: [] }], calls: [], sessions: [] },
+    ] satisfies UsageBatch[]);
+    s.pump.start();
+    await until(() => s.sends() > 0);
     await s.pump.stop();
+    expect(s.sends()).toBe(1);
+    expect((await queuedBatches(dir)).length).toBe(1);
+    s.cleanup();
+  });
+
+  test("latency stops when consent is withdrawn between two sessions' uploads", async () => {
+    let telemetry = true;
+    const s = setup({ telemetry: () => telemetry, afterLatency: () => void (telemetry = false) });
+    s.pump.turnStarted("ses_1", "t1", 1_000);
+    s.pump.turnEnded("ses_1", "t1", 1_100);
+    s.pump.turnStarted("ses_2", "t1", 1_000);
+    s.pump.turnEnded("ses_2", "t1", 1_200);
+    s.pump.start();
+    await until(() => s.latency.length > 0);
+    await s.pump.stop();
+    expect(s.latency).toHaveLength(1);
     s.cleanup();
   });
 

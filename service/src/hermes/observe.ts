@@ -28,11 +28,12 @@ export function createObserver(deps: ObserverDeps): Observer {
         // The audit row is best-effort here; telemetry still runs.
       }
       if (!deps.telemetry() || !isRecord(event)) return;
+      // An event with no time cannot be placed after consent, so it is not exported.
       const since = deps.telemetrySince?.();
       const at = typeof event.at === "number" ? event.at : null;
-      if (since && at !== null) {
+      if (since) {
         const sinceMs = Date.parse(since);
-        if (Number.isFinite(sinceMs) && at * 1000 < sinceMs) return;
+        if (Number.isFinite(sinceMs) && (at === null || at * 1000 < sinceMs)) return;
       }
       for (const sink of deps.sinks) {
         try {

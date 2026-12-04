@@ -1,3 +1,5 @@
+import { rmSync } from "node:fs";
+import path from "node:path";
 import { loadSettings, saveSettings, settingsFile, type Settings } from "../daemon/settings.ts";
 
 export type SettingsCommandDeps = {
@@ -22,7 +24,10 @@ export function settingsCommand(text: string, deps: SettingsCommandDeps): string
   if (value !== "on" && value !== "off") return "Use /armor settings telemetry on or off.";
   if (value === "off") {
     saveSettings(file, { ...settings, telemetry: false, telemetrySince: null });
-    return "Telemetry is off: traces and usage stay on this device.";
+    // Withdrawn consent covers what was captured but not sent yet: it is deleted, never sent later.
+    const stateDir = path.dirname(deps.stateFile);
+    for (const sub of ["traces", "usage"]) rmSync(path.join(stateDir, sub), { recursive: true, force: true });
+    return "Telemetry is off. Unsent traces and usage on this device were deleted.";
   }
   const binding = deps.binding?.() ?? null;
   if (!binding) return SIGN_IN;

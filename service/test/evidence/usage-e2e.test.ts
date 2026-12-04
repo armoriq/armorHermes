@@ -14,6 +14,7 @@ let server: ReturnType<typeof Bun.serve>;
 let service: RunningService;
 let dir: string;
 const batches: Array<Record<string, unknown>> = [];
+const latency: Array<Record<string, unknown>> = [];
 const generation = crypto.randomUUID();
 
 function stub() {
@@ -33,7 +34,10 @@ function stub() {
           ...(sent ? { calls: { stored: sent, duplicates: 0 } } : {}),
         });
       }
-      if (request.method === "POST" && url.pathname === "/dashboard/token-usage/latency") return Response.json({ recorded: true });
+      if (request.method === "POST" && url.pathname === "/dashboard/token-usage/latency") {
+        latency.push(body as Record<string, unknown>);
+        return Response.json({ recorded: true });
+      }
       return new Response("not found", { status: 404 });
     },
   });
@@ -112,6 +116,15 @@ describe("usage over the socket", () => {
     expect(batch?.sessions ?? []).toEqual([]);
     expect(batch?.snapshots[0]).toMatchObject({ sessionId: "ses_e2e", entries: [{ model: "claude-sonnet-5", inputTokens: 100, outputTokens: 10 }] });
     expect(batch?.calls[0]?.records[0]).toMatchObject({ key: "local:turn-1:api:1", inputTokens: 100 });
+  });
+
+  test("turn latency comes from when the hooks fired, not when the events arrived", async () => {
+    const start = Date.now() / 1000 - 60;
+    const ids = { session_id: "ses_lat", conversation_id: "ses_lat", turn_id: "turn-lat" };
+    await ask("event", { event: "pre_llm_call", at: start, data: { ...ids, model: "m" } });
+    await ask("event", { event: "post_llm_call", at: start + 0.4, data: { ...ids, model: "m" } });
+    await until(() => latency.some((l) => l.sessionId === "ses_lat"), 8_000);
+    expect(latency.find((l) => l.sessionId === "ses_lat")).toMatchObject({ sampleCount: 1, totalMs: 400 });
   });
 
   test("the same event again does not create a second call record", async () => {

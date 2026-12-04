@@ -11,6 +11,10 @@ const SHIP_LIMIT = 32;
 const RETRY_FIRST_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const NAME = /^([0-9a-f]{64})-(\d{13,})-([0-9a-f-]{36})\.json$/;
+const TEMP = /^\..+\.tmp$/;
+const TEMP_MAX_AGE_MS = 3600_000;
+// The key, the account or the payment is the problem, not the spans: hold them until it is fixed.
+const HOLD_STATUSES = new Set([401, 402, 403, 409]);
 
 export interface SpoolExporter {
   readonly spoolBinding: string;
@@ -54,7 +58,17 @@ export function createTraceSpool(dataDir: string, log: Log): TraceSpool {
     await unlink(path.join(dir, name)).catch(() => {});
   }
 
+  // A crash between write and rename leaves a temp file that list() never matches.
+  async function pruneTemps(now: number): Promise<void> {
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!TEMP.test(name)) continue;
+      const info = await lstat(path.join(dir, name)).catch(() => null);
+      if (info?.isFile() && now - info.mtimeMs > TEMP_MAX_AGE_MS) await unlink(path.join(dir, name)).catch(() => {});
+    }
+  }
+
   async function prune(now: number): Promise<void> {
+    await pruneTemps(now);
     const entries = await list();
     let kept = 0;
     for (const e of [...entries].reverse()) {
@@ -81,13 +95,15 @@ export function createTraceSpool(dataDir: string, log: Log): TraceSpool {
   // As the SDK documents: delete on acknowledged, discarded and rejected; keep failed and
   // unsupported. Kept batches leave only through the age and size caps in prune().
   async function settle(entry: Entry, result: SpooledExportResult | undefined): Promise<"settled" | "failed"> {
-    if (result && result.status !== "failed" && result.status !== "unsupported") {
+    const held = result?.status === "rejected" && "httpStatus" in result && HOLD_STATUSES.has(result.httpStatus);
+    if (result && !held && result.status !== "failed" && result.status !== "unsupported") {
       await remove(entry.name);
       if (result.status === "rejected") log.warn("traces: backend refused a spooled batch", { reason: result.reason });
       return "settled";
     }
     // A batch cut off by a deadline or never tried says nothing about the backend.
     if (result?.status === "failed" && (result.reason === "deadline" || result.reason === "not_attempted")) return "failed";
+    if (held) log.warn("traces: backend refused the login; batch kept", { status: (result as { httpStatus: number }).httpStatus });
     const tries = (retries.get(entry.name)?.tries ?? 0) + 1;
     retries.set(entry.name, { tries, dueAt: Date.now() + Math.min(RETRY_FIRST_MS * 2 ** (tries - 1), RETRY_MAX_MS) });
     return "failed";

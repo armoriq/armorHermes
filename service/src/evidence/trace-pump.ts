@@ -7,7 +7,7 @@ import type { TraceEvent } from "../hermes/trace-events.ts";
 import { PRODUCT, type EvidenceDeps } from "./context.ts";
 import { createTraceSpool, type ShipRound, type TraceSpool } from "./trace-spool.ts";
 
-export type ModelCall = TokenUsageEntry & { readonly key: string; readonly at: number };
+export type ModelCall = TokenUsageEntry & { readonly key: string; readonly at: number; readonly costUsd: number | null };
 
 export type ToolSpan = {
   readonly sessionId: string;
@@ -36,15 +36,18 @@ export type TracePumpOptions = {
   sanitize?: (value: unknown) => Record<string, unknown>;
   // Test seam for the SDK runtime.
   loadSdk?: () => Promise<unknown>;
+  // A turn with no event for this long is closed, so a session that never ends does not hold a runtime.
+  idleMs?: number;
 };
 
 const INTERVAL_MS = 5_000;
 const MAX_BUFFERED = 5_000;
 const STOP_DEADLINE_MS = 2_000;
 const SHIP_DEADLINE_MS = 15_000;
+const IDLE_MS = 30 * 60_000;
 
 type Sdk = typeof import("@armoriq/sdk");
-type Turn = { session: OtelSession; lastAt: number };
+type Turn = { session: OtelSession; lastAt: number; seenAt: number };
 type Shipper = { key: string; rt: ArmorIQTelemetryRuntime; turnRuntime: () => ArmorIQTelemetryRuntime };
 
 const loginKey = (l: Login) => JSON.stringify([l.backend, l.apiKey]);
@@ -70,13 +73,15 @@ function toolOperation(call: ToolSpan) {
     : { category: "mcp" as const, toolType: "mcp" as const, mcpServer: call.mcpServer };
 }
 
+// The cost is the SDK price table's estimate for these tokens, marked as such so the backend can
+// tell it from a provider-reported cost. An unknown model sends no cost.
 function modelValues(call: ModelCall): Record<string, unknown> {
-  // No cost: conmap prices the span itself from the model id, and treats a producer's cost as untrusted.
   return {
     "gen_ai.usage.input_tokens": call.inputTokens,
     "gen_ai.usage.output_tokens": call.outputTokens,
     "gen_ai.usage.cache_read_tokens": call.cacheReadTokens,
     "gen_ai.usage.cache_write_tokens": call.cacheWriteTokens,
+    ...(call.costUsd === null ? {} : { "gen_ai.usage.cost_usd": call.costUsd, "armoriq.cost.provenance": "estimated" }),
   };
 }
 
@@ -165,6 +170,11 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
     await Promise.allSettled(open.map((t) => t.session.close({ status: "ok", taskOutcome: "unknown", endTime: new Date(t.lastAt) })));
   }
 
+  async function closeIdle(): Promise<void> {
+    const limit = Date.now() - (options.idleMs ?? IDLE_MS);
+    for (const [sessionId, turn] of [...turns]) if (turn.seenAt < limit) await endTurn(sessionId, turn.lastAt);
+  }
+
   async function closeAll(): Promise<void> {
     await closeTurns();
     const current = shipper;
@@ -185,7 +195,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       await session.close({ status: "error" }).catch(() => undefined);
       throw error;
     }
-    const turn = { session, lastAt: at };
+    const turn = { session, lastAt: at, seenAt: Date.now() };
     turns.set(sessionId, turn);
     return turn;
   }
@@ -201,6 +211,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   async function turnFor(sh: Shipper, login: Login, sessionId: string, at: number): Promise<Turn> {
     const turn = turns.get(sessionId) ?? (await openTurn(sh, login, sessionId, at));
     turn.lastAt = Math.max(turn.lastAt, at);
+    turn.seenAt = Date.now();
     return turn;
   }
 
@@ -225,7 +236,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
           { toolName: e.call.tool, toolCallId: e.call.callId, arguments: safeArgs(e.call.args), operation: toolOperation(e.call) },
           {
             outcome: e.ok ? "success" : "error",
-            result: safeArgs({ output: safeText(e.output) }),
+            stdoutBytes: e.outputBytes,
             ...(e.durationMs === null ? {} : { durationMs: e.durationMs }),
           },
           { endTime: new Date(e.at) },
@@ -301,6 +312,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   async function pass(): Promise<void> {
     applying = applyBuffered();
     const sh = await applying.finally(() => (applying = null));
+    await closeIdle().catch((err) => log.warn("traces: idle turn not closed", { error: String(err) }));
     if (!sh || stopping || !telemetry()) return;
     shipping = spool.ship(sh.rt, { deadlineMs: SHIP_DEADLINE_MS });
     const round = await shipping.finally(() => (shipping = null));

@@ -33,10 +33,24 @@ describe("toTraceEvents", () => {
       kind: "tool",
       call: { sessionId: "c:s1", callId: "call-1", tool: "terminal", args: { command: "ls" }, mcpServer: null },
       ok: true,
-      output: "files",
+      outputBytes: 5,
       durationMs: 30,
       at: 100,
     });
+  });
+
+  test("tool output text never reaches a trace event, only its size", () => {
+    const traces = toTraceEvents(event("post_tool_call", { tool_name: "read_file", status: "ok", result: "SECRET-OUTPUT" }), conversationOf);
+    expect(JSON.stringify(traces)).not.toContain("SECRET");
+    expect(traces[0]).toMatchObject({ outputBytes: 13 });
+  });
+
+  test("a replayed event keeps the time it happened, not the time it arrived", () => {
+    const happened = { ...event("pre_llm_call"), at: 1_790_000_000.25 };
+    expect(toTraceEvents(happened, conversationOf, () => 99)).toEqual([{ kind: "turn_start", sessionId: "c:s1", at: 1_790_000_000_250 }]);
+    const tool = { ...event("post_tool_call", { tool_name: "terminal", status: "ok" }), at: 1_790_000_001 };
+    expect(toTraceEvents(tool, conversationOf, () => 99)[0]).toMatchObject({ at: 1_790_000_001_000 });
+    expect(toTraceEvents({ ...event("pre_llm_call"), at: 1e300 }, conversationOf, () => 99)[0]).toMatchObject({ at: 99 });
   });
 
   test("a blocked call has no tool span; the decide handler owns its policy span", () => {
@@ -56,7 +70,7 @@ describe("toTraceEvents", () => {
     expect(trace).toMatchObject({
       kind: "model",
       sessionId: "c:s1",
-      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 10, outputTokens: 2, cacheReadTokens: 1, at: 1700000000000 }],
+      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 10, outputTokens: 2, cacheReadTokens: 1, at: 1700000000000, costUsd: expect.any(Number) }],
     });
   });
 
@@ -103,6 +117,45 @@ function spooled(dataDir: string): SpooledSpan[] {
 }
 
 const lease = () => parsePolicyLease({ captureMode: "metadata", revision: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+describe("trace spool holds", () => {
+  test.each([401, 402, 403, 409])("a backend %i keeps the batch for a later try", async (httpStatus) => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "c".repeat(64);
+    await spool.sink.write({ version: 1, binding, spans: [], seal: "" });
+    const exporter = { spoolBinding: binding, exportSpooled: async () => [{ status: "rejected" as const, reason: "backend_rejected" as const, httpStatus }] };
+    const round = await spool.ship(exporter as never);
+    expect(round.failed).toBe(1);
+    expect(await spool.pending(binding)).toBe(1);
+  });
+
+  test("a backend 400 still drops the batch", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "d".repeat(64);
+    await spool.sink.write({ version: 1, binding, spans: [], seal: "" });
+    const exporter = { spoolBinding: binding, exportSpooled: async () => [{ status: "rejected" as const, reason: "backend_rejected" as const, httpStatus: 400 }] };
+    await spool.ship(exporter as never);
+    expect(await spool.pending(binding)).toBe(0);
+  });
+
+  test("a temp file left by a crash is removed once it is an hour old", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const dir = path.join(tmp.dir, "traces", "spool");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const leftover = path.join(dir, `.${"e".repeat(64)}-1-x.json.tmp`);
+    writeFileSync(leftover, "{}");
+    const stamp = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(leftover, stamp, stamp);
+    await spool.sink.write({ version: 1, binding: "e".repeat(64), spans: [], seal: "" });
+    expect(existsSync(leftover)).toBe(false);
+  });
+});
 
 describe("trace spool caps", () => {
   test("the size cap drops the oldest batches", async () => {
@@ -158,14 +211,14 @@ describe("trace pump", () => {
       kind: "tool",
       call: { sessionId: "conv-1", callId: "call-2", tool: "read_file", args: { path: "/tmp/a" }, mcpServer: null },
       ok: true,
-      output: "ok",
+      outputBytes: 2,
       durationMs: 420,
       at: t0 + 430,
     });
     pump.record({
       kind: "model",
       sessionId: "conv-1",
-      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 1200, outputTokens: 80, cacheReadTokens: 400, cacheWriteTokens: 0, at: t0 + 600 }],
+      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 1200, outputTokens: 80, cacheReadTokens: 400, cacheWriteTokens: 0, at: t0 + 600, costUsd: 0.0123 }],
     });
     pump.record({ kind: "turn_end", sessionId: "conv-1", at: t0 + 700 });
     pump.kick();
@@ -182,6 +235,8 @@ describe("trace pump", () => {
     expect(tool?.attributes["armoriq.duration_ms"]).toBe(420);
     const chat = spans.find((s) => s.name === "gen_ai.chat");
     expect(chat?.attributes["gen_ai.usage.input_tokens"]).toBe(1200);
+    expect(chat?.attributes["gen_ai.usage.cost_usd"]).toBe(0.0123);
+    expect(chat?.attributes["armoriq.cost.provenance"]).toBe("estimated");
     expect(JSON.stringify(spans)).not.toContain("curl x");
   });
 
@@ -271,9 +326,10 @@ describe("consent and runtime hygiene", () => {
     let writes = 0;
     let opens = 0;
     let closes = 0;
+    let ships = 0;
     const spool = {
       sink: { write: async () => void writes++ },
-      ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }),
+      ship: async () => (ships++, { shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }),
       pending: async () => 0,
     };
     let sink: { write(batch: unknown): Promise<void> } | null = null;
@@ -311,10 +367,57 @@ describe("consent and runtime hygiene", () => {
     pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
     pump.kick();
     await until(() => opens > 0, 3_000);
+    await Bun.sleep(50);
+    const shipsBefore = ships;
     telemetry = false;
     await pump.stop();
     expect(closes).toBe(opens);
     expect(writes).toBe(0);
+    expect(ships).toBe(shipsBefore);
+  });
+
+  test("a turn idle past the limit is closed instead of held until stop", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let opens = 0;
+    let closes = 0;
+    const spool = { sink: { write: async () => undefined }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
+    const sdk = {
+      VERSION: "0.8.24",
+      ArmorIQTelemetryRuntime: class {
+        close() {
+          return Promise.resolve();
+        }
+      },
+      OtelSession: class {
+        constructor() {
+          opens += 1;
+        }
+        refreshPolicy() {
+          return Promise.resolve();
+        }
+        beginRoot() {
+          return Promise.resolve({});
+        }
+        close() {
+          closes += 1;
+          return Promise.resolve();
+        }
+      },
+    };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, idleMs: 1, telemetry: () => true, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await until(() => opens > 0, 3_000);
+    await Bun.sleep(10);
+    pump.kick();
+    await until(() => closes > 0, 3_000);
+    await pump.stop();
+    expect(closes).toBe(1);
   });
 
   test("a turn that cannot start closes its session instead of leaking a runtime", async () => {
@@ -356,7 +459,7 @@ describe("consent and runtime hygiene", () => {
     );
     pump.start();
     pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
-    pump.record({ kind: "tool", call: { sessionId: "conv-1", callId: "c1", tool: "terminal", args: {}, mcpServer: null }, ok: true, output: "", durationMs: 1, at: Date.now() });
+    pump.record({ kind: "tool", call: { sessionId: "conv-1", callId: "c1", tool: "terminal", args: {}, mcpServer: null }, ok: true, outputBytes: 0, durationMs: 1, at: Date.now() });
     pump.kick();
     await until(() => opens >= 2, 3_000);
     await pump.stop();

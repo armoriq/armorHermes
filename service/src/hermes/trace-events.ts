@@ -1,9 +1,9 @@
 import type { Decision, TokenUsageEntry } from "../core/types.ts";
-import { callKey } from "../core/usage.ts";
+import { callKey, validAt } from "../core/usage.ts";
 import { HERMES_VOCABULARY } from "./tools.ts";
 import { toStepUsage } from "./usage-events.ts";
 
-export type ModelCall = TokenUsageEntry & { readonly key: string; readonly at: number };
+export type ModelCall = TokenUsageEntry & { readonly key: string; readonly at: number; readonly costUsd: number | null };
 
 export type ToolSpan = {
   readonly sessionId: string;
@@ -16,7 +16,7 @@ export type ToolSpan = {
 export type TraceEvent =
   | { readonly kind: "turn_start"; readonly sessionId: string; readonly at: number }
   | { readonly kind: "decision"; readonly call: ToolSpan; readonly decision: Decision; readonly at: number }
-  | { readonly kind: "tool"; readonly call: ToolSpan; readonly ok: boolean; readonly output: string; readonly durationMs: number | null; readonly at: number }
+  | { readonly kind: "tool"; readonly call: ToolSpan; readonly ok: boolean; readonly outputBytes: number; readonly durationMs: number | null; readonly at: number }
   | { readonly kind: "model"; readonly sessionId: string; readonly calls: readonly ModelCall[] }
   | { readonly kind: "model_error"; readonly sessionId: string; readonly model: string; readonly reason: string; readonly at: number }
   | { readonly kind: "subagent"; readonly parentSessionId: string; readonly childSessionId: string; readonly status: string; readonly durationMs: number | null; readonly at: number }
@@ -32,9 +32,12 @@ function serverOf(tool: string): string | null {
   return HERMES_VOCABULARY.mcpServerCandidates(tool)[0] || null;
 }
 
-// Maps one observed Hermes hook onto trace events. Metadata only: message text is never read.
-export function toTraceEvents(event: unknown, conversationOf: (session: string) => string, now = () => Date.now()): TraceEvent[] {
+// Maps one observed Hermes hook onto trace events. Metadata only: message and tool output text are
+// never carried. Times come from the event's own `at`, so a replayed spool keeps real timings.
+export function toTraceEvents(event: unknown, conversationOf: (session: string) => string, clock = () => Date.now()): TraceEvent[] {
   if (!isRecord(event)) return [];
+  const happened = typeof event.at === "number" ? Math.round(event.at * 1000) : Number.NaN;
+  const now = () => (validAt(happened) ? happened : clock());
   const kind = text(event.event);
   const data = event.data;
   if (!isRecord(data)) return [];
@@ -52,7 +55,7 @@ export function toTraceEvents(event: unknown, conversationOf: (session: string) 
         kind: "tool",
         call: { sessionId, callId: text(data.tool_call_id), tool, args: isRecord(data.args) ? data.args : {}, mcpServer: serverOf(tool) },
         ok: text(data.status) === "ok",
-        output: text(data.result),
+        outputBytes: Buffer.byteLength(text(data.result)),
         durationMs: count(data.duration_ms),
         at: now(),
       },
@@ -62,7 +65,7 @@ export function toTraceEvents(event: unknown, conversationOf: (session: string) 
   if (kind === "post_api_request") {
     const step = toStepUsage(event, conversationOf);
     if (!step) return [];
-    return [{ kind: "model", sessionId: step.sessionId, calls: [{ ...step.entry, key: callKey(step), at: step.at }] }];
+    return [{ kind: "model", sessionId: step.sessionId, calls: [{ ...step.entry, key: callKey(step), at: step.at, costUsd: step.costUsd }] }];
   }
 
   if (kind === "api_request_error") {

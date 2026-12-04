@@ -93,6 +93,33 @@ describe("anonymous daily ping", () => {
     s.cleanup();
   });
 
+  test("a redirect is a failed send: the day is released and false is returned", async () => {
+    const t = setup();
+    t.deps.fetch = async (url: string, init: RequestInit) => {
+      t.calls.push({ url, init });
+      return new Response(null, { status: 302, headers: { location: "https://elsewhere.test" } });
+    };
+    expect(await runPing(t.options, t.deps)).toBe(false);
+    expect(t.calls[0]!.init.redirect).toBe("error");
+    expect(await runPing(t.options, t.deps)).toBe(false);
+    expect(t.calls).toHaveLength(2);
+    t.cleanup();
+  });
+
+  test("a send that worked returns true", async () => {
+    const t = setup();
+    expect(await runPing(t.options, t.deps)).toBe(true);
+    t.cleanup();
+  });
+
+  test("consent withdrawn after the day is claimed sends nothing", async () => {
+    let checks = 0;
+    const t = setup({ telemetry: () => ++checks < 2 });
+    expect(await runPing(t.options, t.deps)).toBe(false);
+    expect(t.calls).toEqual([]);
+    t.cleanup();
+  });
+
   test("the home comes from the service env when given", async () => {
     const home = mkdtempSync(join(tmpdir(), "ah-ping-home-"));
     const calls: Array<{ url: string }> = [];

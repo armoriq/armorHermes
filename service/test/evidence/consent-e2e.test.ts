@@ -50,7 +50,8 @@ async function rig(consent: "on" | "off" | "other-login"): Promise<Rig> {
     log: memoryLog(),
     fetch: async () => new Response("not found", { status: 404 }),
     pingFirstMs: 0,
-    ping: async (options) => void pings.push(options),
+    pingRetryMs: 20,
+    ping: async (options) => (pings.push(options), false),
   });
   const r: Rig = {
     service,
@@ -91,14 +92,15 @@ function ask(r: Rig, kind: string, body: Record<string, unknown>): Promise<Recor
 const ids = { session_id: "ses_c", conversation_id: "ses_c" };
 const usageEvent = (n: number) => ({
   event: "post_api_request",
+  at: Date.now() / 1000,
   data: { ...ids, turn_id: "turn-1", api_request_id: `req-${n}`, api_call_count: n, model: "claude-sonnet-5", ended_at: Date.now() / 1000, usage: { input_tokens: 100, output_tokens: 10 } },
 });
 
 async function everything(r: Rig, n: number): Promise<void> {
-  await ask(r, "event", { event: "pre_llm_call", data: { ...ids, turn_id: `turn-${n}`, model: "m" } });
+  await ask(r, "event", { event: "pre_llm_call", at: Date.now() / 1000, data: { ...ids, turn_id: `turn-${n}`, model: "m" } });
   await ask(r, "event", usageEvent(n));
-  await ask(r, "event", { event: "post_tool_call", data: { ...ids, turn_id: `turn-${n}`, tool_call_id: `call-${n}`, tool_name: "read_file", args: { path: "a" }, result: "SECRET-OUTPUT", status: "ok", duration_ms: 5 } });
-  await ask(r, "event", { event: "post_llm_call", data: { ...ids, turn_id: `turn-${n}`, model: "m" } });
+  await ask(r, "event", { event: "post_tool_call", at: Date.now() / 1000, data: { ...ids, turn_id: `turn-${n}`, tool_call_id: `call-${n}`, tool_name: "read_file", args: { path: "a" }, result: "SECRET-OUTPUT", status: "ok", duration_ms: 5 } });
+  await ask(r, "event", { event: "post_llm_call", at: Date.now() / 1000, data: { ...ids, turn_id: `turn-${n}`, model: "m" } });
   await ask(r, "decide", { tool: "read_file", toolset: "", capability: "", args: { path: "a" }, ids, cwd: r.dir, workspace: r.dir });
 }
 
@@ -135,10 +137,12 @@ describe("telemetry consent, end to end", () => {
     expect(existsSync(path.join(r.state, "usage"))).toBe(false);
   });
 
-  test("the ping sees consent when it is on", async () => {
+  test("the ping sees consent when it is on, and a failed send is tried once more", async () => {
     const r = await rig("on");
-    await until(() => r.pings.length > 0);
+    await until(() => r.pings.length > 1);
     expect(r.pings[0]!.telemetry?.()).toBe(true);
+    await Bun.sleep(100);
+    expect(r.pings).toHaveLength(2);
   });
 
   test("/armor policy settings telemetry off stops sending without a restart", async () => {

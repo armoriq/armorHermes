@@ -33,7 +33,8 @@ export function validVersion(value: unknown): string | null {
 }
 
 // Called only from an unreferenced timer. Nothing here is awaited by a host hook.
-export async function runPing(options: ReachOptions, deps: ReachDependencies = {}): Promise<void> {
+// True when the backend took the ping; false for off, already sent today, or a failed send.
+export async function runPing(options: ReachOptions, deps: ReachDependencies = {}): Promise<boolean> {
   let active = true;
   let claimed: { home: string; environment: "production" | "staging"; day: string } | null = null;
   let acknowledged = false;
@@ -41,12 +42,15 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ctx = reachContext(options, deps);
-    if (!ctx.environment || !pingEnabled({ env: ctx.env, telemetry: options.telemetry ?? (() => false) })) return;
+    const enabled = () => pingEnabled({ env: ctx.env, telemetry: options.telemetry ?? (() => false) });
+    if (!ctx.environment || !enabled()) return false;
     const day = new Date((deps.now ?? Date.now)()).toISOString().slice(0, 10);
     const installId = await ensureInstallId(ctx.home);
-    if (!installId || !active) return;
-    if (!(await claimDay({ home: ctx.home, environment: ctx.environment, day })) || !active) return;
+    if (!installId || !active) return false;
+    if (!(await claimDay({ home: ctx.home, environment: ctx.environment, day })) || !active) return false;
     claimed = { home: ctx.home, environment: ctx.environment, day };
+    // Consent can be withdrawn while the install id and the day claim are written.
+    if (!enabled()) return false;
     const signedIn = options.signedIn?.() === true;
     const platform = deps.platform ?? process.platform;
     const body = {
@@ -59,6 +63,8 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
       os: ({ darwin: "macos", linux: "linux", win32: "windows" } as Record<string, string>)[platform] ?? "other",
       signedIn,
       environment: ctx.environment,
+      // Daily plan and block counts are not collected; the contract allows an empty list.
+      localCounts: [],
     };
     const expired = new Promise<never>((_resolve, reject) => {
       requestTimer = (deps.setTimeout ?? setTimeout)(() => {
@@ -87,4 +93,5 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
     abort.abort();
     if (claimed && !acknowledged) await releaseDay(claimed);
   }
+  return acknowledged;
 }

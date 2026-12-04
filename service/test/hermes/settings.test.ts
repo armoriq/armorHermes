@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConsent, DEFAULT_SETTINGS, loadSettings, saveSettings, settingsFile, telemetryOn } from "../../src/daemon/settings.ts";
@@ -92,6 +92,23 @@ describe("/armor settings", () => {
     const { stateFile } = files();
     expect(run("settings telemetry maybe", stateFile)).toContain("on or off");
     expect(run("settings colour blue", stateFile)).toContain("Use /armor settings");
+  });
+
+  test("off deletes the unsent traces and usage on this device", () => {
+    const { stateFile } = files();
+    for (const sub of ["traces/spool", "usage/abc"]) {
+      mkdirSync(join(dir, sub), { recursive: true });
+      writeFileSync(join(dir, sub, "x.json"), "{}");
+    }
+    expect(settingsCommand("settings telemetry off", { stateFile, binding: () => "b1" })).toContain("deleted");
+    expect(existsSync(join(dir, "traces"))).toBe(false);
+    expect(existsSync(join(dir, "usage"))).toBe(false);
+    expect(existsSync(stateFile.replace("policy.json", "settings.json"))).toBe(true);
+  });
+
+  test("consent with no stored binding is off", () => {
+    expect(telemetryOn({ telemetry: true, binding: null, telemetrySince: null }, null)).toBe(false);
+    expect(telemetryOn({ telemetry: true, binding: null, telemetrySince: null }, "b1")).toBe(false);
   });
 
   test("not a settings command returns null", () => {

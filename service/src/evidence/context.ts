@@ -16,4 +16,4 @@ export interface EvidenceDeps {
   readonly log: Log;
 }
 
-export const PRODUCT = "armorhermes";
+export { PRODUCT } from "../daemon/auth.ts";

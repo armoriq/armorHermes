@@ -277,6 +277,9 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
         const key = `${sessionId}|${payload.usageDate}`;
         const digest = JSON.stringify(payload);
         if (state.sentLatency.get(key) === digest) continue;
+        // Checked before every upload: consent or the login can change between two of them.
+        const still = uploads.login();
+        if (!telemetry() || !still || loginKey(still) !== loginKey(login)) return;
         const res = await c.recordLatency(payload);
         if (res.ok) {
           state.sentLatency.set(key, digest);

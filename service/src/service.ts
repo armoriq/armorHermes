@@ -25,6 +25,7 @@ import { backfillNeeded, backfillRequest } from "./hermes/backfill.ts";
 import { createObserver, type EventSink } from "./hermes/observe.ts";
 import { toTraceEvents } from "./hermes/trace-events.ts";
 import { toStepUsage } from "./hermes/usage-events.ts";
+import { validAt } from "./core/usage.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
 import { createIntentHandlers } from "./hermes/intent.ts";
 import { createSessionStore } from "./hermes/sessions.ts";
@@ -48,6 +49,7 @@ const SPOOL_EVERY_MS = 60_000;
 const MCP_SYNC_EVERY_MS = 5 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const CONSENT_EVERY_MS = 5_000;
+const PING_RETRY_MS = 10 * 60_000;
 const OWN_MCP_SERVER = "armoriq";
 
 export interface ServiceOptions {
@@ -57,6 +59,7 @@ export interface ServiceOptions {
   // Test seams for the anonymous daily ping.
   readonly ping?: typeof runPing;
   readonly pingFirstMs?: number;
+  readonly pingRetryMs?: number;
 }
 
 export interface RunningService {
@@ -157,8 +160,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     const session = typeof data.session_id === "string" ? data.session_id : "";
     const turn = typeof data.turn_id === "string" ? data.turn_id : "";
     if (!session || !turn) return;
-    if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, Date.now());
-    if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, Date.now());
+    // When the hook fired: a replayed spool must not turn a long turn into a 0 ms one.
+    const happened = typeof event.at === "number" ? Math.round(event.at * 1000) : Number.NaN;
+    const at = validAt(happened) ? happened : Date.now();
+    if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, at);
+    if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, at);
   };
   const traceSink: EventSink = (event) => {
     for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
@@ -378,14 +384,23 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   usagePump.start();
   tracePump.start();
   // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
-  const ping = () =>
-    void (options.ping ?? runPing)(
+  // A failed send is tried once more after PING_RETRY_MS, not only at the next daily tick.
+  let pingRetry: ReturnType<typeof setTimeout> | undefined;
+  const sendPing = () =>
+    (options.ping ?? runPing)(
       { backend: resolveBackend(env, config.backendUrl), pluginVersion: pkg.version, telemetry, signedIn: () => auth.uploadLogin() !== null },
       { env, ...(options.fetch ? { fetch: options.fetch } : {}) },
-    ).catch(() => undefined);
-  const pingFirst = setTimeout(ping, options.pingFirstMs ?? 30_000);
+    ).catch(() => false);
+  const ping = (retry = true) =>
+    void sendPing().then((sent) => {
+      if (sent || !retry || !telemetry()) return;
+      clearTimeout(pingRetry);
+      pingRetry = setTimeout(() => ping(false), options.pingRetryMs ?? PING_RETRY_MS);
+      pingRetry.unref?.();
+    });
+  const pingFirst = setTimeout(() => ping(), options.pingFirstMs ?? 30_000);
   pingFirst.unref?.();
-  const pingDaily = setInterval(ping, DAY_MS);
+  const pingDaily = setInterval(() => ping(), DAY_MS);
   pingDaily.unref?.();
 
   let stopping: Promise<void> | null = null;
@@ -395,6 +410,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       (stopping ??= (async () => {
         for (const t of timers) clearInterval(t);
         clearTimeout(pingFirst);
+        clearTimeout(pingRetry);
         clearInterval(pingDaily);
         unsubscribe();
         stopOrgMode();

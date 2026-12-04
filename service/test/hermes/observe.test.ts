@@ -76,7 +76,9 @@ describe("spooled events and consent time", () => {
     expect(seen).toHaveLength(0);
     observer.onEvent({ event: "post_tool_call", data: {}, at: Date.parse("2026-12-04T10:01:00Z") / 1000 });
     expect(seen).toHaveLength(1);
+    // No time means it cannot be placed after consent, so it is not exported.
     observer.onEvent({ event: "post_tool_call", data: {} });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(1);
+    expect(calls).toHaveLength(3);
   });
 });
