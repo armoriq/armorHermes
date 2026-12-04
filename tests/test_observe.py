@@ -149,16 +149,16 @@ def test_existing_spool_is_tightened(tmp_path):
 @pytest.mark.parametrize(
     "secret",
     [
-        "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
+        "github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
-        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----",
+        "-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END " + "PRIVATE KEY-----",
         "password=hunter2hunter2",
-        "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-        "Authorization: Bearer abc/def+ghi=jkl0123456789mnop",
-        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
-        "hf_abcdefghijklmnopqrstuvwxyz012345",
-        "glpat-abcdefghijklmnopqrst",
-        "postgres://bob:s3cr3t@db.example/x",
+        "aws_secret_access_key=" + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "Authorization: Bearer " + "abc/def+ghi=jkl0123456789mnop",
+        "AIza" + "SyA1234567890abcdefghijklmnopqrstuv",
+        "hf_" + "abcdefghijklmnopqrstuvwxyz012345",
+        "glpat-" + "abcdefghijklmnopqrst",
+        "postgres://bob:" + "s3cr3t@db.example/x",
     ],
 )
 def test_more_secret_shapes_are_redacted(tmp_path, secret):
