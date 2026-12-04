@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.stop();
 });
 
-async function rig(consent: "on" | "off" | "other-login"): Promise<Rig> {
+async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0): Promise<Rig> {
   const seen: string[] = [];
   const server = Bun.serve({
     port: 0,
@@ -51,7 +51,11 @@ async function rig(consent: "on" | "off" | "other-login"): Promise<Rig> {
     fetch: async () => new Response("not found", { status: 404 }),
     pingFirstMs: 0,
     pingRetryMs: 20,
-    ping: async (options) => (pings.push(options), false),
+    ping: async (options) => {
+      pings.push(options);
+      await Bun.sleep(pingDelayMs);
+      return "failed" as const;
+    },
   });
   const r: Rig = {
     service,
@@ -143,6 +147,23 @@ describe("telemetry consent, end to end", () => {
     expect(r.pings[0]!.telemetry?.()).toBe(true);
     await Bun.sleep(100);
     expect(r.pings).toHaveLength(2);
+  });
+
+  test("a ping still in flight at stop does not arm a retry", async () => {
+    const r = await rig("on", 100);
+    await until(() => r.pings.length > 0);
+    await r.service.stop();
+    await Bun.sleep(200);
+    expect(r.pings).toHaveLength(1);
+  });
+
+  test("/armor settings telemetry off deletes what the service held for later", async () => {
+    const r = await rig("on");
+    await everything(r, 1);
+    const reply = await ask(r, "command", { text: "settings telemetry off", ids });
+    expect(String(reply.text)).toContain("deleted");
+    await settle();
+    for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
   });
 
   test("/armor policy settings telemetry off stops sending without a restart", async () => {

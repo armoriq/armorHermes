@@ -38,9 +38,10 @@ export const MAX_ID_LENGTH = 200;
 export const boundedId = (id: string): string =>
   id.length <= MAX_ID_LENGTH ? id : `sha256:${createHash("sha256").update(id).digest("hex")}`;
 
-// The SDK accepts whole token counts only.
+// The SDK accepts whole token counts up to 2^31 - 1 only, and refuses anything else for good.
+const MAX_TOKENS = 2_147_483_647;
 export const wholeCount = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_TOKENS ? Math.round(value) : null;
 
 const hourOf = (at: number) => {
   const iso = new Date(at).toISOString();

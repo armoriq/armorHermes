@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSy
 import path from "node:path";
 import { parsePolicyLease, type SpooledSpan, type SpooledSpanBatch } from "@armoriq/sdk";
 import { createTraceSpool, SPOOL_MAX_BYTES, SPOOL_MAX_AGE_MS } from "../../src/evidence/trace-spool.ts";
-import { createTracePump } from "../../src/evidence/trace-pump.ts";
+import { createTracePump, spanArgs } from "../../src/evidence/trace-pump.ts";
 import { toTraceEvents } from "../../src/hermes/trace-events.ts";
 import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
 import { login, quietLog, stubBackend, tempDir, until, uploads } from "./support.ts";
@@ -82,6 +82,13 @@ describe("toTraceEvents", () => {
     expect(trace).toEqual({ kind: "model_error", sessionId: "c:s1", model: "claude-sonnet-5", reason: "rate_limit", at: 1700000000000 });
   });
 
+  test("an api_request_error time outside 2000 to 2100 falls back to now", () => {
+    for (const ended_at of [0, 1_790_000_000_000]) {
+      const [trace] = toTraceEvents(event("api_request_error", { model: "m", ended_at }), conversationOf, () => 42);
+      expect(trace).toMatchObject({ kind: "model_error", at: 42 });
+    }
+  });
+
   test("subagent start and stop link the child to the parent", () => {
     const [start] = toTraceEvents(
       event("subagent_start", { parent_session_id: "parent", child_session_id: "child", child_subagent_id: "sa-1" }),
@@ -118,7 +125,39 @@ function spooled(dataDir: string): SpooledSpan[] {
 
 const lease = () => parsePolicyLease({ captureMode: "metadata", revision: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
 
+describe("span arguments", () => {
+  test("text-heavy arguments leave only their size; short metadata stays", () => {
+    const out = spanArgs({
+      path: "/tmp/a.txt",
+      content: "the whole file body",
+      tasks: [{ goal: "write the report for the customer" }],
+      command: "x".repeat(300),
+      nested: { message: "hello there", limit: 5 },
+    });
+    expect(out).toEqual({
+      path: "/tmp/a.txt",
+      content: "[19 chars]",
+      tasks: [{ goal: "[33 chars]" }],
+      command: "[300 chars]",
+      nested: { message: "[11 chars]", limit: 5 },
+    });
+  });
+});
+
 describe("trace spool holds", () => {
+  test("nothing is exported when consent is withdrawn after the batches are read", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "f".repeat(64);
+    await spool.sink.write({ version: 1, binding, spans: [], seal: "" });
+    let exports = 0;
+    const exporter = { spoolBinding: binding, exportSpooled: async () => (exports++, [{ status: "acknowledged" as const }]) };
+    await spool.ship(exporter as never, { allowed: () => false });
+    expect(exports).toBe(0);
+    expect(await spool.pending(binding)).toBe(1);
+  });
+
   test.each([401, 402, 403, 409])("a backend %i keeps the batch for a later try", async (httpStatus) => {
     const tmp = tempDir();
     cleanups.push(tmp.cleanup);
@@ -374,6 +413,56 @@ describe("consent and runtime hygiene", () => {
     expect(closes).toBe(opens);
     expect(writes).toBe(0);
     expect(ships).toBe(shipsBefore);
+  });
+
+  test("withdraw closes open turns without writing them, so a later re-consent exports nothing old", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let telemetry = true;
+    let writes = 0;
+    let opens = 0;
+    let sink: { write(batch: unknown): Promise<void> } | null = null;
+    const spool = { sink: { write: async () => void writes++ }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
+    const sdk = {
+      VERSION: "0.8.24",
+      ArmorIQTelemetryRuntime: class {
+        constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
+          sink = options.spanSink;
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+      OtelSession: class {
+        constructor() {
+          opens += 1;
+        }
+        refreshPolicy() {
+          return Promise.resolve();
+        }
+        beginRoot() {
+          return Promise.resolve({});
+        }
+        close() {
+          return sink ? sink.write({ version: 1, binding: "b".repeat(64), spans: [], seal: "" }) : Promise.resolve();
+        }
+      },
+    };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => telemetry, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await until(() => opens > 0, 3_000);
+    telemetry = false;
+    await pump.withdraw();
+    telemetry = true;
+    pump.record({ kind: "turn_end", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await pump.stop();
+    expect(writes).toBe(0);
   });
 
   test("a turn idle past the limit is closed instead of held until stop", async () => {

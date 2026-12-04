@@ -28,7 +28,8 @@ type Retry = { tries: number; dueAt: number };
 
 export interface TraceSpool {
   readonly sink: SpanSink;
-  ship(exporter: SpoolExporter, options?: { deadlineMs?: number; limit?: number }): Promise<ShipRound>;
+  // `allowed` is asked right before the upload, so consent or a login change mid-pass stops it.
+  ship(exporter: SpoolExporter, options?: { deadlineMs?: number; limit?: number; allowed?: () => boolean }): Promise<ShipRound>;
   pending(binding: string): Promise<number>;
 }
 
@@ -134,6 +135,7 @@ export function createTraceSpool(dataDir: string, log: Log): TraceSpool {
           await remove(entry.name);
         }
       }
+      if (options.allowed && !options.allowed()) return round;
       const deadline = options.deadlineMs === undefined ? null : { deadlineMs: options.deadlineMs };
       const results = await exporter.exportSpooled(batches, deadline);
       round.shipped = read.length;

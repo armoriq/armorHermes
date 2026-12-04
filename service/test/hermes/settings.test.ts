@@ -106,6 +106,16 @@ describe("/armor settings", () => {
     expect(existsSync(stateFile.replace("policy.json", "settings.json"))).toBe(true);
   });
 
+  test("turning on from off clears anything left from before; on while on keeps the queue", () => {
+    const { stateFile } = files();
+    mkdirSync(join(dir, "usage", "old"), { recursive: true });
+    settingsCommand("settings telemetry on", { stateFile, binding: () => "b1" });
+    expect(existsSync(join(dir, "usage"))).toBe(false);
+    mkdirSync(join(dir, "usage", "queued"), { recursive: true });
+    settingsCommand("settings telemetry on", { stateFile, binding: () => "b1" });
+    expect(existsSync(join(dir, "usage", "queued"))).toBe(true);
+  });
+
   test("consent with no stored binding is off", () => {
     expect(telemetryOn({ telemetry: true, binding: null, telemetrySince: null }, null)).toBe(false);
     expect(telemetryOn({ telemetry: true, binding: null, telemetrySince: null }, "b1")).toBe(false);

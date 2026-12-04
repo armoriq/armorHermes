@@ -7,15 +7,19 @@ from typing import Any
 
 LOG = logging.getLogger("armorhermes")
 MAX_ROWS = 500
+# The same bounds the service applies, so a row it would refuse is not sent.
+MAX_TOKENS = 2_147_483_647
+MIN_STARTED = 946_684_800.0  # 2000-01-01
+MAX_STARTED = 4_102_444_800.0  # 2100-01-01
 _warned = False
 
 
 def _count(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value < 0:
+    if not math.isfinite(value) or value < 0 or value > MAX_TOKENS:
         return None
-    return int(value)
+    return round(value)
 
 
 def _time(value: Any) -> bool:
@@ -27,7 +31,7 @@ def _record(row: dict) -> dict | None:
     started = row.get("started_at")
     if not isinstance(session_id, str) or not session_id:
         return None
-    if not isinstance(started, (int, float)) or isinstance(started, bool) or not math.isfinite(started) or started <= 0:
+    if not _time(started) or not MIN_STARTED <= started < MAX_STARTED:
         return None
     counts = [
         _count(row.get("input_tokens")),
@@ -63,8 +67,8 @@ def _record(row: dict) -> dict | None:
     }
 
 
-def read_history(hermes_home: Path, limit: int = 5000) -> list[dict[str, Any]]:
-    """Per-session totals from Hermes' own read-only reader. A failure returns [].
+def read_history(hermes_home: Path, limit: int = 5000) -> list[dict[str, Any]] | None:
+    """Per-session totals from Hermes' own read-only reader. A failure returns None.
 
     Child sessions (compression continuations, subagent runs) hold their own tokens, so they are read
     too. Hermes' ``hermes_state`` is deprecated and goes away in Hermes 0.27; there the backfill is skipped.
@@ -91,13 +95,23 @@ def read_history(hermes_home: Path, limit: int = 5000) -> list[dict[str, Any]]:
         if not _warned:
             _warned = True
             LOG.warning("armorhermes: history backfill skipped (%s); this Hermes reader is not usable", type(exc).__name__)
-        return []
+        return None
 
 
 def send_backfill(client: Any, hermes_home: Path, ids: dict[str, Any], token: str, limit: int = MAX_ROWS) -> int:
     """Posts every session total, newest first, in batches of ``limit``; the last batch says ``final``.
     Stops at the first refused or failed batch. Returns the number the service accepted."""
-    rows = sorted(read_history(hermes_home), key=lambda r: r["started_at"], reverse=True)
+    history = read_history(hermes_home)
+    if history is None:
+        return 0
+    rows = sorted(history, key=lambda r: r["started_at"], reverse=True)
+    if not rows:
+        # An empty history still closes the run, so the service stops asking at each session start.
+        try:
+            client.request("backfill", {"sessions": [], "ids": ids, "token": token, "final": True})
+        except Exception as exc:
+            LOG.debug("armorhermes: history backfill not sent (%s)", type(exc).__name__)
+        return 0
     sent = 0
     for start in range(0, len(rows), limit):
         batch = rows[start : start + limit]

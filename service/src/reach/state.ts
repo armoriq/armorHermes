@@ -19,13 +19,27 @@ export function environmentFor(origin: string): Environment | null {
   return ORIGINS.get(origin) ?? null;
 }
 
-// The ping has three gates: the user's telemetry consent, then the two environment opt-outs.
-export function pingEnabled({ env, telemetry }: { env: Env; telemetry: () => boolean }): boolean {
+// The ping's gates: the user's telemetry consent first, then contract v1's opt-outs. Any disabling
+// source wins: DO_NOT_TRACK, ARMORIQ_USAGE_PING_DISABLED, or usagePing other than true in
+// ~/.armoriq/settings.json. An unreadable or malformed settings file counts as off.
+export async function pingEnabled({ env, home, telemetry }: { env: Env; home: string; telemetry: () => boolean }): Promise<boolean> {
   try {
     if (!telemetry()) return false;
     if (["1", "true"].includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "")) return false;
     if (["1", "true", "yes"].includes(env.ARMORIQ_USAGE_PING_DISABLED?.trim().toLowerCase() ?? "")) return false;
-    return true;
+    let handle;
+    try {
+      handle = await open(path.join(home, ".armoriq/settings.json"), READ_FLAGS);
+      const stat = await handle.stat();
+      if (!stat.isFile()) return false;
+      const settings: unknown = JSON.parse(await handle.readFile("utf8"));
+      if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return false;
+      return !Object.hasOwn(settings, "usagePing") || (settings as Record<string, unknown>).usagePing === true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    } finally {
+      await handle?.close().catch(() => {});
+    }
   } catch {
     return false;
   }

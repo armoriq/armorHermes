@@ -16,6 +16,7 @@ import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { createConsent, loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
+import { deleteTelemetryFiles } from "./hermes/settings-commands.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
 import { createTracePump } from "./evidence/trace-pump.ts";
@@ -50,6 +51,7 @@ const MCP_SYNC_EVERY_MS = 5 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const CONSENT_EVERY_MS = 5_000;
 const PING_RETRY_MS = 10 * 60_000;
+const WITHDRAW_WAIT_MS = 3_000;
 const OWN_MCP_SERVER = "armoriq";
 
 export interface ServiceOptions {
@@ -165,6 +167,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     const at = validAt(happened) ? happened : Date.now();
     if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, at);
     if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, at);
+  };
+  // Consent was withdrawn: drop what the pumps hold, wait for writes in flight, then delete the
+  // files again, so nothing captured before the withdrawal is written or sent later.
+  const withdraw = async () => {
+    // Bounded so the command answers inside the socket deadline. A write that lands after the
+    // bound is never sent: "telemetry on" from off deletes these folders before it starts.
+    await withinMs(Promise.all([usagePump.withdraw(), tracePump.withdraw()]), WITHDRAW_WAIT_MS);
+    deleteTelemetryFiles(paths.stateDir, log);
   };
   const traceSink: EventSink = (event) => {
     for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
@@ -315,9 +325,15 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
     command: async (body) => {
       try {
-        const reply = await runCommand(body);
-        // Any command may change consent ("settings ..." or "policy settings ..."), so read it again.
-        consent.refresh();
+        const was = consent.current();
+        let reply: Record<string, unknown>;
+        try {
+          reply = await runCommand(body);
+        } finally {
+          // Any command may change consent ("settings ..." or "policy settings ..."), so read it again.
+          consent.refresh();
+        }
+        if (was && !consent.current()) await withdraw();
         usagePump.kick();
         tracePump.kick();
         return reply;
@@ -390,10 +406,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     (options.ping ?? runPing)(
       { backend: resolveBackend(env, config.backendUrl), pluginVersion: pkg.version, telemetry, signedIn: () => auth.uploadLogin() !== null },
       { env, ...(options.fetch ? { fetch: options.fetch } : {}) },
-    ).catch(() => false);
+    ).catch(() => "failed" as const);
+  let pingStopped = false;
   const ping = (retry = true) =>
-    void sendPing().then((sent) => {
-      if (sent || !retry || !telemetry()) return;
+    void sendPing().then((result) => {
+      if (result !== "failed" || !retry || pingStopped || !telemetry()) return;
       clearTimeout(pingRetry);
       pingRetry = setTimeout(() => ping(false), options.pingRetryMs ?? PING_RETRY_MS);
       pingRetry.unref?.();
@@ -409,6 +426,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     stop: () =>
       (stopping ??= (async () => {
         for (const t of timers) clearInterval(t);
+        pingStopped = true;
         clearTimeout(pingFirst);
         clearTimeout(pingRetry);
         clearInterval(pingDaily);

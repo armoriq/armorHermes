@@ -304,6 +304,23 @@ describe("consent and bounds", () => {
     s.cleanup();
   });
 
+  test("withdraw drops pending steps and waits for a save already running", async () => {
+    let telemetry = true;
+    const s = setup({ telemetry: () => telemetry });
+    s.pump.record(step("req-1", Date.UTC(2026, 9, 11, 10)));
+    s.pump.turnStarted("ses_1", "t1", 1_000);
+    s.pump.turnEnded("ses_1", "t1", 1_100);
+    telemetry = false;
+    await s.pump.withdraw();
+    rmSync(join(s.dir, "usage"), { recursive: true, force: true });
+    telemetry = true;
+    await Bun.sleep(30);
+    await s.pump.stop();
+    expect(existsSync(join(s.dir, "usage"))).toBe(false);
+    expect(s.latency).toEqual([]);
+    s.cleanup();
+  });
+
   test("latency samples are bounded per session", async () => {
     const s = setup();
     for (let i = 0; i < 700; i++) {

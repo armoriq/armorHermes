@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runPing } from "../../src/reach/ping.ts";
@@ -9,7 +9,7 @@ import { claimDay, countsDir, ensureInstallId, environmentFor, pingEnabled } fro
 const contract = JSON.parse(readFileSync(path.join(import.meta.dir, "../fixtures/install-ping-v1.json"), "utf8")) as {
   schema: { required: string[]; properties: Record<string, { type?: string; pattern?: string }> };
   origins: Record<string, string[]>;
-  optOut: { testVectors: Array<{ env: Record<string, string>; settings?: unknown; enabled: boolean; pluginConfig?: unknown }> };
+  optOut: { testVectors: Array<{ env: Record<string, string>; settings?: unknown; settingsJson?: unknown; settingsReadable?: boolean; enabled: boolean; pluginConfig?: unknown; plugin?: string }> };
 };
 
 const homes: string[] = [];
@@ -23,18 +23,25 @@ const home = () => {
 };
 
 describe("install-ping contract v1", () => {
-  // Vectors that use another plugin's settings file or plugin config do not apply: ArmorHermes'
-  // consent is /armor settings telemetry, checked before these environment opt-outs.
-  const envVectors = contract.optOut.testVectors.filter((v) => v.settings === null && Object.keys(v).every((k) => ["env", "settings", "enabled"].includes(k)));
+  // Every vector except those for another plugin's own config. ArmorHermes' consent
+  // (/armor settings telemetry) is checked before these opt-outs, so with it off the ping is off.
+  const vectors = contract.optOut.testVectors.filter((v) => !("pluginConfig" in v) && (v.plugin === undefined || v.plugin === "armoropencode"));
 
-  test("there are environment vectors to check", () => {
-    expect(envVectors.length).toBeGreaterThan(5);
+  test("there are vectors to check", () => {
+    expect(vectors.length).toBeGreaterThan(20);
   });
 
-  for (const [i, v] of envVectors.entries()) {
-    test(`opt-out vector ${i + 1} (${JSON.stringify(v.env)}) gives ${v.enabled}`, () => {
-      expect(pingEnabled({ env: v.env, telemetry: () => true })).toBe(v.enabled);
-      expect(pingEnabled({ env: v.env, telemetry: () => false })).toBe(false);
+  for (const [i, v] of vectors.entries()) {
+    test(`opt-out vector ${i + 1} gives ${v.enabled} and writes no reach state`, async () => {
+      const dir = home();
+      const file = path.join(dir, ".armoriq/settings.json");
+      const write = (text: string) => (mkdirSync(path.dirname(file), { recursive: true }), writeFileSync(file, text));
+      if ("settingsJson" in v) write(JSON.stringify(v.settingsJson));
+      else if (v.settings !== null || v.settingsReadable === false) write(v.settings === "malformed" ? "{" : JSON.stringify(v.settings ?? {}));
+      if (v.settingsReadable === false) chmodSync(file, 0);
+      expect(await pingEnabled({ env: v.env, home: dir, telemetry: () => true })).toBe(v.enabled);
+      expect(await pingEnabled({ env: v.env, home: dir, telemetry: () => false })).toBe(false);
+      expect(existsSync(path.join(dir, ".armoriq/install-id"))).toBe(false);
     });
   }
 

@@ -148,19 +148,19 @@ def test_the_list_row_is_used_without_one_read_per_session(hermes):
     assert FakeSessionDB.gets == 0
 
 
-def test_a_failing_reader_returns_empty_and_warns_once(hermes, caplog):
+def test_a_failing_reader_returns_none_and_warns_once(hermes, caplog):
     from armorhermes import backfill
 
     backfill._warned = False
     FakeSessionDB.fail = True
     with caplog.at_level("WARNING"):
-        assert read_history(hermes) == []
-        assert read_history(hermes) == []
+        assert read_history(hermes) is None
+        assert read_history(hermes) is None
     assert len(FakeSessionDB.opens) == 2
     assert sum("history backfill" in r.message for r in caplog.records) == 1
 
 
-def test_a_missing_db_returns_empty(monkeypatch, tmp_path):
+def test_a_missing_db_returns_none(monkeypatch, tmp_path):
     from armorhermes import backfill
 
     backfill._warned = False
@@ -169,7 +169,7 @@ def test_a_missing_db_returns_empty(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "hermes_state", module)
     FakeSessionDB.opens = []
     FakeSessionDB.fail = False
-    assert read_history(tmp_path / "missing") == []
+    assert read_history(tmp_path / "missing") is None
 
 
 def test_a_session_with_no_tokens_is_skipped(hermes):
@@ -229,14 +229,6 @@ def test_send_backfill_stops_at_the_first_refused_batch(tmp_path, monkeypatch):
     assert len(client.calls) == 2
 
 
-def test_send_backfill_does_nothing_without_rows(tmp_path, monkeypatch):
-    from armorhermes import backfill
-
-    monkeypatch.setattr(backfill, "read_history", lambda *a, **k: [])
-    client = FakeClient()
-    assert send_backfill(client, tmp_path, {}, "tok-1") == 0
-    assert client.calls == []
-
 
 def test_send_backfill_is_silent_when_the_daemon_is_down(tmp_path, monkeypatch):
     from armorhermes import backfill
@@ -274,3 +266,29 @@ def test_against_the_real_hermes_reader(tmp_path):
     finally:
         db.close()
     assert isinstance(read_history(tmp_path), list)
+
+
+def test_an_empty_history_sends_one_final_batch_so_it_is_not_read_again(tmp_path, monkeypatch):
+    from armorhermes import backfill
+
+    monkeypatch.setattr(backfill, "read_history", lambda *a, **k: [])
+    client = BatchClient()
+    assert send_backfill(client, tmp_path, {}, "tok-1") == 0
+    assert client.calls == [("backfill", {"sessions": [], "ids": {}, "token": "tok-1", "final": True})]
+
+
+def test_rows_the_service_would_refuse_are_not_sent(hermes):
+    add_session(hermes, id="old", started_at=5.0)
+    add_session(hermes, id="future", started_at=5_000_000_000.0)
+    add_session(hermes, id="huge", cache_read_tokens=3_000_000_000)
+    add_session(hermes, id="ok")
+    assert [r["id"] for r in read_history(hermes)] == ["ok"]
+
+
+def test_a_failed_read_sends_nothing_so_the_next_session_tries_again(tmp_path, monkeypatch):
+    from armorhermes import backfill
+
+    monkeypatch.setattr(backfill, "read_history", lambda *a, **k: None)
+    client = BatchClient()
+    assert send_backfill(client, tmp_path, {}, "tok-1") == 0
+    assert client.calls == []

@@ -20,6 +20,9 @@ export type ToolSpan = {
 export interface TracePump {
   readonly name: "traces";
   record(event: TraceEvent): void;
+  // Consent was withdrawn: drop buffered events and close open turns. Their spans reach the
+  // consent-checked sink, so nothing captured before is written or exported later.
+  withdraw(): Promise<void>;
   start(): void;
   kick(): void;
   stop(): Promise<void>;
@@ -44,7 +47,8 @@ const INTERVAL_MS = 5_000;
 const MAX_BUFFERED = 5_000;
 const STOP_DEADLINE_MS = 2_000;
 const SHIP_DEADLINE_MS = 15_000;
-const IDLE_MS = 30 * 60_000;
+// Long enough that one slow tool call does not split a turn's trace.
+const IDLE_MS = 6 * 3600_000;
 
 type Sdk = typeof import("@armoriq/sdk");
 type Turn = { session: OtelSession; lastAt: number; seenAt: number };
@@ -71,6 +75,22 @@ function toolOperation(call: ToolSpan) {
   return call.mcpServer === null
     ? { category: "tool" as const }
     : { category: "mcp" as const, toolType: "mcp" as const, mcpServer: call.mcpServer };
+}
+
+// Arguments that hold prompt, reply or file text (a delegate_task goal, write_file content, a
+// message) are sent as their size only, as is any string over SHORT_TEXT. Paths, names, flags and
+// numbers stay, so a span still says what the tool did.
+const TEXT_KEYS = new Set(["content", "text", "message", "messages", "prompt", "goal", "context", "question", "answer", "body", "summary", "new_string", "old_string", "patch", "diff", "code", "input", "query"]);
+const SHORT_TEXT = 256;
+
+export function spanArgs(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const shape = (v: unknown, textual: boolean): unknown => {
+    if (typeof v === "string") return textual || v.length > SHORT_TEXT ? `[${v.length} chars]` : v;
+    if (Array.isArray(v)) return v.map((item) => shape(item, textual));
+    if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x, textual || TEXT_KEYS.has(k.toLowerCase()))]));
+    return v;
+  };
+  return shape(value, false) as Record<string, unknown>;
 }
 
 // The cost is the SDK price table's estimate for these tokens, marked as such so the backend can
@@ -111,7 +131,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
 
   function safeArgs(value: unknown): Record<string, unknown> {
     try {
-      return sanitize(value);
+      return spanArgs(sanitize(value));
     } catch {
       return {};
     }
@@ -314,7 +334,11 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
     const sh = await applying.finally(() => (applying = null));
     await closeIdle().catch((err) => log.warn("traces: idle turn not closed", { error: String(err) }));
     if (!sh || stopping || !telemetry()) return;
-    shipping = spool.ship(sh.rt, { deadlineMs: SHIP_DEADLINE_MS });
+    const allowed = () => {
+      const now = uploads.login();
+      return telemetry() && now !== null && loginKey(now) === sh.key;
+    };
+    shipping = spool.ship(sh.rt, { deadlineMs: SHIP_DEADLINE_MS, allowed });
     const round = await shipping.finally(() => (shipping = null));
     if (round.failed) log.warn("traces: spool ship incomplete", round);
     if (round.more) again = true;
@@ -352,6 +376,14 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
     },
     kick() {
       if (started) void run();
+    },
+    async withdraw() {
+      buffer = [];
+      dropped = 0;
+      await Promise.all([applying?.catch(() => null), running?.catch(() => undefined)]);
+      // With consent off, closeAll neither writes nor ships: the turns close into the guarded
+      // sink and the shipper's runtime is closed, so the next consent starts from nothing.
+      await closeAll();
     },
     record(event) {
       if (stopped || !telemetry()) return;

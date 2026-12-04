@@ -69,6 +69,21 @@ describe("backfillSteps", () => {
     expect(step!.entry.inputTokens).toBe(11);
   });
 
+  test("a token count above the SDK's 32-bit limit skips the row", () => {
+    expect(backfillSteps([row({ cache_read_tokens: 3e9 })])).toEqual([]);
+  });
+
+  test("a row with only reasoning tokens is valid, as the plugin sends it", () => {
+    expect(backfillSteps([row({ input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 5 })])).toHaveLength(1);
+  });
+
+  test("an empty final batch writes the marker", async () => {
+    const f = file();
+    const value = { telemetry: () => true, binding: () => "b1", file: f, since: () => null, token: () => "tok-1", consumeToken: () => undefined, backfill: async () => true } satisfies BackfillDeps;
+    expect(await backfillRequest({ sessions: [], token: "tok-1", final: true }, value)).toEqual({ accepted: 0 });
+    expect(hasBackfilled(f, "b1")).toBe(true);
+  });
+
   test("a long id or model gives a key the SDK accepts", () => {
     const [step] = backfillSteps([row({ id: "i".repeat(300), model: "m".repeat(300) })]);
     expect(step!.messageId.length).toBeLessThanOrEqual(200);

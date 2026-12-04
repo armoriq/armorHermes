@@ -62,7 +62,7 @@ export function backfillSteps(rows: unknown): StepUsage[] {
     const reasoningTokens = optionalCount(raw.reasoning_tokens);
     if (!id || !model || started === null || !validAt(started)) continue;
     if (inputTokens === null || outputTokens === null || cacheReadTokens === null || cacheWriteTokens === null || reasoningTokens === null) continue;
-    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens === 0) continue;
+    if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens + reasoningTokens === 0) continue;
     const key = boundedId(`history:${id}:${model}`);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -118,6 +118,12 @@ export async function backfillRequest(body: unknown, deps: BackfillDeps): Promis
   const expected = deps.token();
   if (!sent || !expected || sent !== expected) return { accepted: 0 };
   const sessions = isRecord(body) && Array.isArray(body.sessions) ? body.sessions : null;
+  // An explicit empty final batch closes a run with no usable history, so it is not read again.
+  if (sessions && sessions.length === 0 && isRecord(body) && body.final === true) {
+    deps.consumeToken();
+    markBackfilled(deps.file, binding);
+    return { accepted: 0 };
+  }
   if (!sessions || sessions.length === 0 || sessions.length > MAX_BACKFILL_ROWS) return { accepted: 0 };
   const final = !(isRecord(body) && body.final === false);
   // Valid rows count as accepted even when live counting covers them, so the plugin goes on.

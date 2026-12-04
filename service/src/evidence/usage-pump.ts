@@ -47,6 +47,9 @@ export interface UsagePump {
   // History rows from part 6 travel the same path; their keys are already unique.
   // True once the steps are saved on disk; false when consent is off or the save failed.
   backfill(steps: readonly StepUsage[]): Promise<boolean>;
+  // Consent was withdrawn: drop everything held in memory and wait for a save already running,
+  // so the caller can delete the files after it and nothing recreates them.
+  withdraw(): Promise<void>;
   turnStarted(sessionId: string, turnId: string, at: number): void;
   turnEnded(sessionId: string, turnId: string, at: number): void;
   // Terminal lifecycle: start() once, stop() once. A stopped pump never starts again.
@@ -416,6 +419,16 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
       const saved = steps.every((step) => !state.steps.includes(step)) && current() !== null;
       this.kick();
       return saved;
+    },
+    async withdraw() {
+      for (const state of states.values()) {
+        state.steps = [];
+        state.starts.clear();
+        state.samples.clear();
+        state.dirty.clear();
+      }
+      // A pass already running sees consent off at its next check; wait for it and the save.
+      await Promise.all([persisting.catch(() => undefined), running?.catch(() => undefined)]);
     },
     turnStarted(sessionId, turnId, at) {
       const ready = current();

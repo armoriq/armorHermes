@@ -71,14 +71,15 @@ export function toTraceEvents(event: unknown, conversationOf: (session: string) 
   if (kind === "api_request_error") {
     if (!sessionId) return [];
     const endedAt = count(data.ended_at);
+    const endedMs = endedAt === null ? Number.NaN : Math.round(endedAt * 1000);
     const status = count(data.status_code);
     return [
       {
         kind: "model_error",
         sessionId,
-        model: text(data.model) || "unknown",
+        model: (text(data.model) || "unknown").slice(0, 128),
         reason: text(data.reason) || (status === null ? "error" : `http_${status}`),
-        at: endedAt === null ? now() : Math.round(endedAt * 1000),
+        at: validAt(endedMs) ? endedMs : now(),
       },
     ];
   }

@@ -33,24 +33,28 @@ export function validVersion(value: unknown): string | null {
 }
 
 // Called only from an unreferenced timer. Nothing here is awaited by a host hook.
-// True when the backend took the ping; false for off, already sent today, or a failed send.
-export async function runPing(options: ReachOptions, deps: ReachDependencies = {}): Promise<boolean> {
+// "sent" when the backend took it; "skipped" when off or already sent today; "failed" when a send
+// was tried and did not get a 2xx, which the service retries once.
+export type PingResult = "sent" | "skipped" | "failed";
+
+export async function runPing(options: ReachOptions, deps: ReachDependencies = {}): Promise<PingResult> {
   let active = true;
   let claimed: { home: string; environment: "production" | "staging"; day: string } | null = null;
   let acknowledged = false;
+  let attempted = false;
   const abort = new AbortController();
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const ctx = reachContext(options, deps);
-    const enabled = () => pingEnabled({ env: ctx.env, telemetry: options.telemetry ?? (() => false) });
-    if (!ctx.environment || !enabled()) return false;
+    const enabled = () => pingEnabled({ env: ctx.env, home: ctx.home, telemetry: options.telemetry ?? (() => false) });
+    if (!ctx.environment || !(await enabled())) return "skipped";
     const day = new Date((deps.now ?? Date.now)()).toISOString().slice(0, 10);
     const installId = await ensureInstallId(ctx.home);
-    if (!installId || !active) return false;
-    if (!(await claimDay({ home: ctx.home, environment: ctx.environment, day })) || !active) return false;
+    if (!installId || !active) return "skipped";
+    if (!(await claimDay({ home: ctx.home, environment: ctx.environment, day })) || !active) return "skipped";
     claimed = { home: ctx.home, environment: ctx.environment, day };
     // Consent can be withdrawn while the install id and the day claim are written.
-    if (!enabled()) return false;
+    if (!(await enabled())) return "skipped";
     const signedIn = options.signedIn?.() === true;
     const platform = deps.platform ?? process.platform;
     const body = {
@@ -73,6 +77,7 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
       }, 3000);
       requestTimer.unref();
     });
+    attempted = true;
     await Promise.race([
       (deps.fetch ?? globalThis.fetch)(`${ctx.backend}/install-pings`, {
         method: "POST",
@@ -93,5 +98,6 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
     abort.abort();
     if (claimed && !acknowledged) await releaseDay(claimed);
   }
-  return acknowledged;
+  if (acknowledged) return "sent";
+  return attempted ? "failed" : "skipped";
 }

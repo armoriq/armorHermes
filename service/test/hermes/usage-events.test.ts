@@ -107,6 +107,10 @@ describe("toStepUsage", () => {
     }
   });
 
+  test("a token count above the SDK's 32-bit limit makes the event unusable", () => {
+    expect(toStepUsage(event("post_api_request", { usage: { ...usage, cache_read_tokens: 3e9 } }), conversationOf)).toBeNull();
+  });
+
   test("fractional token counts are rounded to whole numbers", () => {
     const step = toStepUsage(event("post_api_request", { usage: { ...usage, input_tokens: 5.5, output_tokens: 2.4 } }), conversationOf);
     expect(step!.entry.inputTokens).toBe(6);
