@@ -32,5 +32,5 @@ assert_file_contains '"mode":"monitor"' "${home}/.armoriq/armorhermes/posture.js
 assert_present "$(service_unit_file "${home}")"
 assert_file_contains "ArmorHermes is installed" <(printf '%s\n' "${output}")
 
-assert_order "${RECORD}" "launchctl bootstrap" "hermes plugins install"
+assert_order "${RECORD}" "$(service_start_call)" "hermes plugins install"
 assert_order "${RECORD}" "hermes plugins install" "hermes plugins doctor"

@@ -14,8 +14,10 @@ MONITOR = "monitor"
 ENFORCE = "enforce"
 INSTALL_MARKER = "install.json"
 MAX_POSTURE_BYTES = 65536
-MAX_MANAGED_BYTES = 65536
+MAX_MANAGED_BYTES = 1024 * 1024
 PRODUCT = "armorhermes"
+APPROVAL_MODE = "manual"
+OPENAI_RUNTIME = "auto"
 
 
 def load_posture(path: Path) -> str:
@@ -57,7 +59,9 @@ def _read_managed(path: Path, owner: int) -> str:
             raise OSError(f"managed config is not owned by uid {owner}")
         if info.st_mode & 0o022:
             raise OSError("managed config is writable by group or others")
-        return os.read(fd, MAX_MANAGED_BYTES).decode("utf-8")
+        if info.st_size > MAX_MANAGED_BYTES:
+            raise ValueError("managed config is too large to read whole")
+        return os.read(fd, MAX_MANAGED_BYTES + 1).decode("utf-8")
     finally:
         os.close(fd)
 
@@ -82,8 +86,21 @@ def managed_org(managed_dir: Path, owner: int = 0) -> dict[str, bool]:
     plugins = data.get("plugins")
     if not isinstance(plugins, dict):
         return none
+    # The same pins installer/org_lock.py check requires, so a partial lock never reads as on.
     enabled = plugins.get("enabled")
-    locked = isinstance(enabled, list) and PRODUCT in enabled and plugins.get("disabled") == []
+    disabled = plugins.get("disabled")
+    approvals = data.get("approvals")
+    model = data.get("model")
+    locked = (
+        isinstance(enabled, list)
+        and PRODUCT in enabled
+        and isinstance(disabled, list)
+        and PRODUCT not in disabled
+        and isinstance(approvals, dict)
+        and approvals.get("mode") == APPROVAL_MODE
+        and isinstance(model, dict)
+        and model.get("openai_runtime") == OPENAI_RUNTIME
+    )
     telemetry = False
     entries = plugins.get("entries")
     if isinstance(entries, dict):

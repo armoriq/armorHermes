@@ -21,5 +21,7 @@ assert_file_contains '"version": "0.2.0"' "${home}/.armoriq/armorhermes/bin/rele
 assert_present "$(service_unit_file "${home}")"
 [[ "$(find "$(dirname "$(service_unit_file "${home}")")" -name 'ai.armoriq.armorhermes.plist' -o -name 'armorhermes.service' | wc -l | tr -d ' ')" == "1" ]] \
   || fail "a re-install must leave exactly one service unit"
-[[ "$(grep -c 'hermes plugins install armoriq/armorHermes/armorhermes --enable --ref' "${RECORD}")" == "2" ]] \
+[[ "$(grep -c 'hermes plugins install armoriq/armorHermes/armorhermes --enable' "${RECORD}")" == "2" ]] \
   || fail "each install must pin the plugin exactly once"
+# Hermes refuses to replace an installed plugin without --force (the fake does too).
+assert_file_contains "hermes plugins install armoriq/armorHermes/armorhermes --enable --force --ref ${SHA}" "${RECORD}"

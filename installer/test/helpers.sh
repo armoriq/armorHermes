@@ -6,6 +6,9 @@ set -euo pipefail
 HELPERS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${HELPERS_DIR}/../.." && pwd)"
 SHA="0123456789abcdef0123456789abcdef01234567"
+# Nothing from the developer's shell may pick another Hermes, Node, channel, version or managed dir;
+# a test sets what it needs on the run_installer line.
+unset HERMES_HOME HERMES_MANAGED_DIR HERMES_PYTHON ARMORHERMES_NODE ARMORHERMES_CHANNEL ARMORHERMES_VERSION
 DAEMON_PID=""
 
 new_home() { mktemp -d "${TMPDIR:-/tmp}/armorhermes-home.XXXXXX"; }
@@ -54,6 +57,18 @@ if [[ "${1:-}" == "--version" ]]; then
   exit 0
 fi
 printf 'hermes %s\n' "$*" >> "${RECORD:?}"
+# Like Hermes: a plain install refuses a plugin that is already there; remove takes it out.
+plugin="${HOME}/.hermes/plugins/armorhermes"
+if [[ "${1:-} ${2:-}" == "plugins install" ]]; then
+  if [[ -d "${plugin}" && " $* " != *" --force "* ]]; then
+    echo "Plugin 'armorhermes' already exists. Use force reinstall" >&2
+    exit 1
+  fi
+  mkdir -p "${plugin}"
+elif [[ "${1:-} ${2:-}" == "plugins remove" ]]; then
+  [[ -d "${plugin}" ]] || { echo "not installed" >&2; exit 1; }
+  rm -rf "${plugin}"
+fi
 exit 0
 SH
   cat > "${fake}/launchctl" <<'SH'
@@ -79,12 +94,28 @@ SH
 }
 
 # The tests never run the real sudo: it would change the real /etc/hermes. The fake runs the command
-# as the current user against a temp HERMES_MANAGED_DIR.
+# as the current user against a temp HERMES_MANAGED_DIR, and drops install's -o/-g (only root can chown).
 make_fake_sudo() { # <fake bin dir>
   cat > "$1/sudo" <<'SH'
 #!/usr/bin/env bash
+printf 'sudo %s\n' "$*" >> "${RECORD:-/dev/null}"
+[[ "${1:-}" == "-v" ]] && exit 0
+if [[ "${1:-}" == install ]]; then
+  shift
+  args=()
+  while (( $# )); do
+    case "$1" in -o|-g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  exec install "${args[@]}"
+fi
 exec "$@"
 SH
+  chmod +x "$1/sudo"
+}
+
+# A sudo that is there but refuses, like a user who is not an admin.
+make_refusing_sudo() { # <fake bin dir>
+  printf '#!/usr/bin/env bash\necho "not in the sudoers file" >&2\nexit 1\n' > "$1/sudo"
   chmod +x "$1/sudo"
 }
 
@@ -113,10 +144,13 @@ stop_daemon() {
   if [[ -n "${DAEMON_PID}" ]]; then kill "${DAEMON_PID}" 2>/dev/null || true; wait "${DAEMON_PID}" 2>/dev/null || true; DAEMON_PID=""; fi
 }
 
+# The managed dir is a folder in the temp HOME unless a test sets one, so the real /etc/hermes is
+# never read.
 run_installer() { # <home> <fake bin> <release> [args...]
   local home=$1 fake=$2 release=$3
   shift 3
-  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON \
+  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL \
+    HERMES_MANAGED_DIR="${HERMES_MANAGED_DIR:-${home}/no-managed}" \
     PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
     ARMORHERMES_RELEASE_URL="file://${release}" ARMORHERMES_RELEASE_PUBKEY="$(cat "${release}/.test-key.pub")" \
     bash "${ROOT}/installer/install_armorhermes.sh" "$@"
@@ -125,7 +159,8 @@ run_installer() { # <home> <fake bin> <release> [args...]
 run_dev_installer() { # <home> <fake bin> <release> [args...]
   local home=$1 fake=$2 release=$3
   shift 3
-  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u HERMES_PYTHON -u ARMORHERMES_CHANNEL \
+  env -u ARMORHERMES_SOCKET -u ARMORIQ_BACKEND_URL -u ARMORHERMES_CHANNEL \
+    HERMES_MANAGED_DIR="${HERMES_MANAGED_DIR:-${home}/no-managed}" \
     PATH="${fake}:${PATH}" HOME="${home}" RECORD="${RECORD}" FAKE_HERMES_DIR="${home}/hermes-agent" \
     ARMORHERMES_RELEASE_URL="file://${release}" ARMORHERMES_RELEASE_PUBKEY="$(cat "${release}/.test-key.pub")" \
     bash "${ROOT}/installer/install_armorhermes_dev.sh" "$@"
@@ -144,6 +179,14 @@ assert_order() { # <file> <first> <second>
   second=$(grep -nF -- "$3" "$1" | head -1 | cut -d: -f1)
   [[ -n "${first}" && -n "${second}" ]] || fail "missing '$2' or '$3' in $1"
   (( first < second )) || fail "expected '$2' (line ${first}) before '$3' (line ${second})"
+}
+
+# The call that (re)starts the service on this OS.
+service_start_call() {
+  case "$(uname -s)" in
+    Darwin) printf 'launchctl bootstrap' ;;
+    *) printf 'systemctl --user restart' ;;
+  esac
 }
 
 service_unit_file() { # <home>

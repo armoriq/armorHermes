@@ -37,6 +37,6 @@ if "${home}/hermes-agent/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
   status=0
   output="$(HERMES_MANAGED_DIR="${managed}" run_installer "${home}" "${fake}" "${release}" --uninstall 2>&1)" || status=$?
   (( status != 0 )) || fail "uninstall under an org lock must fail"
-  grep -qF "Ask your admin to remove the ArmorHermes lock first" <<< "${output}" || fail "expected the admin message, got: ${output}"
+  grep -qF "Ask your admin to run the installer with --org-remove first" <<< "${output}" || fail "expected the admin message, got: ${output}"
   assert_present "${home}/.armoriq/armorhermes/bin"
 fi

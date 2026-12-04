@@ -62,10 +62,13 @@ def test_a_fifo_posture_file_does_not_hang(tmp_path):
     assert load_posture(path) == "enforce"
 
 
+LOCK = "approvals:\n  mode: manual\nmodel:\n  openai_runtime: auto\n"
+
+
 def test_managed_org_reads_a_root_owned_lock(tmp_path):
     pytest.importorskip("yaml")
     (tmp_path / "config.yaml").write_text(
-        "plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n"
+        LOCK + "plugins:\n  enabled:\n    - armorhermes\n  disabled:\n    - evilplugin\n"
         "  entries:\n    armorhermes:\n      settings:\n        telemetry: true\n",
         encoding="utf-8",
     )
@@ -102,6 +105,7 @@ def test_managed_org_ignores_a_symlink(tmp_path):
         "plugins: [armorhermes]\n",
         "plugins:\n  enabled: []\n",
         "plugins:\n  enabled:\n    - armorhermes\n  disabled:\n    - armorhermes\n",
+        "plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n",
     ],
 )
 def test_managed_org_is_off_when_missing_malformed_or_not_locked(tmp_path, body):
@@ -118,3 +122,10 @@ def test_managed_org_reads_telemetry_without_the_lock(tmp_path):
         encoding="utf-8",
     )
     assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": True}
+
+
+def test_managed_org_refuses_a_file_too_large_to_read_whole(tmp_path):
+    pytest.importorskip("yaml")
+    body = LOCK + "plugins:\n  enabled:\n    - armorhermes\n  disabled: []\n" + "#" * (2 * 1024 * 1024) + "\n"
+    (tmp_path / "config.yaml").write_text(body, encoding="utf-8")
+    assert managed_org(tmp_path, owner=os.getuid()) == {"locked": False, "telemetry": False}

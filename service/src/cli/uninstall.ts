@@ -26,17 +26,48 @@ export interface UninstallDeps {
 
 const QUIET: Log = { info: () => {}, warn: () => {}, error: () => {} };
 
-// A conservative text check so uninstall never edits a locked machine. org_lock.py writes the block
-// form; the inline form is accepted too. A false positive only asks the user to call the admin.
+const indent = (line: string) => line.length - line.trimStart().length;
+const unquote = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2");
+
+// The block-style YAML org_lock.py writes (PyYAML's indentless or indented lists) and the inline
+// `[a, b]` form. ponytail: a minimal reader for one key, not a YAML parser; anchors and multi-line
+// flow lists read as no lock, which only lets the uninstall run.
+export function managedEnabled(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((line) => line.replace(/(^|\s)#.*$/, "").trimEnd());
+  const start = lines.findIndex((line) => /^plugins:\s*$/.test(line));
+  if (start < 0) return [];
+  let child = -1;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    if (line.trim() === "") continue;
+    if (indent(line) === 0) break;
+    if (child < 0) child = indent(line);
+    if (indent(line) !== child) continue;
+    const match = /^\s*enabled:\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const rest = (match[1] ?? "").trim();
+    if (rest.startsWith("[")) return rest.replace(/^\[|\]$/g, "").split(",").map(unquote).filter(Boolean);
+    const items: string[] = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const item = lines[j] as string;
+      if (item.trim() === "") continue;
+      const dash = /^\s*-\s+(.*)$/.exec(item);
+      if (indent(item) < child || (indent(item) === child && !dash)) break;
+      if (dash) items.push(unquote(dash[1] ?? ""));
+    }
+    return items;
+  }
+  return [];
+}
+
+// Uninstall never edits a locked machine: only the admin can change /etc/hermes.
 export function orgLocked(env: Env): boolean {
   const dir = (env.HERMES_MANAGED_DIR ?? "").trim() || "/etc/hermes";
-  let text: string;
   try {
-    text = readFileSync(path.join(dir, "config.yaml"), "utf8");
+    return managedEnabled(readFileSync(path.join(dir, "config.yaml"), "utf8")).includes(PRODUCT);
   } catch {
     return false;
   }
-  return /^\s*-\s*["']?armorhermes["']?\s*$/m.test(text) || /\[[^\]]*\barmorhermes\b[^\]]*\]/.test(text);
 }
 
 export function logoutProduct(backend: string): void {
@@ -45,16 +76,24 @@ export function logoutProduct(backend: string): void {
 
 export function uninstallFromHome(opts: UninstallOptions, deps: UninstallDeps): void {
   if (orgLocked(opts.env)) {
-    throw new Error("ArmorHermes is locked by your organisation. Ask your admin to remove the ArmorHermes lock first. Nothing was changed.");
+    throw new Error("ArmorHermes is locked by your organisation. Ask your admin to run the installer with --org-remove first. Nothing was changed.");
   }
   const paths = resolvePaths(opts.env);
   const config = readConfig(path.join(paths.stateDir, "config.json"), QUIET);
   const backend = resolveBackend(opts.env, config.backendUrl);
+  const hermesHome = opts.env.HERMES_HOME?.trim() || path.join(paths.home, ".hermes");
 
+  // The plugin goes first: a plugin left without its service fails closed and blocks every tool.
+  // A plugin that was never installed makes Hermes exit non-zero; that is not a failure.
+  const removed = deps.run(["hermes", "plugins", "remove", PRODUCT]);
+  if (removed.code !== 0 && existsSync(path.join(hermesHome, "plugins", PRODUCT))) {
+    throw new Error(`hermes plugins remove ${PRODUCT} failed${removed.output ? `: ${removed.output}` : ""}. Run it yourself, then uninstall again. Nothing was changed.`);
+  }
   uninstallService({ platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) });
-  // A plugin that was never installed makes Hermes exit non-zero; the rest still has to go.
-  deps.run(["hermes", "plugins", "remove", "armorhermes"]);
   if (opts.logout) (deps.logout ?? logoutProduct)(backend);
-  if (existsSync(paths.binDir)) rmSync(paths.binDir, { recursive: true, force: true });
-  if (opts.purge) rmSync(paths.stateDir, { recursive: true, force: true });
+  for (const dir of [paths.binDir, `${paths.binDir}.prev`]) rmSync(dir, { recursive: true, force: true });
+  if (opts.purge) {
+    rmSync(paths.stateDir, { recursive: true, force: true });
+    rmSync(path.join(paths.home, ".armoriq", "reach", "v1", PRODUCT), { recursive: true, force: true });
+  }
 }

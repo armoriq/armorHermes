@@ -117,6 +117,7 @@ jobs:
       - run: python -m pip install --quiet pytest ruff pyyaml
       - run: PYTHONPATH=. python -m pytest -q
       - run: ruff check .
+      - run: bash installer/test/run.sh
 
   build:
     needs: [plan, test]

@@ -58,7 +58,7 @@ class OrgLockTest(unittest.TestCase):
             "custom:\n  keep: me\n",
             encoding="utf-8",
         )
-        org_lock.apply(self.path, ["terminal-tools", "armorhermes"], telemetry=None)
+        org_lock.apply(self.path, ["terminal-tools", "armorhermes"], telemetry=False)
         data = read(self.path)
         self.assertEqual(data["model"]["provider"], "openai")
         self.assertEqual(data["model"]["default"], "gpt-5.4")
@@ -88,11 +88,45 @@ class OrgLockTest(unittest.TestCase):
         org_lock.apply(self.path, ["armorhermes", "x"], telemetry=False)
         self.assertEqual(read(self.path)["plugins"]["enabled"], ["armorhermes", "x"])
 
-    def test_org_telemetry_sets_the_plugin_setting_and_a_later_apply_keeps_it(self) -> None:
+    def test_org_telemetry_follows_the_last_apply(self) -> None:
         org_lock.apply(self.path, [], telemetry=True)
         self.assertIs(read(self.path)["plugins"]["entries"]["armorhermes"]["settings"]["telemetry"], True)
-        org_lock.apply(self.path, [], telemetry=None)
-        self.assertIs(read(self.path)["plugins"]["entries"]["armorhermes"]["settings"]["telemetry"], True)
+        org_lock.apply(self.path, [], telemetry=False)
+        self.assertNotIn("telemetry", read(self.path)["plugins"]["entries"]["armorhermes"]["settings"])
+
+    def test_the_admins_disabled_list_is_kept_without_armorhermes(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("plugins:\n  disabled:\n    - evilplugin\n    - armorhermes\n", encoding="utf-8")
+        org_lock.apply(self.path, [], telemetry=False)
+        self.assertEqual(read(self.path)["plugins"]["disabled"], ["evilplugin"])
+        self.assertEqual(org_lock.check(self.path), [])
+
+    def test_render_writes_the_lock_to_another_file_and_leaves_the_current_one(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("custom: 1\n", encoding="utf-8")
+        out = Path(self.tmp.name) / "out.yaml"
+        org_lock.render(self.path, out, ["x"], telemetry=False)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "custom: 1\n")
+        self.assertEqual(org_lock.check(out), [])
+        self.assertEqual(read(out)["custom"], 1)
+
+    def test_unlock_takes_armorhermes_out_and_keeps_the_rest(self) -> None:
+        org_lock.apply(self.path, ["x"], telemetry=True)
+        out = Path(self.tmp.name) / "out.yaml"
+        org_lock.unlock(self.path, out)
+        data = read(out)
+        self.assertEqual(data["plugins"]["enabled"], ["x"])
+        self.assertNotIn("telemetry", data["plugins"]["entries"]["armorhermes"]["settings"])
+        self.assertEqual(data["approvals"]["mode"], "manual")
+        self.assertTrue(org_lock.check(out))
+
+    def test_the_cli_renders_checks_and_unlocks_files(self) -> None:
+        out = Path(self.tmp.name) / "out.yaml"
+        self.assertEqual(org_lock.main(["render", "--out", str(out), "--telemetry"]), 0)
+        self.assertEqual(org_lock.main(["check", "--file", str(out)]), 0)
+        free = Path(self.tmp.name) / "free.yaml"
+        self.assertEqual(org_lock.main(["unlock", "--current", str(out), "--out", str(free)]), 0)
+        self.assertEqual(org_lock.main(["check", "--file", str(free)]), 1)
 
     def test_check_reports_each_missing_pin(self) -> None:
         self.assertEqual(len(org_lock.check(self.path)), 1)
@@ -101,7 +135,7 @@ class OrgLockTest(unittest.TestCase):
         problems = org_lock.check(self.path)
         text = "\n".join(problems)
         self.assertIn("armorhermes", text)
-        self.assertIn("disabled", text)
+        self.assertIn("disabled must not list", text)
         self.assertIn("approvals.mode", text)
         self.assertIn("openai_runtime", text)
         self.assertEqual(len(problems), 4)

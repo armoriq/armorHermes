@@ -91,7 +91,7 @@ describe("uninstallFromHome", () => {
     const h = makeHome({ locked: true });
     const t = harness(h.home, h.managed);
     try {
-      expect(() => uninstallFromHome({ env: t.env, purge: true, logout: true }, t.deps)).toThrow(/Ask your admin to remove the ArmorHermes lock first/);
+      expect(() => uninstallFromHome({ env: t.env, purge: true, logout: true }, t.deps)).toThrow(/Ask your admin to run the installer with --org-remove first/);
       expect(existsSync(h.paths.binDir)).toBe(true);
       expect(existsSync(path.join(h.paths.stateDir, "policy.json"))).toBe(true);
       expect(t.calls).toEqual([]);
@@ -111,3 +111,72 @@ describe("uninstallFromHome", () => {
     }
   });
 });
+
+describe("orgLocked reads plugins.enabled", () => {
+  const cases: [string, boolean][] = [
+    ["plugins:\n  enabled:\n  - armorhermes\n  disabled: []\n", true],
+    ["plugins:\n  enabled:\n    - armorhermes  # pinned by IT\n", true],
+    ["plugins:\n  enabled: [other, 'armorhermes']\n", true],
+    ['plugins:\n  enabled:\n    - "armorhermes"\n', true],
+    ["plugins:\n  enabled:\n    - other\n  disabled:\n    - armorhermes\n", false],
+    ["plugins:\n  disabled: [- armorhermes]\n", false],
+    ["plugins:\n  enabled:\n    - armorhermes-extra\n", false],
+    ["other:\n  enabled:\n    - armorhermes\n", false],
+    ["plugins:\n  entries:\n    x:\n      enabled:\n        - armorhermes\n", false],
+  ];
+  for (const [text, locked] of cases) {
+    test(`${locked ? "locked" : "not locked"}: ${JSON.stringify(text)}`, () => {
+      const dir = mkdtempSync(path.join(tmpdir(), "armorhermes-managed-"));
+      try {
+        writeFileSync(path.join(dir, "config.yaml"), text);
+        expect(orgLocked({ HERMES_MANAGED_DIR: dir })).toBe(locked);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+describe("uninstall order", () => {
+  test("a failed plugin removal changes nothing and names the manual command", () => {
+    const { home, paths, managed } = makeHome();
+    mkdirSync(path.join(home, ".hermes", "plugins", "armorhermes"), { recursive: true });
+    const h = harness(home, managed, { run: (cmd) => (cmd[2] === "remove" ? { code: 1, output: "locked file" } : { code: 0, output: "" }) });
+    try {
+      expect(() => uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps)).toThrow(/hermes plugins remove armorhermes.*Nothing was changed/s);
+      expect(existsSync(paths.binDir)).toBe(true);
+    } finally {
+      clean(home);
+    }
+  });
+
+  test("the plugin is removed before the service and the binaries", () => {
+    const { home, managed } = makeHome();
+    const h = harness(home, managed);
+    try {
+      uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps);
+      const remove = h.calls.findIndex((cmd) => cmd[2] === "remove");
+      const bootout = h.calls.findIndex((cmd) => cmd[1] === "bootout");
+      expect(remove).toBeGreaterThanOrEqual(0);
+      expect(remove).toBeLessThan(bootout);
+    } finally {
+      clean(home);
+    }
+  });
+
+  test("--purge also deletes the anonymous ping's claim files", () => {
+    const { home, managed } = makeHome();
+    const reach = path.join(home, ".armoriq", "reach", "v1", "armorhermes");
+    mkdirSync(path.join(reach, "production"), { recursive: true });
+    mkdirSync(path.join(home, ".armoriq", "reach", "v1", "armorclaude"), { recursive: true });
+    const h = harness(home, managed);
+    try {
+      uninstallFromHome({ env: h.env, purge: true, logout: false }, h.deps);
+      expect(existsSync(reach)).toBe(false);
+      expect(existsSync(path.join(home, ".armoriq", "reach", "v1", "armorclaude"))).toBe(true);
+    } finally {
+      clean(home);
+    }
+  });
+});
+
