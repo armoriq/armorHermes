@@ -17,9 +17,11 @@ import { createReachability } from "./daemon/reachability.ts";
 import { loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
+import { createTracePump } from "./evidence/trace-pump.ts";
 import { createUsagePump } from "./evidence/usage-pump.ts";
-import { createHermesAudit } from "./hermes/audit.ts";
+import { coreDecision, createHermesAudit } from "./hermes/audit.ts";
 import { createObserver, type EventSink } from "./hermes/observe.ts";
+import { toTraceEvents } from "./hermes/trace-events.ts";
 import { toStepUsage } from "./hermes/usage-events.ts";
 import { createHermesDecider } from "./hermes/decide.ts";
 import { createIntentHandlers } from "./hermes/intent.ts";
@@ -123,8 +125,9 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   };
   const telemetry = () => telemetryOn(loadSettings(settingsFile(policyFile)), binding());
   const usagePump = createUsagePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
+  const tracePump = createTracePump({ dataDir: paths.stateDir, uploads, log }, { telemetry });
   const conversationOfSession = (session: string) => sessions.conversationOf(session);
-  // Usage and turn latency are the first telemetry sink. Part 5 adds the trace sink beside it.
+  // Usage and turn latency are the first telemetry sink; spans are the second.
   const usageSink: EventSink = (event) => {
     const step = toStepUsage(event, conversationOfSession);
     if (step) usagePump.record(step);
@@ -135,7 +138,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     if (event.event === "pre_llm_call") usagePump.turnStarted(conversationOfSession(session), turn, Date.now());
     if (event.event === "post_llm_call") usagePump.turnEnded(conversationOfSession(session), turn, Date.now());
   };
-  const observer = createObserver({ audit, sinks: [usageSink], telemetry });
+  const traceSink: EventSink = (event) => {
+    for (const trace of toTraceEvents(event, conversationOfSession)) tracePump.record(trace);
+  };
+  const observer = createObserver({ audit, sinks: [usageSink, traceSink], telemetry });
 
   const failClosedRules = createFailClosed({ auth, reachability, bundleUnusable: bundleUnusable(bundle, () => auth.mode()) });
   let firstBundlePull: Promise<unknown> = Promise.resolve();
@@ -167,7 +173,24 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     userEmail: () => auth.uploadLogin()?.email || undefined,
     log,
     now: Date.now,
-    onDecision: (record) => audit.onDecision(record),
+    onDecision: (record) => {
+      audit.onDecision(record);
+      if (!telemetry()) return;
+      const session = record.ids.session_id || record.ids.conversation_id;
+      if (!session) return;
+      tracePump.record({
+        kind: "decision",
+        call: {
+          sessionId: conversationOfSession(session),
+          callId: record.ids.tool_call_id,
+          tool: record.tool,
+          args: record.args,
+          mcpServer: HERMES_VOCABULARY.mcpServerCandidates(record.tool)[0] || null,
+        },
+        decision: coreDecision(record.decision),
+        at: record.at,
+      });
+    },
     onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
     resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
   });
@@ -258,7 +281,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     command: async (body) => {
       try {
         const reply = await runCommand(body);
-        if (/^settings\b/i.test(String(body.text ?? "").trim())) usagePump.kick();
+        if (/^settings\b/i.test(String(body.text ?? "").trim())) {
+          usagePump.kick();
+          tracePump.kick();
+        }
         return reply;
       } catch (error) {
         log.error("command failed", { error: String(error) });
@@ -293,6 +319,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     syncOrg();
     auditPump.kick();
     usagePump.kick();
+    tracePump.kick();
   });
   const stopOrgMode = auth.orgMode.onChange(publish);
   const drain = () => void drainSpool(paths.spool, (event) => observer.onEvent(event), log).catch((error) => log.error("spool drain failed", { error: String(error) }));
@@ -302,6 +329,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   drain();
   auditPump.start();
   usagePump.start();
+  tracePump.start();
 
   let stopping: Promise<void> | null = null;
   return {
@@ -314,6 +342,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         await server.stop();
         await auditPump.stop();
         await usagePump.stop();
+        await tracePump.stop();
         policy.stop();
         bundle.stop();
         auth.stop();

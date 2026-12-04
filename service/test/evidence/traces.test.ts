@@ -1,0 +1,264 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { parsePolicyLease, type SpooledSpan, type SpooledSpanBatch } from "@armoriq/sdk";
+import { createTraceSpool, SPOOL_MAX_BYTES, SPOOL_MAX_AGE_MS } from "../../src/evidence/trace-spool.ts";
+import { createTracePump } from "../../src/evidence/trace-pump.ts";
+import { toTraceEvents } from "../../src/hermes/trace-events.ts";
+import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
+import { login, quietLog, stubBackend, tempDir, until, uploads } from "./support.ts";
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  for (const c of cleanups.splice(0)) c();
+});
+
+const conversationOf = (session: string) => `c:${session}`;
+const event = (name: string, data: Record<string, unknown> = {}) => ({ event: name, data: { session_id: "s1", turn_id: "t1", ...data } });
+
+describe("toTraceEvents", () => {
+  test("a turn opens and closes on the LLM hooks", () => {
+    expect(toTraceEvents(event("pre_llm_call"), conversationOf, () => 10)).toEqual([{ kind: "turn_start", sessionId: "c:s1", at: 10 }]);
+    expect(toTraceEvents(event("post_llm_call"), conversationOf, () => 20)).toEqual([{ kind: "turn_end", sessionId: "c:s1", at: 20 }]);
+  });
+
+  test("a tool call becomes one tool span with its duration", () => {
+    const [trace] = toTraceEvents(
+      event("post_tool_call", { tool_call_id: "call-1", tool_name: "terminal", args: { command: "ls" }, status: "ok", result: "files", duration_ms: 30 }),
+      conversationOf,
+      () => 100,
+    );
+    expect(trace).toEqual({
+      kind: "tool",
+      call: { sessionId: "c:s1", callId: "call-1", tool: "terminal", args: { command: "ls" }, mcpServer: null },
+      ok: true,
+      output: "files",
+      durationMs: 30,
+      at: 100,
+    });
+  });
+
+  test("a blocked call has no tool span; the decide handler owns its policy span", () => {
+    expect(toTraceEvents(event("post_tool_call", { tool_name: "terminal", status: "blocked" }), conversationOf)).toEqual([]);
+  });
+
+  test("a generation carries tokens and the Hermes request key", () => {
+    const [trace] = toTraceEvents(
+      event("post_api_request", {
+        api_request_id: "req-1",
+        model: "claude-sonnet-5",
+        ended_at: 1700000000,
+        usage: { input_tokens: 10, output_tokens: 2, cache_read_tokens: 1, cache_write_tokens: 0, reasoning_tokens: 0 },
+      }),
+      conversationOf,
+    );
+    expect(trace).toMatchObject({
+      kind: "model",
+      sessionId: "c:s1",
+      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 10, outputTokens: 2, cacheReadTokens: 1, at: 1700000000000 }],
+    });
+  });
+
+  test("api_request_error becomes an error generation", () => {
+    const [trace] = toTraceEvents(
+      event("api_request_error", { api_request_id: "req-1", model: "claude-sonnet-5", reason: "rate_limit", status_code: 429, ended_at: 1700000000 }),
+      conversationOf,
+    );
+    expect(trace).toEqual({ kind: "model_error", sessionId: "c:s1", model: "claude-sonnet-5", reason: "rate_limit", at: 1700000000000 });
+  });
+
+  test("subagent start and stop link the child to the parent", () => {
+    const [start] = toTraceEvents(
+      event("subagent_start", { parent_session_id: "parent", child_session_id: "child", child_subagent_id: "sa-1" }),
+      conversationOf,
+      () => 1,
+    );
+    expect(start).toEqual({ kind: "subagent", parentSessionId: "c:parent", childSessionId: "c:child", status: "started", durationMs: null, at: 1 });
+    const [stop] = toTraceEvents(
+      event("subagent_stop", { parent_session_id: "parent", child_session_id: "child", child_status: "completed", duration_ms: 130 }),
+      conversationOf,
+      () => 2,
+    );
+    expect(stop).toEqual({ kind: "subagent", parentSessionId: "c:parent", childSessionId: "c:child", status: "completed", durationMs: 130, at: 2 });
+  });
+
+  test("message text is never carried in a trace event", () => {
+    const traces = [
+      ...toTraceEvents(event("pre_llm_call", { user_message: "SECRET", conversation_history: ["SECRET"] }), conversationOf),
+      ...toTraceEvents(event("post_llm_call", { assistant_response: "SECRET" }), conversationOf),
+      ...toTraceEvents(event("post_tool_call", { tool_name: "terminal", status: "ok", user_message: "SECRET" }), conversationOf),
+    ];
+    expect(JSON.stringify(traces)).not.toContain("SECRET");
+  });
+});
+
+function spooled(dataDir: string): SpooledSpan[] {
+  const dir = path.join(dataDir, "traces", "spool");
+  let names: string[] = [];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json") && !n.startsWith("."));
+  } catch {}
+  return names.flatMap((n) => (JSON.parse(readFileSync(path.join(dir, n), "utf8")) as SpooledSpanBatch).spans);
+}
+
+const lease = () => parsePolicyLease({ captureMode: "metadata", revision: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+describe("trace spool caps", () => {
+  test("the size cap drops the oldest batches", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "a".repeat(64);
+    const chunk = "x".repeat(3 * 1024 * 1024);
+    for (let i = 0; i < 3; i++) await spool.sink.write({ version: 1, binding, spans: [{ chunk } as unknown as SpooledSpan], seal: "" });
+    const dir = path.join(tmp.dir, "traces", "spool");
+    const total = readdirSync(dir).reduce((n, name) => n + readFileSync(path.join(dir, name)).length, 0);
+    expect(total).toBeLessThanOrEqual(SPOOL_MAX_BYTES);
+    expect(await spool.pending(binding)).toBeLessThan(3);
+  });
+
+  test("a batch older than seven days is dropped", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "b".repeat(64);
+    const dir = path.join(tmp.dir, "traces", "spool");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const old = path.join(dir, `${binding}-${Date.now() - SPOOL_MAX_AGE_MS - 60_000}-${randomUUID()}.json`);
+    const text = JSON.stringify({ version: 1, binding, spans: [], seal: "" });
+    writeFileSync(old, text);
+    const stamp = new Date(Date.now() - SPOOL_MAX_AGE_MS - 60_000);
+    utimesSync(old, stamp, stamp);
+    await spool.sink.write({ version: 1, binding, spans: [], seal: "" });
+    expect(existsSync(old)).toBe(false);
+  });
+});
+
+describe("trace pump", () => {
+  test("one turn spools one root with policy, tool and model spans", async () => {
+    const tmp = tempDir();
+    // Refuses every export, so spans stay in the spool where the test reads them.
+    const backend = stubBackend({ "POST /v1/traces": () => ({ status: 503, body: {} }) });
+    cleanups.push(tmp.cleanup, backend.stop);
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login(backend.url)), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => true, runtimeOptions: { leaseFetcher: async () => lease() } },
+    );
+    pump.start();
+    const t0 = Date.now();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: t0 });
+    pump.record({
+      kind: "decision",
+      call: { sessionId: "conv-1", callId: "call-1", tool: "terminal", args: { command: "curl x" }, mcpServer: null },
+      decision: { kind: "deny", code: "intent_drift", reason: "not in plan", ruleId: null },
+      at: t0 + 5,
+    });
+    pump.record({
+      kind: "tool",
+      call: { sessionId: "conv-1", callId: "call-2", tool: "read_file", args: { path: "/tmp/a" }, mcpServer: null },
+      ok: true,
+      output: "ok",
+      durationMs: 420,
+      at: t0 + 430,
+    });
+    pump.record({
+      kind: "model",
+      sessionId: "conv-1",
+      calls: [{ key: "req-1", model: "claude-sonnet-5", inputTokens: 1200, outputTokens: 80, cacheReadTokens: 400, cacheWriteTokens: 0, at: t0 + 600 }],
+    });
+    pump.record({ kind: "turn_end", sessionId: "conv-1", at: t0 + 700 });
+    pump.kick();
+    await until(() => spooled(tmp.dir).some((s) => s.name === "armoriq.agent.run"), 8_000);
+    await pump.stop();
+
+    const spans = spooled(tmp.dir);
+    const root = spans.find((s) => s.name === "armoriq.agent.run");
+    expect(root?.attributes["armoriq.agent_id"]).toBe("hermes");
+    expect(new Set(spans.map((s) => s.traceId)).size).toBe(1);
+    const policy = spans.filter((s) => s.attributes["armoriq.policy.decision"] !== undefined);
+    expect(policy.map((s) => s.attributes["armoriq.policy.decision"])).toEqual(["deny"]);
+    const tool = spans.find((s) => s.name === "armoriq.tool");
+    expect(tool?.attributes["armoriq.duration_ms"]).toBe(420);
+    const chat = spans.find((s) => s.name === "gen_ai.chat");
+    expect(chat?.attributes["gen_ai.usage.input_tokens"]).toBe(1200);
+    expect(JSON.stringify(spans)).not.toContain("curl x");
+  });
+
+  test("a subagent gets a delegation link on the parent turn", async () => {
+    const tmp = tempDir();
+    const backend = stubBackend({ "POST /v1/traces": () => ({ status: 503, body: {} }) });
+    cleanups.push(tmp.cleanup, backend.stop);
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login(backend.url)), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => true, runtimeOptions: { leaseFetcher: async () => lease() } },
+    );
+    pump.start();
+    const t0 = Date.now();
+    pump.record({ kind: "turn_start", sessionId: "parent", at: t0 });
+    pump.record({ kind: "subagent", parentSessionId: "parent", childSessionId: "child-1", status: "started", durationMs: null, at: t0 + 1 });
+    pump.record({ kind: "subagent", parentSessionId: "parent", childSessionId: "child-1", status: "completed", durationMs: 130, at: t0 + 131 });
+    pump.record({ kind: "turn_end", sessionId: "parent", at: t0 + 140 });
+    pump.kick();
+    await until(() => spooled(tmp.dir).some((s) => s.attributes["armoriq.delegation.id"] === "child-1"), 8_000);
+    await pump.stop();
+    const spans = spooled(tmp.dir);
+    const delegation = spans.filter((s) => s.attributes["armoriq.delegation.id"] === "child-1");
+    expect(delegation.length).toBeGreaterThan(0);
+    const root = spans.find((s) => s.name === "armoriq.agent.run");
+    for (const s of delegation) expect(s.traceId).toBe(root?.traceId ?? "");
+  });
+
+  test("telemetry off writes no file under traces/", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => false },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.record({ kind: "turn_end", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await Bun.sleep(100);
+    await pump.stop();
+    expect(existsSync(path.join(tmp.dir, "traces"))).toBe(false);
+  });
+
+  test("a sanitizer that throws leaves empty arguments", async () => {
+    const tmp = tempDir();
+    const backend = stubBackend({ "POST /v1/traces": () => ({ status: 503, body: {} }) });
+    cleanups.push(tmp.cleanup, backend.stop);
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login(backend.url)), log: quietLog },
+      {
+        intervalMs: 60_000,
+        telemetry: () => true,
+        runtimeOptions: { leaseFetcher: async () => lease() },
+        sanitize: () => {
+          throw new Error("boom");
+        },
+      },
+    );
+    pump.start();
+    const t0 = Date.now();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: t0 });
+    pump.record({
+      kind: "decision",
+      call: { sessionId: "conv-1", callId: "c1", tool: "terminal", args: { command: "SECRET-ARG" }, mcpServer: null },
+      decision: { kind: "allow", stepIndex: 0, paramMismatch: false },
+      at: t0 + 1,
+    });
+    pump.record({ kind: "turn_end", sessionId: "conv-1", at: t0 + 2 });
+    pump.kick();
+    await until(() => spooled(tmp.dir).some((s) => s.name === "armoriq.agent.run"), 8_000);
+    await pump.stop();
+    expect(JSON.stringify(spooled(tmp.dir))).not.toContain("SECRET-ARG");
+  }, 20_000);
+});
+
+describe("mcp server names", () => {
+  test("a Hermes MCP tool maps to its server", () => {
+    expect(HERMES_VOCABULARY.mcpServerCandidates("mcp__github__list_issues")).toContain("github");
+  });
+});

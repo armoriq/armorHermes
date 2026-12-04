@@ -76,6 +76,9 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/backend-audit.ts` | `src/evidence/backend-audit.ts` | 66cc2c3dd1434e6203b7efbd43ae7973d549192f |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/backend-usage.ts` | `src/evidence/backend-usage.ts` (no titles, runs or `reportRun`; symlink-safe reads; `sessions` always empty) | 37cd1b1081d779da233120e4a6695fa5099f58d2 |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/usage-io.test.ts` | `test/evidence/backend-usage.test.ts` (store cases from armorOpenCode's version; title/source cases left out) | 0425eb1ba2e185b55ab0beb9a44bc3701624cf3c |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/io/trace-spool.ts` | `src/evidence/trace-spool.ts` | 7a512c41802977b4b8ab217f63f06bedcb9252a9 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/traces.ts` | `src/evidence/trace-pump.ts` (telemetry gate; Hermes agent id; no model canonicalisation; subagent delegation span, error generation) | 4cac1b62f6e24fbe6458c0fd17818061d3521d07 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/test/traces.test.ts` | `test/evidence/traces.test.ts` (Hermes events and spool caps added) | f488b5f05f4b1524f8f2dfe37db19c826c8ea372 |
 | armoriq/armorAntigravity | dev | 24d00f6 | `packages/evidence/src/io/http.ts` | `src/evidence/http.ts` | 2381731bb0dfb2ba75b421ec339c8bf54103c5f5 |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/usage.ts` | `src/evidence/usage-pump.ts` (no runs or titles; telemetry gate; turn latency folded in from `pumps/latency.ts`) | c3ac0b4227f4d62310b426840cc7f7a5d9cff96b |
 | armoriq/armorAntigravity | dev | 8339ec3 | `packages/evidence/src/pumps/latency.ts` | `src/evidence/usage-pump.ts` (samples kept in memory per login, not on disk) | 8d5552b713c0eee75582c3c4291da89d9fac75a1 |
@@ -104,6 +107,7 @@ The phase 2 and phase 3 reviews changed these copied files on purpose. When pull
 
 | Local file | Fix |
 |---|---|
+| `src/evidence/trace-pump.ts` | phase 4: `record` and each pass check consent; `/v1/traces` is never called while telemetry is off; a Hermes model id is sent as-is (no display-name map); `model_error` ends its span with `error`; a subagent is a `delegation.*` operation on the parent turn |
 | `src/evidence/usage-pump.ts` | phase 4: `record`/`backfill` drop unless consent is live for the current login; each pass also checks consent, so turning it off leaves queued batches untouched; turn latency is in memory per login (no disk `TurnTimingStore`) |
 | `src/evidence/backend-usage.ts` | phase 4: every JSON read refuses a symlink or a file not owned by this user, and every write is `0600` in a `0700` directory; `sessions` is always `[]` |
 | `src/evidence/context.ts` | phase 4: `PRODUCT` added; titles and the Antigravity agent id are not |
