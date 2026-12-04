@@ -1,6 +1,7 @@
 import { AlreadyRunning } from "./daemon/server.ts";
+import { RESTART_EXIT_CODE } from "./daemon/update.ts";
 import { realRun, runCli } from "./cli/main.ts";
-import { startService } from "./service.ts";
+import { startService, type RunningService } from "./service.ts";
 
 const args = process.argv.slice(2);
 if (args.length > 0) {
@@ -16,12 +17,21 @@ if (args.length > 0) {
   );
 }
 
+let service: RunningService | undefined;
+// The updater has already put the new bundle in bin/. Exiting 75 makes launchd (KeepAlive) and
+// systemd (Restart=on-failure) start it; a zero exit would leave nothing running.
+const restart = (version: string) => {
+  process.stderr.write(`armorhermes-service: updated to ${version}; restarting\n`);
+  const stop = service?.stop() ?? Promise.resolve();
+  void stop.finally(() => process.exit(RESTART_EXIT_CODE));
+};
+
 try {
   process.on("unhandledRejection", (reason) => process.stderr.write(`armorhermes-service: unhandled rejection: ${String(reason)}\n`));
-  const service = await startService({ env: process.env });
+  service = await startService({ env: process.env, onRestart: restart });
   const stop = () =>
     void service
-      .stop()
+      ?.stop()
       .catch((error) => process.stderr.write(`armorhermes-service: stop failed: ${String(error)}\n`))
       .finally(() => process.exit(0));
   process.once("SIGTERM", stop);

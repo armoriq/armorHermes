@@ -16,6 +16,7 @@ import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { createConsent, loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
+import { createUpdater, realExec, takeUpdateNotice } from "./daemon/update.ts";
 import { deleteTelemetryFiles } from "./hermes/settings-commands.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
@@ -63,6 +64,10 @@ export interface ServiceOptions {
   readonly pingFirstMs?: number;
   readonly pingRetryMs?: number;
   readonly consentEveryMs?: number;
+  // Called once the updater has swapped its bundle into place; the caller stops and exits 75.
+  readonly onRestart?: (version: string) => void;
+  // Test seam for the updater's `hermes plugins install` step.
+  readonly exec?: typeof realExec;
 }
 
 export interface RunningService {
@@ -84,6 +89,18 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const home = env.HOME || homedir();
   const log = options.log ?? fileLog(path.join(paths.stateDir, "logs", "service.log"), false);
   const config = readConfig(path.join(paths.stateDir, "config.json"), log);
+  const updater = createUpdater({
+    channel: config.channel,
+    dataDir: paths.stateDir,
+    binDir: paths.binDir,
+    current: pkg.version,
+    fetch: options.fetch ?? ((input, init) => fetch(input, init)),
+    exec: options.exec ?? realExec,
+    now: Date.now,
+    env,
+    log,
+    ...(options.onRestart ? { onRestart: options.onRestart } : {}),
+  });
   const auth = createAuth(log, { env, config, dataDir: paths.stateDir });
   const access = (): BackendAccess | null => {
     const login = auth.uploadLogin();
@@ -337,7 +354,9 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       org = { locked: stated.locked === true, telemetry, since: telemetry && !org.telemetry ? new Date().toISOString() : org.since };
       // An organisation that turns telemetry off later runs the same withdrawal as the user.
       if (was && !consent.current()) await withdraw();
-      const text = bannerText(view(conversationOf(body)));
+      // An applied update shows once, on the first banner after the restart.
+      const notice = takeUpdateNotice(paths.stateDir);
+      const text = [bannerText(view(conversationOf(body))), ...(notice === null ? [] : [notice])].join("\n");
       const who = binding();
       return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who, orgOn())
         ? { text, backfill: true, backfillToken: backfillTokenFor(who) }
@@ -413,6 +432,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   syncOrg();
   drain();
   auditPump.start();
+  updater.start();
   usagePump.start();
   tracePump.start();
   // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
@@ -449,6 +469,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         unsubscribe();
         stopOrgMode();
         await server.stop();
+        await updater.stop();
         await auditPump.stop();
         await usagePump.stop();
         await tracePump.stop();

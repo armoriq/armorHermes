@@ -48,6 +48,14 @@ On the first banner of a session the plugin reads `config.yaml` from `HERMES_MAN
 
 The service keeps the last value in memory. `telemetry: true` counts as consent for any signed-in login (the status shows `Telemetry: on (org)`); signed out it stays off. `/armor settings telemetry off` is refused while org telemetry is on, because the organisation's opt-in is not the user's to withdraw. A later banner with `telemetry: false` runs the same withdrawal as the user turning it off: queued traces and usage are deleted and nothing captured before the change is sent. `locked` drives the `Org lock:` status line; enforcement itself is Hermes' managed scope, not the service.
 
+## Self-update
+
+Every six hours the service (not the plugin) asks `https://api.github.com/repos/armoriq/armorHermes/releases` for the channel's release: `latest` on stable, `dev-latest` on dev. It reads the archive and `SHA256SUMS` assets, verifies the SHA-256, unpacks `release.json`, and for dev compares the build against `~/.armoriq/armorhermes/bin/release.json` (the version alone does not change between dev pushes). A newer stable version, or a different dev build, is copied into `bin/` (bundle and metadata first, wrapper last). The service then exits `75`; launchd (`KeepAlive`) and systemd (`Restart=on-failure`) start the new bundle.
+
+`ARMORHERMES_NO_AUTO_UPDATE=1` stops every check. `~/.hermes/plugins/.install-metadata.json` decides the plugin half: a record with `source: https://github.com/armoriq/armorHermes#armorhermes` and no `catalog` block is an installer install, so the service runs `hermes plugins install armoriq/armorHermes/armorhermes --enable --force --ref <pluginSha>`; if that fails it keeps the new service and retries on the next check. A `catalog` block (or legacy `catalog_name`) is left alone, and any other or missing record is treated the same way. The next banner carries one extra line, once: `ArmorHermes updated to X; it applies from this session.` for an installer install, or `ArmorHermes service updated to X. The plugin updates with the catalog.` for a catalog install.
+
+An update never changes the protocol: the service still answers v1 and every request kind above, so a plugin loaded in a running session keeps working until the next session. A call made while the service is between processes fails closed, as it does today.
+
 ## `decide`
 
 `capability` is one of `shell`, `write`, `read`, `web`, `mcp`, `other`.
