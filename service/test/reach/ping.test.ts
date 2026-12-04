@@ -83,12 +83,25 @@ describe("anonymous daily ping", () => {
     s.cleanup();
   });
 
-  test("a fetch failure is silent", async () => {
+  test("a failed send does not burn the day", async () => {
     const s = setup();
-    const deps = { ...s.deps, fetch: async () => { throw new Error("offline"); } };
-    await runPing(s.options, deps);
+    const failing = { ...s.deps, fetch: async () => { throw new Error("offline"); } };
+    await runPing(s.options, failing);
     expect(s.calls).toEqual([]);
+    await runPing(s.options, s.deps);
+    expect(s.calls).toHaveLength(1);
     s.cleanup();
+  });
+
+  test("the home comes from the service env when given", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ah-ping-home-"));
+    const calls: Array<{ url: string }> = [];
+    await runPing(
+      { backend: PROD, pluginVersion: "0.1.0", telemetry: () => true, signedIn: () => false },
+      { env: { HOME: home }, now: () => Date.parse("2026-12-04T10:00:00Z"), fetch: async (url: string) => (calls.push({ url }), new Response("", { status: 200 })) },
+    );
+    expect(existsSync(join(home, ".armoriq", "install-id"))).toBe(true);
+    rmSync(home, { recursive: true, force: true });
   });
 
   test("an unknown backend sends nothing", async () => {

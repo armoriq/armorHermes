@@ -11,6 +11,7 @@ import {
   type UsageSnapshot,
 } from "../core/usage.ts";
 import { withLock } from "../core/shared-lock.ts";
+import { ensurePrivateDir } from "../daemon/state.ts";
 import { PRODUCT, type Uploads } from "./context.ts";
 import { isRecord } from "./http.ts";
 
@@ -116,7 +117,8 @@ async function readJson(file: string): Promise<unknown> {
 }
 
 export async function writeJson(file: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  // Refuses a symlinked or foreign directory, and tightens a wider one, unlike a plain mkdir.
+  ensurePrivateDir(path.dirname(file));
   const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   await writeFile(tmp, JSON.stringify(value), { mode: 0o600, flag: "wx" });
   await chmod(tmp, 0o600);
@@ -331,8 +333,12 @@ function isSnapshot(v: unknown): v is UsageSnapshot {
   return isRecord(v) && typeof v.sessionId === "string" && typeof v.usageDate === "string" && typeof v.usageHour === "number" && Array.isArray(v.entries);
 }
 
+function isCallRecord(v: unknown): boolean {
+  return isRecord(v) && typeof v.key === "string" && typeof v.occurredAt === "string" && Number.isFinite(Date.parse(v.occurredAt));
+}
+
 function isCallSession(v: unknown): v is UsageCallSession {
-  return isRecord(v) && typeof v.sessionId === "string" && Array.isArray(v.records) && v.records.every((r) => isRecord(r) && typeof r.key === "string");
+  return isRecord(v) && typeof v.sessionId === "string" && Array.isArray(v.records) && v.records.every(isCallRecord);
 }
 
 export const settle = (file: string) => unlink(file).catch(() => {});

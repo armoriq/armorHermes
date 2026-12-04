@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parsePolicyLease, type SpooledSpan, type SpooledSpanBatch } from "@armoriq/sdk";
 import { createTraceSpool, SPOOL_MAX_BYTES, SPOOL_MAX_AGE_MS } from "../../src/evidence/trace-spool.ts";
@@ -260,5 +260,128 @@ describe("trace pump", () => {
 describe("mcp server names", () => {
   test("a Hermes MCP tool maps to its server", () => {
     expect(HERMES_VOCABULARY.mcpServerCandidates("mcp__github__list_issues")).toContain("github");
+  });
+});
+
+describe("consent and runtime hygiene", () => {
+  test("a turn closing after consent is withdrawn writes nothing", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let telemetry = true;
+    let writes = 0;
+    let opens = 0;
+    let closes = 0;
+    const spool = {
+      sink: { write: async () => void writes++ },
+      ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }),
+      pending: async () => 0,
+    };
+    let sink: { write(batch: unknown): Promise<void> } | null = null;
+    const sdk = {
+      VERSION: "0.8.24",
+      ArmorIQTelemetryRuntime: class {
+        constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
+          sink = options.spanSink;
+        }
+        close() {
+          return Promise.resolve();
+        }
+      },
+      OtelSession: class {
+        constructor() {
+          opens += 1;
+        }
+        refreshPolicy() {
+          return Promise.resolve();
+        }
+        beginRoot() {
+          return Promise.resolve({});
+        }
+        close() {
+          closes += 1;
+          return sink ? sink.write({ version: 1, binding: "b".repeat(64), spans: [], seal: "" }) : Promise.resolve();
+        }
+      },
+    };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => telemetry, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.kick();
+    await until(() => opens > 0, 3_000);
+    telemetry = false;
+    await pump.stop();
+    expect(closes).toBe(opens);
+    expect(writes).toBe(0);
+  });
+
+  test("a turn that cannot start closes its session instead of leaking a runtime", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    let opens = 0;
+    let closes = 0;
+    const spool = {
+      sink: { write: async () => undefined },
+      ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }),
+      pending: async () => 0,
+    };
+    const sdk = {
+      VERSION: "0.8.24",
+      ArmorIQTelemetryRuntime: class {
+        close() {
+          return Promise.resolve();
+        }
+      },
+      OtelSession: class {
+        constructor() {
+          opens += 1;
+        }
+        refreshPolicy() {
+          return Promise.reject(new Error("lease unavailable"));
+        }
+        beginRoot() {
+          return Promise.resolve({});
+        }
+        close() {
+          closes += 1;
+          return Promise.resolve();
+        }
+      },
+    };
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login("http://127.0.0.1:9")), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => true, spool: spool as never, loadSdk: async () => sdk as never },
+    );
+    pump.start();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: Date.now() });
+    pump.record({ kind: "tool", call: { sessionId: "conv-1", callId: "c1", tool: "terminal", args: {}, mcpServer: null }, ok: true, output: "", durationMs: 1, at: Date.now() });
+    pump.kick();
+    await until(() => opens >= 2, 3_000);
+    await pump.stop();
+    expect(opens).toBe(closes);
+  });
+});
+
+describe("trace spool safety", () => {
+  test("a symlinked spool file is never read or shipped", async () => {
+    const tmp = tempDir();
+    cleanups.push(tmp.cleanup);
+    const spool = createTraceSpool(tmp.dir, quietLog);
+    const binding = "c".repeat(64);
+    await spool.sink.write({ version: 1, binding, spans: [], seal: "real" });
+    const dir = path.join(tmp.dir, "traces", "spool");
+    const outside = path.join(tmp.dir, "outside.json");
+    writeFileSync(outside, JSON.stringify({ version: 1, binding, spans: [], seal: "evil" }));
+    const link = path.join(dir, `${binding}-${Date.now() + 1}-${randomUUID()}.json`);
+    symlinkSync(outside, link);
+    const shipped: unknown[] = [];
+    const exporter = { spoolBinding: binding, exportSpooled: async (batches: readonly unknown[]) => (shipped.push(...batches), batches.map(() => ({ status: "acknowledged" as const }))) };
+    await spool.ship(exporter);
+    expect(shipped).toHaveLength(1);
+    expect(JSON.stringify(shipped)).not.toContain("evil");
+    expect(existsSync(link)).toBe(true);
+    expect(existsSync(outside)).toBe(true);
   });
 });

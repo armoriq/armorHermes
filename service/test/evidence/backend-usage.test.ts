@@ -231,3 +231,24 @@ describe("usage client", () => {
     expect(reported).toEqual([]);
   });
 });
+
+describe("a malformed queued record", () => {
+  test("a record with an unusable time is dropped instead of stalling the queue", async () => {
+    const dir = scratch();
+    await enqueueBatches(dir, [
+      {
+        ...batch("b1"),
+        calls: [
+          {
+            sessionId: "ses_1",
+            armored: true,
+            records: [{ key: "k1", model: "m", inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningOutputTokens: 0, occurredAt: "not-a-date" }],
+          },
+        ],
+      },
+    ]);
+    const [queued] = await queuedBatches(dir);
+    expect(queued!.batch.calls).toEqual([]);
+    expect(queued!.batch.snapshots).toHaveLength(1);
+  });
+});

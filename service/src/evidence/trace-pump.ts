@@ -1,4 +1,4 @@
-import type { ArmorIQTelemetryRuntime, OtelSession, PolicyResult, TelemetryRuntimeOptions } from "@armoriq/sdk";
+import type { ArmorIQTelemetryRuntime, OtelSession, PolicyResult, SpanSink, TelemetryRuntimeOptions } from "@armoriq/sdk";
 import { createHash } from "node:crypto";
 import { redactText, sanitizeParams } from "../core/sanitize.ts";
 import type { Decision, Login, TokenUsageEntry } from "../core/types.ts";
@@ -34,6 +34,8 @@ export type TracePumpOptions = {
   telemetry?: () => boolean;
   // Test seam: a sanitizer that throws must withhold arguments, never export them raw.
   sanitize?: (value: unknown) => Record<string, unknown>;
+  // Test seam for the SDK runtime.
+  loadSdk?: () => Promise<unknown>;
 };
 
 const INTERVAL_MS = 5_000;
@@ -119,7 +121,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   }
 
   async function loadSdk(): Promise<Sdk> {
-    sdk ??= await import("@armoriq/sdk");
+    sdk ??= (await (options.loadSdk ?? (() => import("@armoriq/sdk")))()) as Sdk;
     return sdk;
   }
 
@@ -134,6 +136,12 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       read: async () => stored,
       write: async (record: unknown) => void (stored = record),
     };
+    // The sink is the last gate: a turn that closes after consent is withdrawn writes nothing.
+    const guardedSink: SpanSink = {
+      write: async (batch) => {
+        if (telemetry()) await spool.sink.write(batch);
+      },
+    };
     const make = () =>
       new s.ArmorIQTelemetryRuntime({
         backendEndpoint: login.backend,
@@ -141,7 +149,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
         client: uploads.client,
         sdkVersion: typeof s.VERSION === "string" ? s.VERSION : "unknown",
         options: { serviceName: PRODUCT },
-        spanSink: spool.sink,
+        spanSink: guardedSink,
         leaseStore,
         onReloginRequired: (event) => uploads.report(event.status, { error: "relogin_required" }),
         ...options.runtimeOptions,
@@ -169,8 +177,14 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   async function openTurn(sh: Shipper, login: Login, sessionId: string, at: number): Promise<Turn> {
     const s = await loadSdk();
     const session = new s.OtelSession(sh.turnRuntime(), { sessionId, agentId: AGENT_ID, userId: login.userId || null, root: { startTime: new Date(at) } });
-    await session.refreshPolicy();
-    await session.beginRoot({});
+    try {
+      await session.refreshPolicy();
+      await session.beginRoot({});
+    } catch (error) {
+      // A turn that never opened must not leak the runtime it was given.
+      await session.close({ status: "error" }).catch(() => undefined);
+      throw error;
+    }
     const turn = { session, lastAt: at };
     turns.set(sessionId, turn);
     return turn;
@@ -232,7 +246,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       case "model_error": {
         const turn = await turnFor(sh, login, e.sessionId, e.at);
         const handle = await turn.session.beginModel(e.model);
-        await turn.session.endModel(handle, {}, { type: "api_request_error", reason: e.reason }, "error");
+        await turn.session.endModel(handle, {}, { type: "api_request_error", reason: safeText(e.reason) }, "error");
         return;
       }
       case "subagent": {

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { claimDay, ensureInstallId, environmentFor, pingEnabled, type Env } from "./state.ts";
+import { claimDay, ensureInstallId, environmentFor, pingEnabled, releaseDay, type Env } from "./state.ts";
 
 export const DEFAULT_BACKEND = "https://api.armoriq.ai";
 
@@ -25,7 +25,7 @@ export interface ReachDependencies {
 export function reachContext(options: ReachOptions, deps: ReachDependencies) {
   const env = deps.env ?? process.env;
   const backend = env.ARMORIQ_BACKEND_URL?.trim() ? env.ARMORIQ_BACKEND_URL : options.backend || DEFAULT_BACKEND;
-  return { env, home: deps.home ?? homedir(), backend, environment: environmentFor(backend) };
+  return { env, home: deps.home ?? (env.HOME?.trim() || homedir()), backend, environment: environmentFor(backend) };
 }
 
 export function validVersion(value: unknown): string | null {
@@ -35,6 +35,8 @@ export function validVersion(value: unknown): string | null {
 // Called only from an unreferenced timer. Nothing here is awaited by a host hook.
 export async function runPing(options: ReachOptions, deps: ReachDependencies = {}): Promise<void> {
   let active = true;
+  let claimed: { home: string; environment: "production" | "staging"; day: string } | null = null;
+  let acknowledged = false;
   const abort = new AbortController();
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -44,6 +46,7 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
     const installId = await ensureInstallId(ctx.home);
     if (!installId || !active) return;
     if (!(await claimDay({ home: ctx.home, environment: ctx.environment, day })) || !active) return;
+    claimed = { home: ctx.home, environment: ctx.environment, day };
     const signedIn = options.signedIn?.() === true;
     const platform = deps.platform ?? process.platform;
     const body = {
@@ -73,12 +76,15 @@ export async function runPing(options: ReachOptions, deps: ReachDependencies = {
         signal: abort.signal,
       }),
       expired,
-    ]);
+    ]).then((response) => {
+      acknowledged = response.status >= 200 && response.status < 300;
+    });
   } catch {
     // Best effort, including fetch, credentials, settings and state failures.
   } finally {
     active = false;
     if (requestTimer) (deps.clearTimeout ?? clearTimeout)(requestTimer);
     abort.abort();
+    if (claimed && !acknowledged) await releaseDay(claimed);
   }
 }

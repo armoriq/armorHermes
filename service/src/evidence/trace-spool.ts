@@ -1,8 +1,9 @@
 import type { SpanSink, SpooledExportResult, SpooledSpanBatch } from "@armoriq/sdk";
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Log } from "../core/types.ts";
+import { ensurePrivateDir } from "../daemon/state.ts";
 
 export const SPOOL_MAX_BYTES = 8 * 1024 * 1024;
 export const SPOOL_MAX_AGE_MS = 7 * 24 * 3600_000;
@@ -39,8 +40,11 @@ export function createTraceSpool(dataDir: string, log: Log): TraceSpool {
     for (const name of names) {
       const m = NAME.exec(name);
       if (!m) continue;
-      const info = await stat(path.join(dir, name)).catch(() => null);
-      if (info) out.push({ name, binding: m[1] ?? "", at: Number(m[2]), bytes: info.size });
+      const info = await lstat(path.join(dir, name)).catch(() => null);
+      // A symlink is never read or shipped, even with a valid name.
+      if (!info?.isFile()) continue;
+      if (process.getuid !== undefined && info.uid !== process.getuid()) continue;
+      out.push({ name, binding: m[1] ?? "", at: Number(m[2]), bytes: info.size });
     }
     return out.sort((a, b) => a.at - b.at);
   }
@@ -64,7 +68,7 @@ export function createTraceSpool(dataDir: string, log: Log): TraceSpool {
 
   const sink: SpanSink = {
     async write(batch: SpooledSpanBatch) {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
+      ensurePrivateDir(dir);
       const now = Date.now();
       const name = `${batch.binding}-${now}-${randomUUID()}.json`;
       const tmp = path.join(dir, `.${name}.tmp`);

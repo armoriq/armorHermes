@@ -80,13 +80,20 @@ export async function ensureInstallId(home: string): Promise<string | null> {
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "EEXIST" ? await readInstallId(file) : null;
     }
-    return (await handle.write(`${id}\n`)).bytesWritten === 37 ? id : null;
+    const written = (await handle.write(`${id}\n`)).bytesWritten;
+    if (written === 37) return id;
+    await unlink(file).catch(() => {});
+    return null;
   } catch {
     return null;
   } finally {
     await handle?.close().catch(() => {});
     if (temp) await unlink(temp).catch(() => {});
   }
+}
+
+export async function releaseDay({ home, environment, day }: { home: string; environment: Environment; day: string }): Promise<void> {
+  await unlink(path.join(countsDir(home, environment), `ping-${day}`)).catch(() => {});
 }
 
 export function dayTime(day: string): number {
