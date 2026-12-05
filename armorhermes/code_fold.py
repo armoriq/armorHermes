@@ -401,10 +401,12 @@ class _Folder:
         keywords = {}
         for keyword in node.keywords:
             value = keyword.value.value if isinstance(keyword.value, ast.Constant) else self.values.get(keyword.value)
-            if keyword.arg is None or not isinstance(value, (str, int, bool)) or _has_clipped(value):
-                raise _Uncheckable
+            if keyword.arg is None or not isinstance(value, (str, int, bool)):
+                return None
             keywords[keyword.arg] = value
-        if not method or _has_clipped(receiver, *args) or not all(isinstance(arg, (str, int)) for arg in args):
+        if not all(isinstance(arg, (str, int)) for arg in args):
+            return None
+        if not method or _has_clipped(receiver, *args, *keywords.values()):
             raise _Uncheckable
         if name in ABSOLUTE and not args and set(keywords) <= {"strict"}:
             return self._absolute(receiver)

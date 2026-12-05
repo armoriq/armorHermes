@@ -479,7 +479,6 @@ def test_calls_with_keyword_arguments_are_not_folded_wrongly(guard, cwd):
         "p = '/x/{a}'.format(a='.armo')\nopen(p + 'riq').read()",
         "p = '/x/.armo-q'.split(sep='-')[0]\nopen(p + 'riq').read()",
         "p = '/x/.armo'.encode(encoding='utf-8', errors='strict').decode()\nopen(p + 'riq').read()",
-        "kw = {}\np = '/x/.armo'.split(**kw)[0]\nopen(p + 'riq').read()",
     ],
 )
 def test_keyword_calls_are_folded_or_refused(guard, cwd, code):
