@@ -10,7 +10,7 @@ code ever runs as root:
     python org_lock.py unlock --current /etc/hermes/config.yaml [--record lock.json] --out new.yaml
     python org_lock.py check (--managed-dir /etc/hermes | --file new.yaml)
 
-The lock pins both plugin lists (F5 in spike/FINDINGS.md): the enabled list gains armorhermes and the
+The lock pins both plugin lists: the enabled list gains armorhermes and the
 disabled list keeps the admin's entries without armorhermes. Hermes replaces a list wholesale, so a
 pinned list is all the user gets. It also sets approvals.mode: manual and model.openai_runtime: auto
 (Hermes' own runtime, not the Codex app-server, whose tool calls the plugin never sees). Org

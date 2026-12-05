@@ -289,7 +289,6 @@ hermes plugins validate ./armorhermes
 | `armorhermes/agent_tools.py`, `commands.py`, `notices.py`, `observe.py` | Model tools, `/armor`, banner and directive, events |
 | `service/` | The local ArmorHermes service; `service/UPSTREAM.md` lists code copied from other ArmorIQ plugins |
 | `tests/` | Unit tests; `tests/integration/` drives real Hermes |
-| `spike/` | Phase 0 recorder and real Hermes hook payloads |
 
 Pull requests target `dev`, stay under 1,000 changed lines, and need signed commits and one approval.
 
@@ -311,7 +310,6 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): plugin ↔ service protocol
 - [docs/GUARD.md](docs/GUARD.md): self-protection rules, intended blocks and limits
 - [docs/HERMES_PLUGIN_GUIDE.md](docs/HERMES_PLUGIN_GUIDE.md): how Hermes plugins are built, tested and listed
-- [spike/FINDINGS.md](spike/FINDINGS.md): what real Hermes runs showed in phase 0
 
 ## License
 
