@@ -353,6 +353,8 @@ apply_org_lock() {
 main_org_remove() {
   local bin py args output
   check_prerequisites
+  # org_lock.py renders what root writes to the managed config, so it comes from the signed release,
+  # never from ~/.armoriq, which any process running as this user can change.
   bin="$(fetch_release)"
   py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
   section "Removing the organisation lock" >&2
@@ -376,12 +378,24 @@ main_org_remove() {
   ok "the ArmorHermes lock is removed from $(managed_dir)/config.yaml; users can now uninstall it" >&2
 }
 
+# Without the installed service, uninstall downloads one only when something is left for it to remove.
+nothing_installed() {
+  [[ "${LOGOUT}" -eq 0 ]] || return 1
+  [[ ! -e "${HERMES_HOME:-${HOME}/.hermes}/plugins/armorhermes" ]] || return 1
+  [[ ! -e "${HOME}/Library/LaunchAgents/ai.armoriq.armorhermes.plist" ]] || return 1
+  [[ ! -e "${HOME}/.config/systemd/user/armorhermes.service" ]] || return 1
+  [[ "${PURGE}" -eq 0 || ! -e "${HOME}/.armoriq/armorhermes" ]]
+}
+
 main_uninstall() {
   section "Uninstalling" >&2
   check_node
   local bin args
   if [[ -x "${INSTALLED}" ]]; then
     bin="${INSTALLED}"
+  elif nothing_installed; then
+    ok "ArmorHermes is not installed. Nothing was changed." >&2
+    return 0
   else
     bin="$(fetch_release)/armorhermes-service"
   fi

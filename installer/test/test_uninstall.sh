@@ -29,6 +29,10 @@ run_installer "${home}" "${fake}" "${release}" --uninstall --purge >/dev/null 2>
 assert_absent "${home}/.armoriq/armorhermes"
 assert_present "${home}/.armoriq/credentials.json"
 
+# With nothing left to remove, uninstall says so and downloads nothing.
+output="$(run_installer "${home}" "${fake}" "${home}/no-such-release" --uninstall 2>&1)" || fail "uninstall with nothing installed must succeed, got: ${output}"
+grep -qF "ArmorHermes is not installed. Nothing was changed." <<< "${output}" || fail "expected the not-installed message, got: ${output}"
+
 # Under an org lock, uninstall changes nothing and names the admin.
 if "${home}/hermes-agent/venv/bin/python" -c 'import yaml' >/dev/null 2>&1; then
   start_daemon "${home}" "${release}"
