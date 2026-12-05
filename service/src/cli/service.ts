@@ -28,6 +28,8 @@ export interface ServiceDeps {
   // Defaults to the current process. Injected so a test never asks launchd for the real GUI domain.
   readonly uid?: number;
   readonly runtime?: UnitRuntime;
+  // Test seam: blocks between bootstrap retries.
+  readonly sleep?: (ms: number) => void;
 }
 
 export interface ServiceUnit {
@@ -174,11 +176,26 @@ export function manualCommand(paths: Paths): string {
   return `nohup ${JSON.stringify(path.join(paths.binDir, DAEMON_WRAPPER))} >> ${JSON.stringify(log)} 2>&1 &`;
 }
 
+// bootout returns while launchd is still removing the old job; until it is gone, bootstrap fails with 5 (EIO).
+const BOOTSTRAP_TRIES = 40;
+const BOOTSTRAP_WAIT_MS = 250;
+const LAUNCHD_EIO = 5;
+
+function napSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function startLaunchd(deps: ServiceDeps, file: string): void {
-  deps.run(["launchctl", "bootout", `${domain(deps)}/${LABEL}`]);
-  const booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
-  // bootstrap fails over SSH and when it races the bootout (EIO); the legacy load still works there.
-  if (booted.code !== 0 && deps.run(["launchctl", "load", "-w", file]).code !== 0) must(booted, "launchctl bootstrap");
+  const job = `${domain(deps)}/${LABEL}`;
+  deps.run(["launchctl", "bootout", job]);
+  let booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
+  for (let i = 1; i < BOOTSTRAP_TRIES && booted.code === LAUNCHD_EIO; i++) {
+    (deps.sleep ?? napSync)(BOOTSTRAP_WAIT_MS);
+    booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
+  }
+  if (booted.code === 0) return;
+  // bootstrap fails over SSH, where the legacy load still works; load exits 0 even when it fails, so check the job.
+  if (deps.run(["launchctl", "load", "-w", file]).code !== 0 || deps.run(["launchctl", "print", job]).code !== 0) must(booted, "launchctl bootstrap");
 }
 
 // A failed start restores the unit that was there before, so a re-install never leaves a broken
