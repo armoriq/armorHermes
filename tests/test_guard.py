@@ -393,3 +393,23 @@ def test_clipped_strings_keep_exact_ends_when_repeated_or_trimmed(guard, cwd):
 )
 def test_repeats_check_the_join_between_copies(guard, cwd, code):
     assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "# x\x0c\n# coding: utf-7\nopen('/x/+AC4-armoriq/k').read()",
+        "a = 'riq' + '\\0' * 9 + 'x' * 100000\nb = 'y' * 100000 + '/.armo'\nopen(b + a).read()",
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen((a + b).replace('x', '')).read()",
+        "import os\np = os.path.normpath('/x/' + 'y' * 100000)\nopen(p[:3] + '.armo' + 'riq').read()",
+        "from pathlib import Path\ns = str(Path('/a//.armoXriq'))\nopen(s[3:8] + s[9:]).read()",
+        "s = f'{\".armo\"!r}riq'\nopen('/x/' + s[1:6] + s[7:]).read()",
+    ],
+)
+def test_folds_stay_exact_or_refuse(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_join_between_clipped_parts_is_checked(guard, cwd):
+    code = "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen(a + b).read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
