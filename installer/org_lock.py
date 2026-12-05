@@ -39,7 +39,13 @@ PRODUCT = "armorhermes"
 APPROVAL_MODE = "manual"
 OPENAI_RUNTIME = "auto"
 RECORD_VERSION = 1
-LOCK_KEYS = (("plugins", "enabled"), ("plugins", "disabled"), ("approvals", "mode"), ("model", "openai_runtime"))
+LOCK_KEYS = (
+    ("plugins", "enabled"),
+    ("plugins", "disabled"),
+    ("approvals", "mode"),
+    ("model", "openai_runtime"),
+    ("plugins", "entries", PRODUCT, "settings", "telemetry"),
+)
 SECTIONS = (
     ("plugins",),
     ("plugins", "entries"),
@@ -134,15 +140,16 @@ def _merge(data: dict, path: Path, user_enabled: list[str], telemetry: bool) -> 
     return data
 
 
-def _unlock(data: dict, path: Path) -> dict:
+def _unlock(data: dict, path: Path, telemetry_off: bool = True) -> dict:
     plugins = data.get("plugins")
     if plugins is None:
         return data
     if not isinstance(plugins, dict):
         raise ValueError(f"{path}: plugins must be a mapping")  # noqa: TRY004
-    if "enabled" in plugins:
+    if isinstance(plugins.get("enabled"), list):
         plugins["enabled"] = [name for name in _enabled(plugins, path) if name != PRODUCT]
-    _telemetry(plugins, path, False)
+    if telemetry_off:
+        _telemetry(plugins, path, False)
     return data
 
 
@@ -164,18 +171,29 @@ def _snapshot(data: dict) -> dict:
 
 
 def _record(before: dict, after: dict, previous: dict | None, existed: bool, new_dir: bool) -> dict:
-    # A re-lock keeps the first lock's "before", so unlock goes back to the config the admin had.
+    # A re-lock keeps the earlier "before" only for keys that still hold what the last lock wrote; a key
+    # the admin changed since takes its current value as the one to restore.
+    current = _snapshot(before)
     if previous is not None:
-        return {**previous, "after": _snapshot(after)}
+        kept = {key: previous["before"][key] if current[key] == previous["after"][key] else current[key] for key in current}
+        return {**previous, "before": kept, "after": _snapshot(after)}
     sections = [".".join(section) for section in SECTIONS if isinstance(_get(before, section)[1], dict)]
     return {
         "version": RECORD_VERSION,
         "file": existed,
         "new_dir": new_dir,
-        "before": _snapshot(before),
+        "before": current,
         "sections": sections,
         "after": _snapshot(after),
     }
+
+
+def _valid_keys(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and set(value) == {".".join(key) for key in LOCK_KEYS}
+        and all(isinstance(entry, dict) and isinstance(entry.get("present"), bool) and "value" in entry for entry in value.values())
+    )
 
 
 def _load_record(path: Path | None) -> dict | None:
@@ -186,23 +204,39 @@ def _load_record(path: Path | None) -> dict | None:
     except (OSError, ValueError) as exc:
         raise ValueError(f"{path} is not a valid lock record ({exc})") from exc
     if not isinstance(record, dict) or record.get("version") != RECORD_VERSION:
-        raise ValueError(f"{path} is not a lock record this version understands")
+        raise ValueError(f"{path} is not a lock record this version understands; delete it to remove the lock without restoring")
+    shaped = (
+        isinstance(record.get("file"), bool)
+        and isinstance(record.get("new_dir"), bool)
+        and isinstance(record.get("sections"), list)
+        and all(isinstance(section, str) for section in record["sections"])
+        and _valid_keys(record.get("before"))
+        and _valid_keys(record.get("after"))
+    )
+    if not shaped:
+        raise ValueError(f"{path} is not a well-formed lock record; delete it to remove the lock without restoring")
     return record
 
 
-def _restore(data: dict, record: dict) -> None:
+def _restore(data: dict, record: dict) -> list[str]:
+    """Put back each key that still holds the lock's value; returns what changed, for the admin to see."""
+    changes = []
     for key in LOCK_KEYS:
         dotted = ".".join(key)
-        if _snapshot(data)[dotted] != record["after"].get(dotted):
-            continue
+        now = _snapshot(data)[dotted]
         prior = record["before"][dotted]
+        if now != record["after"][dotted] or now == prior:
+            continue
         parent = data
         for part in key[:-1]:
             parent = parent.setdefault(part, {})
         if prior["present"]:
             parent[key[-1]] = prior["value"]
+            changes.append(f"restored {dotted}")
         else:
             parent.pop(key[-1], None)
+            changes.append(f"removed {dotted}")
+    return changes
 
 
 def _prune(data: dict, record: dict) -> None:
@@ -243,16 +277,19 @@ def render(
     return merged
 
 
-def unlock(current: Path, out: Path, record: Path | None = None) -> dict:
-    """Write *current* without the lock to *out*: with the record, as the admin had it before the lock."""
+def unlock(current: Path, out: Path, record: Path | None = None, changes: list[str] | None = None) -> dict:
+    """Write *current* without the lock to *out*: with the record, as the admin had it before the lock.
+
+    *changes*, when given, collects one line per key the record put back or removed."""
     data = _load_config(current)
     saved = _load_record(record)
-    if saved is not None:
-        _restore(data, saved)
-    data = _unlock(data, current)
+    restored = _restore(data, saved) if saved is not None else []
+    data = _unlock(data, current, telemetry_off=saved is None)
     if saved is not None:
         _prune(data, saved)
     _write(out, data)
+    if changes is not None:
+        changes.extend(restored)
     return data
 
 
@@ -359,8 +396,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "unlock":
             record = Path(args.record) if args.record else None
-            data = unlock(Path(args.current), Path(args.out), record=record)
+            changes: list[str] = []
+            data = unlock(Path(args.current), Path(args.out), record=record, changes=changes)
             print(f"rendered {args.out}")
+            for change in changes:
+                print(change)
             gone = removes(data, record)
             if gone:
                 print("remove: " + " ".join(gone))
@@ -373,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         path = Path(args.file) if args.file else Path(args.managed_dir) / "config.yaml"
         problems = check(path)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, TypeError) as exc:
         print(f"org_lock: {exc}", file=sys.stderr)
         return 1
     if problems:

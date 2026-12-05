@@ -275,17 +275,23 @@ managed_dir() {
 # Reads what is there now, as root, into WORK. Nothing under sudo runs Python or any other
 # user-writable code: the new config is rendered as the user and only `install` puts it in place.
 prepare_managed() {
-  local dir file owner
+  local dir file owner perms
   command -v sudo >/dev/null 2>&1 || die "sudo is required for the organisation lock"
   sudo -v || die "sudo is required for the organisation lock"
   dir="$(managed_dir)"
   file="${dir}/config.yaml"
-  if sudo test -L "${dir}" || sudo test -L "${file}"; then die "${file} or its folder is a symlink; refusing to replace it"; fi
+  if sudo test -L "${dir}" || sudo test -L "${file}" || sudo test -L "$(lock_record)"; then
+    die "${dir}, its config.yaml or $(basename "$(lock_record)") is a symlink; refusing to use it"
+  fi
   if sudo test -d "${dir}"; then
     MANAGED_DIR_EXISTED=1
-    owner="$(ls -ldn "${dir}" | awk '{ print $3 }')"
     # Hermes trusts /etc/hermes because only root can write it. HERMES_MANAGED_DIR is the admin's own choice.
-    if [[ -z "${HERMES_MANAGED_DIR:-}" && "${owner}" != 0 ]]; then die "${dir} is not owned by root; fix its owner first"; fi
+    if [[ -z "${HERMES_MANAGED_DIR:-}" ]]; then
+      owner="$(ls -ldn "${dir}" | awk '{ print $3 }')"
+      perms="$(ls -ldn "${dir}" | awk '{ print $1 }')"
+      [[ "${owner}" == 0 ]] || die "${dir} is not owned by root; fix its owner first"
+      [[ "${perms:5:1}" != w && "${perms:8:1}" != w ]] || die "${dir} can be written by group or others; make it 0755 first"
+    fi
   fi
   if sudo test -f "${file}"; then
     sudo cat "${file}" > "${WORK}/managed.bak" || die "could not read ${file}"
@@ -300,33 +306,45 @@ prepare_managed() {
 # What the managed config held before the lock, so --org-remove can put it back (installer/org_lock.py).
 lock_record() { printf '%s/armorhermes-lock.json' "$(managed_dir)"; }
 
-install_managed() { # <rendered file> [record]
-  if [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then sudo install -d -m 0755 -o 0 -g 0 "$(managed_dir)" || return 1; fi
-  sudo install -m 0644 -o 0 -g 0 "$1" "$(managed_dir)/config.yaml" || return 1
-  if [[ -n "${2:-}" ]]; then sudo install -m 0644 -o 0 -g 0 "$2" "$(lock_record)"; fi
+# Root-owned 0644, written beside the destination and renamed over it, so Hermes never reads half a file.
+root_put() { # <source> <destination>
+  local temp
+  temp="$(dirname "$2")/.$(basename "$2").new"
+  sudo install -m 0644 -o 0 -g 0 "$1" "${temp}" && sudo mv -f "${temp}" "$2"
 }
 
-# A config this run created is moved into WORK, which the exit trap deletes.
+install_managed() { # <rendered file> [record]
+  if [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then sudo install -d -m 0755 -o 0 -g 0 "$(managed_dir)" || return 1; fi
+  root_put "$1" "$(managed_dir)/config.yaml" || return 1
+  if [[ -n "${2:-}" ]]; then root_put "$2" "$(lock_record)"; fi
+}
+
+# The config goes back first and the record after it, so a record never outlives the config it
+# describes. A config this run created is moved into WORK, which the exit trap deletes.
 restore_org_lock() {
   [[ "${ORG_APPLIED}" -eq 1 ]] || return 0
   ORG_APPLIED=0
   local file keep
   file="$(managed_dir)/config.yaml"
+  if [[ "${MANAGED_EXISTED}" -eq 1 ]]; then
+    if ! root_put "${WORK}/managed.bak" "${file}"; then
+      keep="${HOME}/armorhermes-managed-config.yaml.bak"
+      cp "${WORK}/managed.bak" "${keep}" 2>/dev/null || true
+      err "could not restore ${file}; the previous version is in ${keep}; $(lock_record) was left as it is"
+      return 0
+    fi
+  elif ! sudo mv -f "${file}" "${WORK}/managed.rolled-back"; then
+    err "could not take out ${file}; delete it and $(lock_record) by hand"
+    return 0
+  fi
   if [[ "${RECORD_EXISTED}" -eq 1 ]]; then
-    sudo install -m 0644 -o 0 -g 0 "${WORK}/lock.bak" "$(lock_record)" || err "could not restore $(lock_record)"
+    root_put "${WORK}/lock.bak" "$(lock_record)" || err "could not restore $(lock_record)"
   elif sudo test -f "$(lock_record)"; then
     sudo mv -f "$(lock_record)" "${WORK}/lock.rolled-back" || err "could not take out $(lock_record); delete it by hand"
   fi
-  if [[ "${MANAGED_EXISTED}" -eq 1 ]]; then
-    if ! sudo install -m 0644 -o 0 -g 0 "${WORK}/managed.bak" "${file}"; then
-      keep="${HOME}/armorhermes-managed-config.yaml.bak"
-      cp "${WORK}/managed.bak" "${keep}" 2>/dev/null || true
-      err "could not restore ${file}; the previous version is in ${keep}"
-    fi
-    return 0
+  if [[ "${MANAGED_EXISTED}" -eq 0 && "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then
+    sudo rmdir "$(managed_dir)" 2>/dev/null || true
   fi
-  sudo mv -f "${file}" "${WORK}/managed.rolled-back" || err "could not take out ${file}; delete it by hand"
-  if [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then sudo rmdir "$(managed_dir)" 2>/dev/null || true; fi
 }
 
 apply_org_lock() {
@@ -338,7 +356,8 @@ apply_org_lock() {
   [[ "${MANAGED_EXISTED}" -eq 1 ]] && args+=(--current "${WORK}/managed.bak")
   [[ "${ORG_TELEMETRY}" -eq 1 ]] && args+=(--telemetry)
   args+=(--record-out "${WORK}/lock.new")
-  [[ "${RECORD_EXISTED}" -eq 1 ]] && args+=(--record "${WORK}/lock.bak")
+  # A record without its config describes nothing that is still there, so it is replaced, not reused.
+  [[ "${RECORD_EXISTED}" -eq 1 && "${MANAGED_EXISTED}" -eq 1 ]] && args+=(--record "${WORK}/lock.bak")
   [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]] && args+=(--new-dir)
   "${py}" "${WORK}/bin/org_lock.py" "${args[@]}" >/dev/null || die "the organisation lock could not be prepared"
   ORG_APPLIED=1
@@ -359,7 +378,14 @@ main_org_remove() {
   py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
   section "Removing the organisation lock" >&2
   prepare_managed
-  if [[ "${MANAGED_EXISTED}" -eq 0 ]]; then ok "there is no managed config in $(managed_dir)" >&2; return 0; fi
+  if [[ "${MANAGED_EXISTED}" -eq 0 ]]; then
+    if [[ "${RECORD_EXISTED}" -eq 1 ]]; then
+      sudo mv -f "$(lock_record)" "${WORK}/lock.orphan" || die "could not take out $(lock_record)"
+      ok "removed $(lock_record), left behind without its config" >&2
+    fi
+    ok "there is no managed config in $(managed_dir)" >&2
+    return 0
+  fi
   args=(unlock --current "${WORK}/managed.bak" --out "${WORK}/managed.new")
   [[ "${RECORD_EXISTED}" -eq 1 ]] && args+=(--record "${WORK}/lock.bak")
   output="$("${py}" "${bin}/org_lock.py" "${args[@]}")" || die "the managed config could not be read"
@@ -374,6 +400,7 @@ main_org_remove() {
     restore_org_lock; die "could not take out $(lock_record)"
   fi
   ORG_APPLIED=0
+  grep -E '^(restored|removed) ' <<< "${output}" | while read -r change; do printf '  %s\n' "${change}" >&2; done || true
   if grep -q '^remove: file dir' <<< "${output}"; then sudo rmdir "$(managed_dir)" 2>/dev/null || true; fi
   ok "the ArmorHermes lock is removed from $(managed_dir)/config.yaml; users can now uninstall it" >&2
 }

@@ -179,6 +179,60 @@ class OrgLockTest(unittest.TestCase):
             self.assertEqual(org_lock.main(["unlock", "--current", str(out), "--record", str(record), "--out", str(free)]), 0)
         self.assertIn("remove: file dir", buffer.getvalue())
 
+    def test_a_relock_takes_the_admins_change_since_the_last_lock_as_the_value_to_restore(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("approvals:\n  mode: 'off'\n", encoding="utf-8")
+        first, second, free = (Path(self.tmp.name) / name for name in ("first.yaml", "second.yaml", "free.yaml"))
+        record1, record2 = Path(self.tmp.name) / "lock1.json", Path(self.tmp.name) / "lock2.json"
+        org_lock.render(self.path, first, [], telemetry=False, record_out=record1)
+        first.write_text(first.read_text(encoding="utf-8").replace("mode: manual", "mode: smart"), encoding="utf-8")
+        org_lock.render(first, second, [], telemetry=False, record=record1, record_out=record2)
+        self.assertEqual(org_lock.unlock(second, free, record=record2), {"approvals": {"mode": "smart"}})
+
+    def test_the_admins_telemetry_setting_comes_back(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("plugins:\n  entries:\n    armorhermes:\n      settings:\n        telemetry: true\n", encoding="utf-8")
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(self.path, out, [], telemetry=False, record_out=record)
+        self.assertNotIn("telemetry", read(out)["plugins"]["entries"]["armorhermes"]["settings"])
+        self.assertEqual(org_lock.unlock(out, free, record=record), read(self.path))
+
+    def test_a_null_enabled_list_comes_back_as_it_was(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("plugins:\n  enabled:\n", encoding="utf-8")
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(self.path, out, [], telemetry=False, record_out=record)
+        self.assertEqual(org_lock.unlock(out, free, record=record), {"plugins": {"enabled": None}})
+
+    def test_a_malformed_record_is_refused_with_a_clear_error(self) -> None:
+        out = Path(self.tmp.name) / "out.yaml"
+        org_lock.render(None, out, [], telemetry=False)
+        record = Path(self.tmp.name) / "lock.json"
+        for text in ('{"version": 1}', '{"version": 1, "file": true, "new_dir": false, "sections": [], "before": {}, "after": []}', "[]"):
+            record.write_text(text, encoding="utf-8")
+            with self.assertRaises(ValueError, msg=text) as caught:
+                org_lock.unlock(out, Path(self.tmp.name) / "free.yaml", record=record)
+            self.assertIn(str(record), str(caught.exception))
+
+    def test_a_lock_into_an_existing_folder_removes_only_the_file(self) -> None:
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(None, out, [], telemetry=False, record_out=record, new_dir=False)
+        self.assertEqual(org_lock.removes(org_lock.unlock(out, free, record=record), record), ["file"])
+
+    def test_the_cli_names_each_key_it_puts_back(self) -> None:
+        import contextlib
+        import io
+
+        self.managed.mkdir(parents=True)
+        self.path.write_text("approvals:\n  mode: smart\n", encoding="utf-8")
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(self.path, out, [], telemetry=False, record_out=record)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            org_lock.main(["unlock", "--current", str(out), "--record", str(record), "--out", str(free)])
+        self.assertIn("restored approvals.mode", buffer.getvalue())
+        self.assertIn("removed model.openai_runtime", buffer.getvalue())
+
     def test_check_reports_each_missing_pin(self) -> None:
         self.assertEqual(len(org_lock.check(self.path)), 1)
         self.managed.mkdir(parents=True)
