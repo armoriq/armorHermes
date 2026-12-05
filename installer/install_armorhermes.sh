@@ -37,7 +37,7 @@ set -euo pipefail
 REPO="armoriq/armorHermes"
 # Must match service/src/daemon/release-key.ts.
 RELEASE_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAh0+QQtLJWNnFLlHMDsYTtaFVquIo+27B7Xwv9mdw66Y=
+MCowBQYDK2VwAyEAoMN5nd5st/Z7lMy7KLcFg/qqoRBykHx9hkKSFYfic+o=
 -----END PUBLIC KEY-----"
 NODE_BIN="${ARMORHERMES_NODE:-node}"
 MIN_HERMES="0.23.5"
