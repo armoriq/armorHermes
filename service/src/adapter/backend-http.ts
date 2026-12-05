@@ -14,7 +14,7 @@ const TIMEOUT_MS = 8000;
 
 // Scanned rather than `.replace(/\/+$/, "")`, which backtracks quadratically on a
 // long run of slashes.
-function stripTrailingSlashes(url: string): string {
+export function stripTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url[end - 1] === "/") end--;
   return end === url.length ? url : url.slice(0, end);
