@@ -4,13 +4,13 @@ ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-ag
 
 ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off through its own tools.
 
-> **Status: developer preview.** There is no published release yet; install from source as described below. Expect changes before 1.0.
+> **Status: 0.1.0, the first release.** Expect changes before 1.0.
 
 ## Contents
 
 - [How it works](#how-it-works)
 - [Features](#features)
-- [Install (developer preview)](#install-developer-preview)
+- [Install](#install)
 - [Using it](#using-it)
 - [Data and privacy](#data-and-privacy)
 - [Security model](#security-model)
@@ -52,11 +52,26 @@ ArmorIQ local service
 - Opt-in traces and usage reporting
 - An installer with signed releases, self-update, an organisation lock, and an uninstall that keeps your login
 
-## Install (developer preview)
+## Install
 
-Requirements: macOS or Linux, Hermes Agent `>= 0.23.5`, Node.js 22+, and the Python from Hermes' own virtualenv. The installer checks these before it downloads anything. Building from source also needs [bun](https://bun.sh).
+Requirements: macOS or Linux, Hermes Agent `>= 0.23.5`, Node.js 22+, and the Python from Hermes' own virtualenv. The installer checks these before it downloads anything.
 
-There is no published release yet, so build and sign one from a checkout and point the installer at it. Hermes installs the plugin from GitHub at the commit given as `--plugin-sha`, so that commit must already be pushed to `armoriq/armorHermes`.
+```bash
+curl -fsSL https://armoriq.ai/install_armorhermes.sh | bash
+```
+
+Or download the installer from this repository and run it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/armoriq/armorHermes/main/installer/install_armorhermes.sh -o install_armorhermes.sh
+bash install_armorhermes.sh
+```
+
+It downloads the latest release from GitHub and checks its Ed25519 signature and checksum before it installs anything.
+
+### Install from source
+
+To try a commit that is not released, build and sign a release from a checkout and point the installer at it. This also needs [bun](https://bun.sh). Hermes installs the plugin from GitHub at the commit given as `--plugin-sha`, so that commit must already be pushed to `armoriq/armorHermes`.
 
 ```bash
 cd service && bun install --frozen-lockfile
@@ -69,7 +84,6 @@ cd .. && ARMORHERMES_RELEASE_URL="file://$work/release" ARMORHERMES_RELEASE_PUBK
   bash installer/install_armorhermes.sh
 ```
 
-After the first release, `bash installer/install_armorhermes.sh` with no variables downloads and verifies the latest release from GitHub.
 
 What it does, in order:
 
