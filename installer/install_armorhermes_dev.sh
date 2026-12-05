@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Dev wrapper: the dev channel and the staging backend, then the normal installer beside this file.
+# Dev wrapper: the dev channel and the dev backend, then the normal installer beside this file.
 # Piped into bash there is no file beside it, so it asks for the main installer's --dev flag instead.
 export ARMORHERMES_CHANNEL=dev
 export ARMORIQ_BACKEND_URL="${ARMORIQ_BACKEND_URL:-https://staging-api.armoriq.ai}"

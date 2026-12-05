@@ -306,7 +306,8 @@ Pull requests target `dev`, stay under 1,000 changed lines, and need signed comm
 
 ## Docs
 
-- [docs/DESIGN.md](docs/DESIGN.md): architecture, full feature list and delivery plan
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the plugin, the service, how a call is decided, modes, files and updates
+- [docs/HERMES_HARNESS_LIMITATIONS.md](docs/HERMES_HARNESS_LIMITATIONS.md): what Hermes does not let a plugin see or stop
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): plugin ↔ service protocol
 - [docs/GUARD.md](docs/GUARD.md): self-protection rules, intended blocks and limits
 

@@ -17,7 +17,7 @@ set -euo pipefail
 # Flags:
 #   --skip-login    install without signing in (the service stays in monitor mode)
 #   --force-login   sign in again even when a login exists
-#   --dev           use the dev channel and the staging backend
+#   --dev           use the dev channel and the dev backend
 #   --org           also write the root-owned organisation lock (needs sudo)
 #   --org-telemetry with --org, turn telemetry on for every signed-in user (without it, --org turns it off)
 #   --org-remove    take the organisation lock out of the managed config (needs sudo)
@@ -31,7 +31,7 @@ set -euo pipefail
 #   ARMORHERMES_RELEASE_URL  directory URL holding the archive, SHA256SUMS and SHA256SUMS.sig, instead of GitHub
 #   ARMORHERMES_RELEASE_PUBKEY  with ARMORHERMES_RELEASE_URL, the PEM key that signed that release
 #   ARMORHERMES_NODE         the Node.js 22+ binary, when `node` on PATH is older or missing
-#   ARMORIQ_BACKEND_URL      backend origin (default https://api.armoriq.ai; dev staging)
+#   ARMORIQ_BACKEND_URL      backend origin (default https://api.armoriq.ai; --dev uses the dev backend)
 #   HERMES_PYTHON            the Hermes venv Python, when it cannot be found from `hermes --version`
 
 REPO="armoriq/armorHermes"
@@ -84,7 +84,7 @@ Usage:
 
 --skip-login    install without connecting ArmorIQ (monitor mode)
 --force-login   sign in again even when a login exists
---dev           install the dev channel from the staging backend
+--dev           install the dev channel and use the dev backend
 --org           write the root-owned organisation lock (needs sudo)
 --org-telemetry with --org, turn telemetry on for every signed-in user
 --org-remove    take the organisation lock out of the managed config (needs sudo)
