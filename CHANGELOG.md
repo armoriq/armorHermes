@@ -4,6 +4,16 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+### Fixed
+
+- **Guard: paths built in Python code.** The guard now also parses Python code (`execute_code`, `python -c`, heredocs) and checks every string it holds or builds from constants, such as `'.armo' + 'riq'`, `'\x2earmoriq'`, `chr(46)`, `'qiromra.'[::-1]`, `Path.home()` and `os.environ['HOME']`. Before, only the literal text was checked. Python code that cannot be checked is blocked. See [docs/GUARD.md](docs/GUARD.md) for what is followed.
+
+### Added
+
+- A README in the plugin folder, for the Hermes plugin catalog page.
+
 ## [0.1.0] - 2026-12-05
 
 First release.
