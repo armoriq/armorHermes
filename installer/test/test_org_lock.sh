@@ -61,9 +61,19 @@ rm -rf "${refusing}"
 grep -qF "sudo is required" <<< "${output}" || fail "expected the sudo message, got: ${output}"
 [[ "$(cat "${config}")" == "${before}" ]] || fail "--org without sudo must change nothing"
 
-# --org-remove takes armorhermes out and keeps the admin's other settings.
+assert_present "${managed}/armorhermes-lock.json"
+
+# --org-remove puts the admin's config back as it was before the first --org: the seeded enabled
+# list, approvals and runtime pins go, so users control their plugins again.
 HERMES_MANAGED_DIR="${managed}" run_installer "${home}" "${fake}" "${release}" --org-remove >/dev/null 2>&1 || fail "--org-remove failed"
-grep -qF -- "- armorhermes" "${config}" && fail "--org-remove must take armorhermes out of the enabled list"
-assert_file_contains "- evilplugin" "${config}"
-assert_file_contains "- other-plugin" "${config}"
+[[ "$(cat "${config}")" == "$(printf 'plugins:\n  disabled:\n  - evilplugin')" ]] || fail "--org-remove must restore the admin's config, got: $(cat "${config}")"
+assert_absent "${managed}/armorhermes-lock.json"
+
+# A lock that created the managed folder leaves nothing behind.
+fresh="${home}/fresh-managed"
+start_daemon "${home}" "${release}"
+HERMES_MANAGED_DIR="${fresh}" run_installer "${home}" "${fake}" "${release}" --org --skip-login >/dev/null 2>&1 || fail "--org into a new folder failed"
+assert_present "${fresh}/config.yaml"
+HERMES_MANAGED_DIR="${fresh}" run_installer "${home}" "${fake}" "${release}" --org-remove >/dev/null 2>&1 || fail "--org-remove of a new folder failed"
+assert_absent "${fresh}"
 

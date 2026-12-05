@@ -99,7 +99,7 @@ Then start a Hermes session and run `/armor status`. Without a sign-in the servi
 | `--dev` (or `install_armorhermes_dev.sh` from a checkout) | The dev channel and `https://staging-api.armoriq.ai`. |
 | `--org` | Also write the organisation lock (needs `sudo`). |
 | `--org-telemetry` | With `--org`, turn telemetry on for every signed-in user. Without it, `--org` turns org telemetry off. |
-| `--org-remove` | Take the ArmorHermes lock out of the managed config (needs `sudo`). |
+| `--org-remove` | Take the ArmorHermes lock out of the managed config and put back what was there before the first `--org` (needs `sudo`). |
 | `ARMORHERMES_RELEASE_URL` | A directory holding the archive, `SHA256SUMS` and `SHA256SUMS.sig`, instead of GitHub. |
 | `ARMORHERMES_RELEASE_PUBKEY` | With `ARMORHERMES_RELEASE_URL`, the PEM key that signed that release. |
 | `ARMORHERMES_NODE` | The Node.js 22+ binary, when `node` on PATH is older or missing. |
@@ -139,7 +139,7 @@ model:
   openai_runtime: auto        # Hermes' own runtime, not the Codex app-server (its tool calls are invisible)
 ```
 
-Other keys are kept. Hermes replaces a list wholesale, so the pinned `enabled` list is every user's list on this machine: include every plugin people need, because they can no longer enable or disable other plugins themselves. Org telemetry follows the last `--org` run. `/armor status` shows `Org lock: on` only when every pin is there. `--org-remove` takes `armorhermes` and org telemetry out and keeps the rest.
+Other keys are kept. Hermes replaces a list wholesale, so the pinned `enabled` list is every user's list on this machine: include every plugin people need, because they can no longer enable or disable other plugins themselves. Org telemetry follows the last `--org` run. `/armor status` shows `Org lock: on` only when every pin is there. `armorhermes-lock.json` beside the managed config records what each pinned key held before the first `--org`. `--org-remove` puts those keys back, keeps any the admin changed since, and deletes a config or folder the lock created, so users control their plugins again. Under the lock, `hermes plugins disable armorhermes` still prints "disabled", but the managed lists win and the plugin stays on.
 
 What the lock does not stop: `--safe-mode`, `hermes plugins remove armorhermes`, deleting `~/.hermes/plugins/armorhermes`, `--ignore-user-config` and a `HERMES_MANAGED_DIR` that points elsewhere all turn ArmorHermes off, and the org lock stops none of them: it pins only the plugin lists (so `hermes plugins disable` and `config set` cannot unload it), approvals and the runtime.
 

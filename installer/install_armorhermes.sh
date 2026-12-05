@@ -50,6 +50,7 @@ FORCE_LOGIN=0
 ORG=0
 MANAGED_DIR_EXISTED=0
 MANAGED_EXISTED=0
+RECORD_EXISTED=0
 ORG_APPLIED=0
 ORG_TELEMETRY=0
 ORG_REMOVE=0
@@ -290,11 +291,19 @@ prepare_managed() {
     sudo cat "${file}" > "${WORK}/managed.bak" || die "could not read ${file}"
     MANAGED_EXISTED=1
   fi
+  if sudo test -f "$(lock_record)"; then
+    sudo cat "$(lock_record)" > "${WORK}/lock.bak" || die "could not read $(lock_record)"
+    RECORD_EXISTED=1
+  fi
 }
 
-install_managed() { # <rendered file>
+# What the managed config held before the lock, so --org-remove can put it back (installer/org_lock.py).
+lock_record() { printf '%s/armorhermes-lock.json' "$(managed_dir)"; }
+
+install_managed() { # <rendered file> [record]
   if [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]]; then sudo install -d -m 0755 -o 0 -g 0 "$(managed_dir)" || return 1; fi
-  sudo install -m 0644 -o 0 -g 0 "$1" "$(managed_dir)/config.yaml"
+  sudo install -m 0644 -o 0 -g 0 "$1" "$(managed_dir)/config.yaml" || return 1
+  if [[ -n "${2:-}" ]]; then sudo install -m 0644 -o 0 -g 0 "$2" "$(lock_record)"; fi
 }
 
 # A config this run created is moved into WORK, which the exit trap deletes.
@@ -303,6 +312,11 @@ restore_org_lock() {
   ORG_APPLIED=0
   local file keep
   file="$(managed_dir)/config.yaml"
+  if [[ "${RECORD_EXISTED}" -eq 1 ]]; then
+    sudo install -m 0644 -o 0 -g 0 "${WORK}/lock.bak" "$(lock_record)" || err "could not restore $(lock_record)"
+  elif sudo test -f "$(lock_record)"; then
+    sudo mv -f "$(lock_record)" "${WORK}/lock.rolled-back" || err "could not take out $(lock_record); delete it by hand"
+  fi
   if [[ "${MANAGED_EXISTED}" -eq 1 ]]; then
     if ! sudo install -m 0644 -o 0 -g 0 "${WORK}/managed.bak" "${file}"; then
       keep="${HOME}/armorhermes-managed-config.yaml.bak"
@@ -323,9 +337,12 @@ apply_org_lock() {
   args=(render --out "${WORK}/managed.new" --user-config "${HERMES_HOME:-${HOME}/.hermes}/config.yaml")
   [[ "${MANAGED_EXISTED}" -eq 1 ]] && args+=(--current "${WORK}/managed.bak")
   [[ "${ORG_TELEMETRY}" -eq 1 ]] && args+=(--telemetry)
+  args+=(--record-out "${WORK}/lock.new")
+  [[ "${RECORD_EXISTED}" -eq 1 ]] && args+=(--record "${WORK}/lock.bak")
+  [[ "${MANAGED_DIR_EXISTED}" -eq 0 ]] && args+=(--new-dir)
   "${py}" "${WORK}/bin/org_lock.py" "${args[@]}" >/dev/null || die "the organisation lock could not be prepared"
   ORG_APPLIED=1
-  if ! install_managed "${WORK}/managed.new"; then restore_org_lock; die "the organisation lock could not be written"; fi
+  if ! install_managed "${WORK}/managed.new" "${WORK}/lock.new"; then restore_org_lock; die "the organisation lock could not be written"; fi
   if ! "${py}" "${WORK}/bin/org_lock.py" check --managed-dir "$(managed_dir)" >/dev/null; then
     restore_org_lock
     die "the organisation lock did not read back as locked"
@@ -334,18 +351,28 @@ apply_org_lock() {
 }
 
 main_org_remove() {
-  local bin py
+  local bin py args output
   check_prerequisites
   bin="$(fetch_release)"
   py="$(hermes_python)" || die "the Hermes virtualenv Python was not found; set HERMES_PYTHON to its path"
   section "Removing the organisation lock" >&2
   prepare_managed
   if [[ "${MANAGED_EXISTED}" -eq 0 ]]; then ok "there is no managed config in $(managed_dir)" >&2; return 0; fi
-  "${py}" "${bin}/org_lock.py" unlock --current "${WORK}/managed.bak" --out "${WORK}/managed.new" >/dev/null \
-    || die "the managed config could not be read"
+  args=(unlock --current "${WORK}/managed.bak" --out "${WORK}/managed.new")
+  [[ "${RECORD_EXISTED}" -eq 1 ]] && args+=(--record "${WORK}/lock.bak")
+  output="$("${py}" "${bin}/org_lock.py" "${args[@]}")" || die "the managed config could not be read"
   ORG_APPLIED=1
-  if ! install_managed "${WORK}/managed.new"; then restore_org_lock; die "the managed config could not be written"; fi
+  # A config the lock created goes; otherwise the admin's config is put back as it was before the lock.
+  if grep -q '^remove: file' <<< "${output}"; then
+    sudo mv -f "$(managed_dir)/config.yaml" "${WORK}/managed.removed" || { restore_org_lock; die "could not take out $(managed_dir)/config.yaml"; }
+  elif ! install_managed "${WORK}/managed.new"; then
+    restore_org_lock; die "the managed config could not be written"
+  fi
+  if [[ "${RECORD_EXISTED}" -eq 1 ]] && ! sudo mv -f "$(lock_record)" "${WORK}/lock.removed"; then
+    restore_org_lock; die "could not take out $(lock_record)"
+  fi
   ORG_APPLIED=0
+  if grep -q '^remove: file dir' <<< "${output}"; then sudo rmdir "$(managed_dir)" 2>/dev/null || true; fi
   ok "the ArmorHermes lock is removed from $(managed_dir)/config.yaml; users can now uninstall it" >&2
 }
 

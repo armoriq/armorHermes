@@ -36,7 +36,7 @@ LIMITS = """Known limits on Hermes:
   - Another plugin's pre_tool_call "modify" can change arguments after ArmorIQ decided.
   - The Codex app-server runtime runs shell and patch without plugin hooks.
   - Safe mode, `hermes plugins remove` and deleting the plugin turn ArmorIQ off;
-    the org lock stops only `hermes plugins disable`."""
+    under the org lock `hermes plugins disable` prints "disabled" but the plugin stays on."""
 
 SERVICE_DOWN = "ArmorIQ: the local ArmorIQ service is not running, so this command cannot run."
 DONE = "ArmorIQ: done."

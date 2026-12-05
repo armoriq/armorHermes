@@ -128,6 +128,57 @@ class OrgLockTest(unittest.TestCase):
         self.assertEqual(org_lock.main(["unlock", "--current", str(out), "--out", str(free)]), 0)
         self.assertEqual(org_lock.main(["check", "--file", str(free)]), 1)
 
+    def test_unlock_with_the_record_takes_out_a_lock_that_made_a_new_file(self) -> None:
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(None, out, ["seeded"], telemetry=True, record_out=record, new_dir=True)
+        data = org_lock.unlock(out, free, record=record)
+        self.assertEqual(data, {})
+        self.assertEqual(org_lock.removes(data, record), ["file", "dir"])
+
+    def test_unlock_with_the_record_puts_back_the_admins_values(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text(
+            "plugins:\n  enabled:\n    - a\n  disabled:\n    - x\napprovals:\n  mode: smart\ncustom: 1\n", encoding="utf-8"
+        )
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(self.path, out, ["seeded"], telemetry=False, record_out=record)
+        data = org_lock.unlock(out, free, record=record)
+        self.assertEqual(data, {"plugins": {"enabled": ["a"], "disabled": ["x"]}, "approvals": {"mode": "smart"}, "custom": 1})
+        self.assertEqual(org_lock.removes(data, record), [])
+
+    def test_a_value_the_admin_changed_after_the_lock_is_kept(self) -> None:
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        org_lock.render(None, out, [], telemetry=False, record_out=record)
+        out.write_text(out.read_text(encoding="utf-8").replace("mode: manual", "mode: smart"), encoding="utf-8")
+        data = org_lock.unlock(out, free, record=record)
+        self.assertEqual(data, {"approvals": {"mode": "smart"}})
+
+    def test_a_second_lock_keeps_what_was_there_before_the_first(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("approvals:\n  mode: smart\n", encoding="utf-8")
+        first, second, free = (Path(self.tmp.name) / name for name in ("first.yaml", "second.yaml", "free.yaml"))
+        record1, record2 = Path(self.tmp.name) / "lock1.json", Path(self.tmp.name) / "lock2.json"
+        org_lock.render(self.path, first, ["a"], telemetry=True, record_out=record1)
+        org_lock.render(first, second, ["a", "b"], telemetry=False, record=record1, record_out=record2)
+        self.assertEqual(org_lock.unlock(second, free, record=record2), {"approvals": {"mode": "smart"}})
+
+    def test_unlock_without_a_record_adds_no_enabled_list(self) -> None:
+        self.managed.mkdir(parents=True)
+        self.path.write_text("plugins:\n  disabled: []\n", encoding="utf-8")
+        data = org_lock.unlock(self.path, Path(self.tmp.name) / "free.yaml")
+        self.assertNotIn("enabled", data["plugins"])
+
+    def test_the_cli_says_when_the_file_and_folder_go(self) -> None:
+        out, record, free = (Path(self.tmp.name) / name for name in ("out.yaml", "lock.json", "free.yaml"))
+        self.assertEqual(org_lock.main(["render", "--out", str(out), "--record-out", str(record), "--new-dir"]), 0)
+        import contextlib
+        import io
+
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            self.assertEqual(org_lock.main(["unlock", "--current", str(out), "--record", str(record), "--out", str(free)]), 0)
+        self.assertIn("remove: file dir", buffer.getvalue())
+
     def test_check_reports_each_missing_pin(self) -> None:
         self.assertEqual(len(org_lock.check(self.path)), 1)
         self.managed.mkdir(parents=True)
