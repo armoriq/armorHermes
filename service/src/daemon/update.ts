@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { stripTrailingSlashes } from "../adapter/backend-http.ts";
 import type { Log } from "../core/types.ts";
 import type { Env } from "../paths.ts";
 import { PUBLIC_KEY_ENV, RELEASE_PUBLIC_KEY, releaseScope, verifySums } from "./release-key.ts";
@@ -343,7 +344,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
   const now = deps.now;
   const intervalMs = deps.intervalMs ?? CHECK_INTERVAL_MS;
   const overridden = deps.apiUrl !== undefined || Boolean(env[API_URL_ENV]?.trim());
-  const apiUrl = (deps.apiUrl ?? (env[API_URL_ENV]?.trim() || GITHUB_API)).replace(/\/+$/, "");
+  const apiUrl = stripTrailingSlashes(deps.apiUrl ?? (env[API_URL_ENV]?.trim() || GITHUB_API));
   const publicKey = deps.publicKey ?? ((overridden && env[PUBLIC_KEY_ENV]?.trim()) || RELEASE_PUBLIC_KEY);
   const stateFile = path.join(deps.dataDir, "update.json");
   const source = deps.pluginSource ?? (() => pluginSource(env));

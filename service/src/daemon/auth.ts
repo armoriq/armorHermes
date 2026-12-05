@@ -1,5 +1,6 @@
 import { clientHeaders, type ClientIdentity } from "@armoriq/sdk/dist/client_identity.js";
 import { getCredentialsPath, isReloginRequired, loadLoginContext } from "@armoriq/sdk/dist/credentials.js";
+import { stripTrailingSlashes } from "../adapter/backend-http.ts";
 import type { Log, Mode } from "../core/types.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
@@ -81,13 +82,6 @@ function readProfile(backend: string): Identity | null {
   }
 }
 
-// Scanned rather than `.replace(/\/+$/, "")`, which backtracks quadratically on a
-// long run of slashes.
-function stripTrailingSlashes(url: string): string {
-  let end = url.length;
-  while (end > 0 && url[end - 1] === "/") end--;
-  return end === url.length ? url : url.slice(0, end);
-}
 
 export function resolveBackend(env: Env, configured: string | null): string {
   return stripTrailingSlashes(envValue(env, "ARMORIQ_BACKEND_URL") ?? configured ?? DEFAULT_BACKEND);
