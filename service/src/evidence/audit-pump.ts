@@ -20,7 +20,7 @@ export const DEFAULT_TIMING: PumpTiming = { intervalMs: 5_000, minBackoffMs: 5_0
 type Failure = Extract<CallResult<BatchAck>, { ok: false }>;
 type DrainState = "empty" | "more" | "blocked";
 
-// The backend rejects a row that fails CreateAuditLogDto with this prefix; resending cannot help.
+// The backend rejects a row that fails its validation with this prefix; resending cannot help.
 const isPermanent = (error: string) => error.startsWith("invalid row:");
 // The backend stops writing a batch when its time budget runs out and defers the remaining rows.
 const isDeferred = (error: string) => /deferred for retry/i.test(error);

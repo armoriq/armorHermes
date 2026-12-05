@@ -1,7 +1,7 @@
 import type { Login } from "./auth.ts";
 import type { Log } from "../core/types.ts";
 
-// Spec 0002 posture: a probe that fails with a timeout over 2 s, a network error or a 5xx marks the
+// A probe that fails with a timeout over 2 s, a network error or a 5xx marks the
 // backend unreachable for 30 s; any other answer marks it reachable for as long.
 export const PROBE_TIMEOUT_MS = 2_000;
 export const CACHE_MS = 30_000;

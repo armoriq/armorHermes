@@ -203,6 +203,6 @@ jobs:
             else
               gh release create "$TAG" "${assets[@]}" \
                 --target "$SHA" --draft --title "ArmorHermes $VERSION" \
-                --notes "Draft. Review the CHANGELOG and the install proof before publishing."
+                --notes "Draft. Review the CHANGELOG and the install test before publishing."
             fi
           fi

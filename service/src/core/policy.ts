@@ -59,6 +59,9 @@ const LEGACY_BASH_PROGRAMS = new Set([
   "ss", "tail", "tree", "psql", "gcloud", "kubectl", "aws", "az",
 ]);
 
+// Part of the ArmorIQ policy format: legacy rules get this principal, and changing it changes policy hashes.
+const DEFAULT_PRINCIPAL_ID = "claude-code";
+
 function isPlainObject(value: unknown): value is Obj {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -131,7 +134,7 @@ function legacyRulesToPolicyIr(rules: LegacyRule[], native: ReadonlySet<string>)
     return {
       id: rule.id || `policy${idx + 1}`,
       effect,
-      principal: { type: "agent", id: "claude-code" },
+      principal: { type: "agent", id: DEFAULT_PRINCIPAL_ID },
       action: { type: "tool", eq: isBashProgram ? "Bash" : tool },
       resource: { type: "workspace", scope: "current" },
       conditions: isBashProgram
@@ -184,7 +187,7 @@ function normalizeStatement(statement: Json, idx: number): Statement {
     effect: EFFECTS.has(input.effect as string) ? (input.effect as PolicyEffect) : "forbid",
     principal: {
       type: PRINCIPAL_TYPES.has(principal.type as string) ? (principal.type as string) : "agent",
-      id: typeof principal.id === "string" && principal.id.trim() ? principal.id.trim() : "claude-code",
+      id: typeof principal.id === "string" && principal.id.trim() ? principal.id.trim() : DEFAULT_PRINCIPAL_ID,
     },
     action: normalizeSelector(input.action, "tool"),
     resource: {

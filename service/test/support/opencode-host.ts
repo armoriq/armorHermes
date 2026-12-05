@@ -36,7 +36,7 @@ export const OPENCODE_TO_CLAUDE: ReadonlyMap<string, string> = new Map([
   ["skill", "Skill"],
 ]);
 
-// OpenCode mcp/catalog.ts names MCP tools sanitize(server) + "_" + sanitize(tool).
+// OpenCode names MCP tools sanitize(server) + "_" + sanitize(tool).
 export function sanitizeMcpPart(part: string): string {
   return part.replace(/[^A-Za-z0-9_-]/g, "_");
 }
@@ -51,8 +51,7 @@ export function mcpToolName(name: string): string | null {
 
 const PATCH_PATH = /^\*\*\* (?:Add File|Delete File|Update File|Move to):(.*)$/gm;
 
-// Every path an apply_patch call touches, parsed as OpenCode patch/index.ts
-// does: the text after the colon, trimmed, with or without a space.
+// Every path an apply_patch call touches, parsed as OpenCode parses it: the text after the colon, trimmed, with or without a space.
 export function patchPaths(patchText: string): string[] {
   const out: string[] = [];
   for (const m of patchText.matchAll(PATCH_PATH)) {
@@ -123,7 +122,7 @@ export const OPENCODE_VOCABULARY: ToolVocabulary = {
 };
 
 export const OPENCODE: ProductConfig = {
-  slug: "armoropencode",
+  slug: "opencodehost",
   agentId: "opencode",
   childSessionKey: "_opencode_session",
   titleSource: "opencode-session-title",

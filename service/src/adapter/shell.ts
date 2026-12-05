@@ -1,6 +1,6 @@
 import path from "node:path";
 
-// The shell guard shared with the other ArmorIQ plugins, extended to look inside `sh -c`, `eval`, `$(...)` and backticks, to see past
+// The ArmorIQ shell guard, extended to look inside `sh -c`, `eval`, `$(...)` and backticks, to see past
 // shell keywords, to decode `$'...'` and to expand variables set on the line.
 
 type Token = { readonly kind: "op"; readonly op: string } | { readonly kind: "word"; readonly word: string };

@@ -55,7 +55,7 @@ describe("toAuditRow", () => {
       plan_id: "plan-1",
       session_id: "ses_root",
       agent_id: "opencode",
-      client_id: "armoropencode",
+      client_id: "opencodehost",
       user_id: "user-1",
       user_email: "dev@example.com",
       step_index: 1,

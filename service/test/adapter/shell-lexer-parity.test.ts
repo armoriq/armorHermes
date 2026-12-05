@@ -75,7 +75,7 @@ const FIXTURES = [
   "tee a{b,c}.txt; { rm x; }",
   "echo x | python3; node < s.js; ruby <<<'p 1'; ls",
   "make > out.log 2>&1 && echo x >> notes.txt &> all.txt",
-  "cd ~/.gemini && cd config && rm hooks.json",
+  "cd ~/.example && cd config && rm hooks.json",
   `echo "unterminated`,
   `sudo sed -i 's/a/b/' "my file" > out.txt`,
   // Shapes that separate the scan from the regex if either drifted.

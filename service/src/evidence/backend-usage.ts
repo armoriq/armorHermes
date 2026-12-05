@@ -229,7 +229,7 @@ export function updateSession<T>(dir: string, id: string, fn: (state: SessionSta
   });
 }
 
-// ponytail: a session file keeps every step, so a very long session rewrites a growing file on each
+// Limitation: a session file keeps every step, so a very long session rewrites a growing file on each
 // save. Steps cannot be pruned safely: a replayed event for a pruned step would resend
 // its hour with a smaller total. Upgrade path: store per-hour sums plus the keys seen per hour.
 export function mergeSteps(state: SessionState, steps: readonly StepUsage[]): SessionState {

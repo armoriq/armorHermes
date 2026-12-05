@@ -28,7 +28,7 @@ const indent = (line: string) => line.length - line.trimStart().length;
 const unquote = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2");
 
 // The block-style YAML org_lock.py writes (PyYAML's indentless or indented lists) and the inline
-// `[a, b]` form. ponytail: a minimal reader for one key, not a YAML parser; anchors and multi-line
+// `[a, b]` form. Limitation: a minimal reader for one key, not a YAML parser; anchors and multi-line
 // flow lists read as no lock, which only lets the uninstall run.
 export function managedEnabled(text: string): string[] {
   const lines = text.split(/\r?\n/).map((line) => line.replace(/(^|\s)#.*$/, "").trimEnd());

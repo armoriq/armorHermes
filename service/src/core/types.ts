@@ -72,11 +72,11 @@ export type CompiledPolicy = {
 
 export type AuditStatus = "success" | "failed" | "error" | "blocked" | "held";
 
-// Spec 0002 verdict field, from the tools-core capability table.
+// How a call touches the machine, for policy and audit.
 export type Capability = "read" | "write" | "shell" | "mcp" | "web" | "other";
 
 export type AuditRow = {
-  // Backend CreateAuditLogDto dedupe key (UUID).
+  // Idempotency key for the audit backend (UUID).
   client_row_id?: string;
   plan_id?: string;
   session_id: string;

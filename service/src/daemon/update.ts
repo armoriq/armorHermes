@@ -198,7 +198,7 @@ export function parseVersion(tag: string): { readonly core: [number, number, num
   return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] !== undefined };
 }
 
-// ponytail: two pre-releases of one version never update to each other; only the release does.
+// Limitation: two pre-releases of one version never update to each other; only the release does.
 export function isNewerVersion(candidate: string, current: string): boolean {
   const [a, b] = [parseVersion(candidate), parseVersion(current)];
   if (a === null || b === null) return false;

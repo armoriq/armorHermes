@@ -163,7 +163,7 @@ check_node() {
 
 check_prerequisites() {
   section "Checking prerequisites" >&2
-  command -v hermes >/dev/null 2>&1 || die "Hermes Agent is required: https://hermes.nousresearch.com"
+  command -v hermes >/dev/null 2>&1 || die "Hermes Agent is required: https://hermes-agent.nousresearch.com/docs/"
   local hv py
   hv="$(hermes_version)"
   version_ge "${hv}" "${MIN_HERMES}" || die "Hermes Agent ${MIN_HERMES} or later is required (found ${hv})"

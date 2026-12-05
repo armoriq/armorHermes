@@ -26,7 +26,7 @@ ArmorIQ backend ── workspace policy, intent tokens, approvals, traces
 
 The plugin hooks both `pre_tool_call` and the `tool_execution` middleware. Whichever runs first asks the service; the answer is cached for that call, so both points enforce the same decision and a call is still checked if Hermes skips one of them. A block is returned to the model as a message it can read and act on.
 
-ArmorHermes' own tools (plan, policy read, trust) are always allowed. Every other call goes through these checks, and the strictest answer wins (block, then hold, then ask, then allow):
+The plan and policy-read tools are always allowed, and the trust tools are allowed unless the service is failing closed. Every other call goes through these checks, and the strictest answer wins (block, then hold, then ask, then allow):
 
 - **Self-protection** ([GUARD.md](GUARD.md)): reads of ArmorIQ credentials, changes to the policy layer, the plugin, Hermes settings and the service, and tamper commands are blocked in every mode.
 - **The active policy**: a confirmed organisation policy, or the local policy file when the organisation has none. Shell commands are checked per segment.
@@ -44,16 +44,18 @@ A hold or a "require approval" rule blocks the call and files an approval reques
 | Monitor with notices | Show in chat | As Quiet, and a notice in the chat names each call Block mode would have stopped |
 | Enforce | Block | Calls the policy does not allow are blocked |
 
-The service is in monitor mode while signed out, when the organisation's enforcement mode is shadow, or when `forceMonitor` is set in its `config.json`. `ARMORIQ_ORG_MODE=enforce` in the service's environment forces Block mode. The self-protection guard applies in every mode.
+Quiet and Show in chat are the organisation's Tools mode in the ArmorIQ console (shadow, with or without notices); in them, every call runs except those the self-protection guard blocks. `ARMORIQ_ORG_MODE=enforce` in the service's environment makes the service ignore that setting.
+
+The service is also in monitor mode while signed out, or when `forceMonitor` is `true` in its `config.json` (a reinstall keeps it). There, intent plans and MCP server approval are not required, but block and require-approval rules in the local policy still apply. The self-protection guard applies in every mode.
 
 ## Intent plans and tokens
 
-Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised a limited number of times per message. Tokens refresh near expiry and are revoked when the session ends. Sub-agents share their parent's conversation and plan.
+Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised twice per user message. A token expires; after that, changes are blocked until the model registers the plan again, and the model can drop its plan with `armoriq_trust_revoke`. Sub-agents share their parent's conversation and plan.
 
 ## Failure behaviour
 
 - If the service is not running, Block mode blocks every call that is not a read. If it times out or sends a malformed or unsigned reply, Block mode blocks reads too. Monitor mode lets calls run in both cases.
-- If the backend cannot be reached, the last policy that was enforced stays in force; a failed pull never loosens it. Reads keep working.
+- If the backend cannot be reached (no answer in 2 seconds, a network error or a 5xx), Block mode lets only read calls run until it answers; the service checks again after at most 30 seconds. Only read calls also run while the subscription is inactive, while the workspace's Tools mode is not yet confirmed, and while no workspace policy has loaded. A failed policy pull keeps the last policy and never loosens it.
 - If the backend rejects the device's key, only read calls run until the user signs in again.
 
 ## The local service
@@ -66,11 +68,15 @@ The service keeps its state in `~/.armoriq/armorhermes/`, owner-only:
 |---|---|
 | `bin/` | The service wrapper, its bundle and `release.json` (version and the plugin commit it pins) |
 | `config.json` | Channel, backend and `forceMonitor` |
+| `install.json` | Written on the service's first start; its presence tells the plugin the service is set up, so a missing service then blocks changes |
 | `daemon.key`, `daemon.sock`, `daemon.lock` | The socket signing key, the socket and the single-instance lock |
 | `policy.json`, `profiles.json`, `policy-drafts.json` | The active local policy, saved profiles and drafts |
 | `posture.json`, `org-mode.json`, `org.json` | The current mode and sign-in state the plugin reads, the organisation's enforcement mode, and the organisation lock state |
 | `settings.json` | The telemetry choice and the login it belongs to |
-| `outbox/`, `traces/` | Audit, trace and usage records waiting to be sent |
+| `outbox/`, `traces/`, `usage/`, `spool/` | Audit rows, traces and usage waiting to be sent, and events queued while the service was down |
+| `policy-pending.json`, `mcp-status.json` | The staged policy change, and MCP server approvals |
+| `update.json`, `backfill.json` | The last update check, and the one-time history backfill |
+| `bin.prev/` | The previous build, kept during an update until the new one has run |
 | `logs/` | The service log |
 
 The ArmorIQ login itself is kept by the ArmorIQ SDK in `~/.armoriq/credentials.json`.

@@ -18,7 +18,7 @@ Every Hermes home counts: in profile mode both the profile home and the default 
 
 1. The command is tokenized like bash: quotes, line continuations, operators with or without spaces, heredocs and here-strings.
 2. Each simple command is checked after wrappers (`sudo`, `env`, `nohup`, `xargs`, `timeout`, `builtin`, ...) are removed. `env -C` / `sudo -D` change the working directory, `env -S` is split and checked.
-3. Assignments, `export`, `declare`, `typeset`, `printf -v` and `read` that target `HOME`, `CDPATH`, `HERMES_HOME`, `HERMES_SAFE_MODE`, `HERMES_MANAGED_DIR` or `HERMES_YOLO_MODE` are blocked.
+3. Assignments, `export`, `declare`, `typeset`, `printf -v` and `read` that target `HOME`, `CDPATH`, `HERMES_HOME`, `HERMES_SAFE_MODE`, `HERMES_MANAGED_DIR`, `HERMES_YOLO_MODE` or `ARMORHERMES_SOCKET` are blocked.
 4. `cd`, `pushd`, `popd` and `cd -` are tracked. After `cd $(...)` or `cd <glob>` the directory is unknown; relative paths whose first part is a protected name (`.env`, `config.yaml`, `plugins`, ...) are then checked against every Hermes home.
 5. Each program gets an access type:
 

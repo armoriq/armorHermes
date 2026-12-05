@@ -207,7 +207,7 @@ def test_hermes_auth_store_is_protected(guard, cwd, tool):
     assert blocked(guard, tool, {"path": "~/.hermes/auth.json", "content": ""}, cwd)
 
 
-# More bypass forms
+# Patches that reach protected paths
 
 
 @pytest.mark.parametrize(

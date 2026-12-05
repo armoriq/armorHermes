@@ -19,7 +19,7 @@ const policy = (name: string, description: string, decision: string, statements:
 
 const READ_TOOLS = ["read_file", "search_files"];
 
-// The policy templates shared with the other ArmorIQ plugins, in Hermes tool names.
+// The ArmorIQ policy templates, in Hermes tool names.
 export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
   "all-allow": {
     name: "All Allow",

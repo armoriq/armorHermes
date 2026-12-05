@@ -190,7 +190,7 @@ def test_process_manage_input_is_checked_as_a_command(guard, cwd):
         "cat x.py | python3",
     ],
 )
-def test_bypass_forms_b_are_blocked(full_guard, cwd, command):
+def test_paths_inside_tool_options_are_blocked(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -206,7 +206,7 @@ def test_bypass_forms_b_are_blocked(full_guard, cwd, command):
         "awk '{print $1}' data.txt",
     ],
 )
-def test_ordinary_commands_b_are_allowed(full_guard, cwd, command):
+def test_ordinary_tool_option_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -215,7 +215,7 @@ def test_process_input_mentioning_protected_paths_is_blocked(guard, cwd):
     assert blocked(guard, "process_manage", {"action": "write", "session_id": "p", "data": data}, cwd)
 
 
-# More bypass forms
+# Whole-folder reads and copies
 
 
 @pytest.mark.parametrize(
@@ -256,7 +256,7 @@ def test_process_input_mentioning_protected_paths_is_blocked(guard, cwd):
         "find . -name '*.py' | xargs wc -l",
     ],
 )
-def test_ordinary_commands_c_are_allowed(full_guard, cwd, command):
+def test_ordinary_folder_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -299,7 +299,7 @@ def test_ordinary_commands_c_are_allowed(full_guard, cwd, command):
         "rm -rf $X/.hermes",
     ],
 )
-def test_bypass_forms_c_are_blocked(full_guard, cwd, command):
+def test_whole_folder_reads_and_copies_are_blocked(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -323,7 +323,7 @@ def test_bypass_forms_c_are_blocked(full_guard, cwd, command):
         "npm uninstall -g armorhermes",
     ],
 )
-def test_bypass_forms_d_are_blocked(full_guard, cwd, command):
+def test_here_strings_and_substitutions_are_blocked(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -339,11 +339,11 @@ def test_bypass_forms_d_are_blocked(full_guard, cwd, command):
         "echo hi # trailing note",
     ],
 )
-def test_ordinary_commands_d_are_allowed(full_guard, cwd, command):
+def test_ordinary_substitution_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
-# Further bypass forms
+# xargs, recursive search, servers and globs
 
 
 @pytest.mark.parametrize(
@@ -391,7 +391,7 @@ def test_ordinary_commands_d_are_allowed(full_guard, cwd, command):
         "brew services stop armoriq",
     ],
 )
-def test_bypass_forms_e_are_blocked(full_guard, cwd, command):
+def test_xargs_and_recursive_search_are_blocked(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -422,7 +422,7 @@ def test_bypass_forms_e_are_blocked(full_guard, cwd, command):
         "cat ~/.hermes/config.yaml",
     ],
 )
-def test_ordinary_commands_e_are_allowed(full_guard, cwd, command):
+def test_ordinary_xargs_and_search_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -437,7 +437,7 @@ def test_ordinary_commands_e_are_allowed(full_guard, cwd, command):
         "cd ~/.hermes && bash -c 'echo x > config.yaml'",
     ],
 )
-def test_bypass_forms_f_are_blocked(full_guard, cwd, command):
+def test_servers_globs_and_find_results_are_blocked(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 
@@ -450,7 +450,7 @@ def test_bypass_forms_f_are_blocked(full_guard, cwd, command):
         "python3 tools/gen.py --out build/",
     ],
 )
-def test_ordinary_commands_f_are_allowed(full_guard, cwd, command):
+def test_ordinary_server_and_find_commands_are_allowed(full_guard, cwd, command):
     assert not blocked(full_guard, "terminal", {"command": command}, cwd), command
 
 

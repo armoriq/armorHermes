@@ -1,6 +1,6 @@
 // The background service: one launchd agent on macOS or one systemd user unit on Linux, both
 // pointing at the wrapper in ~/.armoriq/armorhermes/bin. The daemon in src/main.ts keeps no state
-// here; it runs exactly as it did when a launcher started it by hand.
+// here; it runs exactly as it does when started by hand.
 import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -52,7 +52,7 @@ function executable(file: string): boolean {
 }
 
 // The install runs under the node the wrapper chose, so that is the node the service keeps using.
-// ponytail: an nvm node pinned by version breaks if that version is removed; re-running the installer fixes it.
+// Limitation: an nvm node pinned by version breaks if that version is removed; re-running the installer fixes it.
 export function unitRuntime(env: Env, node: string = process.execPath): UnitRuntime {
   const hermes = (env.PATH ?? "").split(":").find((dir) => dir !== "" && executable(path.join(dir, "hermes")));
   const dirs = [...(hermes ? [hermes] : []), path.dirname(node), ...SYSTEM_PATH];
