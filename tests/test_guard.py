@@ -470,3 +470,22 @@ def test_calls_with_keyword_arguments_are_not_folded_wrongly(guard, cwd):
     assert not blocked(guard, "execute_code", {"code": "print('a-b c'.split(sep='-'), 'x'.encode(encoding='utf-16'))"}, cwd)
     clipped = "s = 'x' * 100000 + '/.armo'\nt = s.split(sep='-')"
     assert blocked(guard, "execute_code", {"code": clipped}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from pathlib import Path\np = str(Path('/x/.armo').resolve(strict=False))\nopen(p + 'riq').read()",
+        "p = '/x/{a}'.format(a='.armo')\nopen(p + 'riq').read()",
+        "p = '/x/.armo-q'.split(sep='-')[0]\nopen(p + 'riq').read()",
+        "p = '/x/.armo'.encode(encoding='utf-8', errors='strict').decode()\nopen(p + 'riq').read()",
+        "kw = {}\np = '/x/.armo'.split(**kw)[0]\nopen(p + 'riq').read()",
+    ],
+)
+def test_keyword_calls_are_folded_or_refused(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_keyword_calls_on_other_objects_are_left_alone(guard, cwd):
+    code = "import json\ndef split(x, sep):\n    return x\nprint(json.dumps({}, indent=2), split('a', sep='-'))"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)

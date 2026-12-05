@@ -319,9 +319,7 @@ class _Folder:
         args = [self.values.get(arg) for arg in node.args]
         receiver = self.values.get(func.value) if isinstance(func, ast.Attribute) else None
         if node.keywords:
-            if _has_clipped(receiver, *args) and name in FOLDED_CALLS:
-                raise _Uncheckable
-            return None
+            return self._keyword_call(node, name, owner, receiver, args)
         if _has_clipped(receiver, *args):
             return self._clipped_call(name, owner if isinstance(func, ast.Attribute) else None, receiver, args)
         strings = all(isinstance(arg, str) for arg in args)
@@ -374,11 +372,8 @@ class _Folder:
             return receiver
         if name in ABSOLUTE and not args:
             return self._absolute(receiver)
-        if name in CODECS and args in ([], ["utf-8"], ["utf8"]):
-            try:
-                return receiver.encode().decode("latin-1") if name == "encode" else receiver.encode("latin-1").decode()
-            except UnicodeError:
-                return None
+        if name in CODECS:
+            return self._codec(name, receiver, args, {})
         if name == "format":
             return self._format(receiver, args)
         if name in STR_METHODS and all(isinstance(arg, (str, int)) for arg in args):
@@ -389,6 +384,51 @@ class _Folder:
             except (TypeError, ValueError):
                 return None
         return None
+
+    def _keyword_call(
+        self, node: ast.Call, name: str, owner: str, receiver: Value | None, args: list[Value | None]
+    ) -> Value | None:
+        """Fold a call with keyword arguments with Python's own semantics, or refuse it if it would be folded."""
+        method = isinstance(node.func, ast.Attribute) and owner not in PATH_MODULES
+        if method:
+            folded = isinstance(receiver, str)
+        elif owner in PATH_MODULES:
+            folded = name in {"join", "normpath", "expanduser", "abspath"}
+        else:
+            folded = name in {"chr", "reversed", "str", *PATH_TYPES}
+        if not folded:
+            return None
+        keywords = {}
+        for keyword in node.keywords:
+            value = keyword.value.value if isinstance(keyword.value, ast.Constant) else self.values.get(keyword.value)
+            if keyword.arg is None or not isinstance(value, (str, int, bool)) or _has_clipped(value):
+                raise _Uncheckable
+            keywords[keyword.arg] = value
+        if not method or _has_clipped(receiver, *args) or not all(isinstance(arg, (str, int)) for arg in args):
+            raise _Uncheckable
+        if name in ABSOLUTE and not args and set(keywords) <= {"strict"}:
+            return self._absolute(receiver)
+        if name in CODECS:
+            return self._codec(name, receiver, args, keywords)
+        if name == "format":
+            return self._format(receiver, args, keywords)
+        if name in STR_METHODS and name != "replace":
+            try:
+                return getattr(str, name)(receiver, *args, **keywords)
+            except (TypeError, ValueError):
+                return None
+        if name in FOLDED_CALLS:
+            raise _Uncheckable
+        return None
+
+    def _codec(self, name: str, receiver: str, args: list[Value | None], keywords: dict) -> str | None:
+        """str.encode and bytes.decode exactly; bytes are modelled as latin-1 text."""
+        try:
+            if name == "encode":
+                return receiver.encode(*args, **keywords).decode("latin-1")
+            return receiver.encode("latin-1").decode(*args, **keywords)
+        except (UnicodeError, LookupError, TypeError):
+            return None
 
     def _clipped_call(
         self, name: str, owner: str | None, receiver: Value | None, args: list[Value | None]
@@ -437,14 +477,16 @@ class _Folder:
         except (ValueError, TypeError):
             return None
 
-    def _format(self, template: str, args: list[Value | None]) -> str | None:
+    def _format(self, template: str, args: list[Value | None], keywords: dict | None = None) -> str | None:
+        keywords = keywords or {}
         try:
             if any(spec for _, _, spec, _ in Formatter().parse(template)):
                 return None
-            if not all(isinstance(arg, (str, int)) for arg in args):
+            values = [*args, *keywords.values()]
+            if not all(isinstance(arg, (str, int)) for arg in values):
                 return None
-            self._fit(len(template) + template.count("{") * max((len(str(arg)) for arg in args), default=0))
-            return template.format(*args)
+            self._fit(len(template) + template.count("{") * max((len(str(arg)) for arg in values), default=0))
+            return template.format(*args, **keywords)
         except (ValueError, IndexError, KeyError, AttributeError):
             return None
 
