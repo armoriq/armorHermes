@@ -371,7 +371,8 @@ describe("update safety checks", () => {
 
   test("realExec gives up on a command that hangs", async () => {
     const started = Date.now();
-    const result = await realExec(["sh", "-c", "sleep 5"], 100);
+    // The second command keeps sh from exec-ing sleep, so sleep is a grandchild holding the pipes.
+    const result = await realExec(["sh", "-c", "sleep 5; true"], 100);
     expect(result.code).not.toBe(0);
     expect(Date.now() - started).toBeLessThan(2000);
   });

@@ -60,8 +60,10 @@ jobs:
       - name: Install Hermes ${{ env.HERMES_REF }}
         run: |
           git clone --quiet --depth 1 --branch "$HERMES_REF" https://github.com/NousResearch/hermes-agent.git "$RUNNER_TEMP/hermes"
-          python -m venv "$RUNNER_TEMP/hermes/venv"
-          "$RUNNER_TEMP/hermes/venv/bin/python" -m pip install --quiet -e "$RUNNER_TEMP/hermes"
+          # pip cannot resolve Hermes' pinned dependency set; uv, which Hermes' own installer uses, can.
+          python -m pip install --quiet uv==0.11.6
+          uv venv --quiet --python "$(command -v python)" "$RUNNER_TEMP/hermes/venv"
+          uv pip install --quiet --python "$RUNNER_TEMP/hermes/venv/bin/python" -e "$RUNNER_TEMP/hermes"
       # The same install scan `hermes plugins install` runs, plus Hermes' catalog checks and the runtime
       # contract. validate exits 0 on a "caution" scan, so the gate reads the verdict and requires "safe".
       - name: Hermes install scan and plugin doctor

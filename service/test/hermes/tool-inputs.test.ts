@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { SessionID } from "../../src/core/types.ts";
 import { capabilityOf, HERMES_VOCABULARY as V, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
@@ -42,7 +42,8 @@ describe("paths keep the case the disk has", () => {
     mkdirSync(path.join(root, "Secret"));
     const [c] = map("write_file", { path: "secret/new.txt", content: "x" }, { cwd: root }).calls;
     const probe = path.join(root, "secret");
-    const insensitive = realpathSync.native(probe) !== probe;
+    // On a case-sensitive disk (Linux) "secret" does not exist, and the path stays as typed.
+    const insensitive = existsSync(probe) && realpathSync.native(probe) !== probe;
     expect(c!.args.path).toBe(insensitive ? path.join(root, "Secret", "new.txt") : path.join(root, "secret", "new.txt"));
   });
 });

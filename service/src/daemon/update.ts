@@ -102,8 +102,16 @@ export function realExec(cmd: readonly string[], timeoutMs: number = EXEC_TIMEOU
       resolve(result);
     };
     try {
-      const child = spawn(cmd[0] as string, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-      timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      // Its own process group, so the timeout also stops what it started (git under `hermes plugins
+      // install`); a grandchild left running would hold the pipes open and keep this waiting.
+      const child = spawn(cmd[0] as string, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"], detached: true });
+      timer = setTimeout(() => {
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      }, timeoutMs);
       child.stdout?.on("data", (chunk) => (output += String(chunk)));
       child.stderr?.on("data", (chunk) => (output += String(chunk)));
       child.on("error", (error) => done({ code: 127, output: String(error) }));
