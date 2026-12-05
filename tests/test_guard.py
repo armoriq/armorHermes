@@ -382,3 +382,14 @@ def test_clipped_strings_keep_exact_ends_when_repeated_or_trimmed(guard, cwd):
     assert not blocked(guard, "execute_code", {"code": ok}, cwd)
     bad = "s = ('x' * 100000 + '/.armo') * 3\nopen(s[:-1] + 'oriq').read()"
     assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "a = 'riq' + 'x' * 100000 + '/.armo'\nopen(a * 2).read()",
+        "a = 'riq' + 'x' * 40000 + '/.armo'\nopen(a * 2).read()",
+    ],
+)
+def test_repeats_check_the_join_between_copies(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd)

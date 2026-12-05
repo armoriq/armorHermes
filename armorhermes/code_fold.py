@@ -228,9 +228,12 @@ class _Folder:
     def _binop(self, op: ast.operator, left: Value | None, right: Value | None) -> str | None:
         if isinstance(op, ast.Mult):
             text, count = (left, right) if isinstance(left, str) else (right, left)
-            if isinstance(text, _Clipped):
-                return text if isinstance(count, int) and count > 0 else None
             if isinstance(text, str) and isinstance(count, int):
+                if count >= 2:
+                    head, _, tail = text.partition("\0")
+                    self._record(_clip((tail or head)[-CLIP:] + head[:CLIP]))
+                if isinstance(text, _Clipped):
+                    return text if count > 0 else ""
                 return _repeat(text, count)
             return None
         if isinstance(op, ast.Mod) and isinstance(left, str) and not PERCENT_PLAIN.search(left.replace("%%", "")):
