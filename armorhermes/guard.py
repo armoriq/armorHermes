@@ -75,10 +75,11 @@ class Guard:
     extra_write_roots: tuple[Path, ...] = field(default=())
     default_hermes_home: Path | None = None
     scoped_roots: tuple[Path, ...] = field(default=())
+    cwd: Path | None = None
 
     def check(self, tool_name: str, args: object, cwd: Path) -> str | None:
         try:
-            scoped = replace(self, scoped_roots=(Path(cwd) / ".hermes" / "plugins",))
+            scoped = replace(self, scoped_roots=(Path(cwd) / ".hermes" / "plugins",), cwd=Path(cwd))
             return scoped._check(tool_name, args if isinstance(args, dict) else {}, Path(cwd))
         except Exception:
             return MESSAGE.format(detail="the call could not be checked")
@@ -324,23 +325,23 @@ class Guard:
     def _code(self, code: object, strict: bool = False) -> str | None:
         return (self._mentions(code) or self._folded(code, strict)) if isinstance(code, str) else None
 
-    def _folded(self, code: str, strict: bool = False) -> str | None:
-        built = folded_strings(code, str(self.home), strict)
+    def _folded(self, code: str, strict: bool = False, cwd: Path | None = None) -> str | None:
+        built = folded_strings(code, str(self.home), str(cwd or self.cwd or self.home), strict)
         if built is None:
             return MESSAGE.format(detail=UNCHECKABLE_CODE)
         return self._mentions("\n".join(built)) if built else None
 
-    def _python(self, rest: list[str], segment: Segment, raw: str) -> str | None:
+    def _python(self, rest: list[str], segment: Segment, raw: str, cwd: Path) -> str | None:
         bodies = _heredocs(raw) if segment.body and HEREDOC_OPERATOR.search(raw) else []
         if bodies is None:
             return MESSAGE.format(detail=UNCHECKABLE_CODE)
         mine = _loose(segment.body)
         own = [body for body in bodies if _loose(body) and (_loose(body) in mine or mine in _loose(body))]
         for code in [*p.python_code(rest), *own]:
-            found = self._folded(code, strict=True)
+            found = self._folded(code, strict=True, cwd=cwd)
             if found:
                 return found
-        return next(filter(None, map(self._folded, [*rest, segment.body])), None)
+        return next(filter(None, (self._folded(text, cwd=cwd) for text in [*rest, segment.body])), None)
 
     def _command(self, command: object, cwd: Path) -> str | None:
         if not isinstance(command, str) or not command.strip():
@@ -437,7 +438,7 @@ class Guard:
         if p.is_interpreter(program):
             inline = self._mentions(" ".join([*rest, segment.body]))
             if not inline and p.is_python(program):
-                inline = self._python(rest, segment, state["raw"])
+                inline = self._python(rest, segment, state["raw"], state["cwd"])
             if inline:
                 return inline
             if not p.has_code_flag(rest) and not segment.body and segment.piped and not p.has_operand(rest):

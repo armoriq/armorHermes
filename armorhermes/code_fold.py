@@ -14,13 +14,14 @@ MIN_BUDGET = 1 << 20
 PATH_TYPES = {"Path", "PurePath", "PosixPath", "PurePosixPath"}
 PATH_MODULES = {"os.path", "posixpath", "path"}
 SAME_VALUE = {"as_posix", "__str__", "__fspath__"}
-ASCII_ONLY = {"decode", "encode"}
+ABSOLUTE = {"abspath", "resolve", "absolute"}
+CODECS = {"decode", "encode"}
 STR_METHODS = {
     "replace", "lower", "upper", "casefold", "strip", "lstrip", "rstrip", "removeprefix", "removesuffix",
     "split", "rsplit",
 }  # fmt: skip
 FOLDED_CALLS = {"chr", "reversed", "str", "join", "joinpath", "expanduser", "normpath", "format", *PATH_TYPES,
-                *SAME_VALUE, *ASCII_ONLY, *STR_METHODS}  # fmt: skip
+                *SAME_VALUE, *ABSOLUTE, *CODECS, *STR_METHODS}  # fmt: skip
 PERCENT_PLAIN = re.compile(r"%(?![sdir%])")
 CODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
 LINE_BREAK = re.compile(r"\r\n|\r|\n")
@@ -45,7 +46,7 @@ class _Clipped(str):
         return clipped
 
 
-def folded_strings(code: str, home: str, strict: bool = False) -> list[str] | None:
+def folded_strings(code: str, home: str, cwd: str, strict: bool = False) -> list[str] | None:
     """Strings the code holds or builds from constants, computed exactly. None if it cannot be checked; when the
     text may not be Python at all (strict False), [] if it does not parse."""
     for line in LINE_BREAK.split(code, maxsplit=2)[:2]:
@@ -60,7 +61,7 @@ def folded_strings(code: str, home: str, strict: bool = False) -> list[str] | No
             return None if strict else []
         except (RecursionError, MemoryError):
             return None
-    folder = _Folder(home, max(MIN_BUDGET, 4 * len(code)))
+    folder = _Folder(home, cwd, max(MIN_BUDGET, 4 * len(code)))
     try:
         folder.run(tree)
     except (_Uncheckable, RecursionError, MemoryError):
@@ -92,6 +93,35 @@ def _has_clipped(*values: Value | None) -> bool:
     )
 
 
+def _prefix(parts: list[str]) -> str:
+    """The first CLIP characters known exactly, up to the first clipped part's head."""
+    known = ""
+    for part in parts:
+        known += part.head if isinstance(part, _Clipped) else part
+        if isinstance(part, _Clipped) or len(known) >= CLIP:
+            break
+    return known[:CLIP]
+
+
+def _suffix(parts: list[str]) -> str:
+    """The last CLIP characters known exactly, back to the last clipped part's tail."""
+    known = ""
+    for part in reversed(parts):
+        known = (part.tail if isinstance(part, _Clipped) else part) + known
+        if isinstance(part, _Clipped) or len(known) >= CLIP:
+            break
+    return known[-CLIP:]
+
+
+def _joins(node: ast.AST) -> bool:
+    """Nodes whose long results come from joins and repeats, which check every join themselves."""
+    if isinstance(node, ast.BinOp):
+        return isinstance(node.op, (ast.Add, ast.Mult))
+    if isinstance(node, ast.Call):
+        return isinstance(node.func, ast.Attribute) and node.func.attr == "join" and _dotted(node.func.value) == ""
+    return isinstance(node, (ast.JoinedStr, ast.FormattedValue, ast.Name, ast.NamedExpr, ast.Subscript))
+
+
 def _clipped_index(text: _Clipped, index: int | slice) -> Value:
     """Read a clipped string only where its known start and end make the answer exact."""
     head, tail = text.head, text.tail
@@ -118,8 +148,9 @@ def _clipped_index(text: _Clipped, index: int | slice) -> Value:
 # ponytail: one pass in source order with one value per name; values that depend on a
 # branch or loop are not followed. Widen to per-name value sets if bypasses show up.
 class _Folder:
-    def __init__(self, home: str, budget: int) -> None:
+    def __init__(self, home: str, cwd: str, budget: int) -> None:
         self.home = home
+        self.cwd = cwd
         self.budget = budget
         self.names: dict[str, Value] = {}
         self.values: dict[ast.AST, Value] = {}
@@ -137,7 +168,13 @@ class _Folder:
 
     def _leave(self, node: ast.AST) -> None:
         if isinstance(node, ast.expr) and not (isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)):
-            value = _clip(self._value(node))
+            value = self._value(node)
+            if isinstance(value, str) and not isinstance(value, _Clipped) and len(value) > 2 * CLIP + 1:
+                if isinstance(node, ast.Constant):
+                    self._record(value)
+                elif not _joins(node):
+                    raise _Uncheckable
+            value = _clip(value)
             if value is not None:
                 self.values[node] = value
                 if isinstance(value, str):
@@ -174,23 +211,14 @@ class _Folder:
                 self.names[target.id] = value
 
     def _concat(self, parts: list[str]) -> str:
-        """Join strings; around each clipped part, the known text meeting its unknown middle is checked too."""
-        if not _has_clipped(*parts):
-            self._fit(sum(map(len, parts)))
+        """Join strings. When the result is too long to keep whole, the CLIP characters on each side of every
+        join are checked, so text that only meets at a join is never lost."""
+        self._fit(sum(map(len, parts)))
+        if not _has_clipped(*parts) and sum(map(len, parts)) <= 2 * CLIP + 1:
             return "".join(parts)
-        segments, current = [], ""
-        for part in parts:
-            if isinstance(part, _Clipped):
-                segments.append(current + part.head)
-                current = part.tail
-            else:
-                self._fit(len(current) + len(part))
-                current += part
-        segments.append(current)
-        for segment in segments:
-            clipped = _clip(segment)
-            self._record(clipped)
-        return _Clipped(segments[0][:CLIP], current[-CLIP:])
+        for i in range(1, len(parts)):
+            self._record(_suffix(parts[:i]) + _prefix(parts[i:]))
+        return _Clipped(_prefix(parts), _suffix(parts))
 
     def _value(self, node: ast.expr) -> Value | None:
         get = self.values.get
@@ -233,6 +261,16 @@ class _Folder:
         if isinstance(op, ast.Mult):
             text, count = (left, right) if isinstance(left, str) else (right, left)
             return self._repeat(text, count) if isinstance(text, str) and isinstance(count, int) else None
+        if isinstance(op, ast.Mod) and isinstance(left, str) and not _has_clipped(left):
+            items = right if isinstance(right, list) else [right]
+            literals = left.split("%s")
+            if (
+                all(isinstance(item, str) for item in items)
+                and len(literals) == len(items) + 1
+                and not any("%" in literal.replace("%%", "") for literal in literals)
+            ):
+                texts = [literal.replace("%%", "%") for literal in literals]
+                return self._concat([part for pair in zip(texts, [*items, ""]) for part in pair][:-1])
         if _has_clipped(left, right):
             raise _Uncheckable
         if isinstance(op, ast.Mod) and isinstance(left, str) and not PERCENT_PLAIN.search(left.replace("%%", "")):
@@ -281,7 +319,7 @@ class _Folder:
         args = [self.values.get(arg) for arg in node.args]
         receiver = self.values.get(func.value) if isinstance(func, ast.Attribute) else None
         if _has_clipped(receiver, *args):
-            return self._clipped_call(name, owner, receiver, args)
+            return self._clipped_call(name, owner if isinstance(func, ast.Attribute) else None, receiver, args)
         strings = all(isinstance(arg, str) for arg in args)
         if name == "chr" and len(args) == 1 and isinstance(args[0], int) and 0 <= args[0] < 0x110000:
             return chr(args[0])
@@ -309,22 +347,34 @@ class _Folder:
             return posixpath.normpath(args[0])
         if name == "expanduser":
             return self._expand(args[0])
+        if name == "abspath":
+            return self._absolute(args[0])
         return None
+
+    def _absolute(self, path: str) -> str:
+        """The path made absolute against the working directory the call runs in."""
+        self._fit(len(self.cwd) + len(path))
+        return posixpath.normpath(posixpath.join(self.cwd, path))
 
     def _method(self, name: str, receiver: str, args: list[Value | None]) -> Value | None:
         if name == "join" and len(args) == 1 and isinstance(args[0], (str, list)):
             if not all(isinstance(item, str) for item in args[0]):
                 return None
             self._fit(len(receiver) * len(args[0]) + sum(map(len, args[0])))
-            return receiver.join(args[0])
+            return self._concat([part for item in args[0] for part in (receiver, item)][1:]) if args[0] else ""
         if name == "joinpath" and all(isinstance(arg, str) for arg in args):
             return self._path([receiver, *args])
         if name == "expanduser" and not args:
             return self._expand(receiver)
         if name in SAME_VALUE and not args:
             return receiver
-        if name in ASCII_ONLY and not args:
-            return receiver if receiver.isascii() else None
+        if name in ABSOLUTE and not args:
+            return self._absolute(receiver)
+        if name in CODECS and args in ([], ["utf-8"], ["utf8"]):
+            try:
+                return receiver.encode().decode("latin-1") if name == "encode" else receiver.encode("latin-1").decode()
+            except UnicodeError:
+                return None
         if name == "format":
             return self._format(receiver, args)
         if name in STR_METHODS and all(isinstance(arg, (str, int)) for arg in args):
@@ -336,10 +386,19 @@ class _Folder:
                 return None
         return None
 
-    def _clipped_call(self, name: str, owner: str, receiver: Value | None, args: list[Value | None]) -> Value | None:
-        """Calls on a clipped string are followed only where the result is exact; other folds are refused."""
-        if name == "str" and len(args) == 1 and owner == "":
-            return args[0]
+    def _clipped_call(
+        self, name: str, owner: str | None, receiver: Value | None, args: list[Value | None]
+    ) -> Value | None:
+        """Calls on a clipped string are followed only where the result is exact; other folds are refused.
+        owner is None for a plain function call, else the dotted name the method is called on ("" for an
+        expression)."""
+        if owner is None:
+            if name == "str" and len(args) == 1:
+                return args[0]
+            if name not in {"chr", "reversed", *PATH_TYPES}:
+                return None
+        elif owner not in PATH_MODULES and not isinstance(receiver, str):
+            return None
         if name == "reversed" and len(args) == 1 and isinstance(args[0], _Clipped):
             return _Clipped(args[0].tail[::-1], args[0].head[::-1])
         if name == "reversed" and len(args) == 1 and isinstance(args[0], list):

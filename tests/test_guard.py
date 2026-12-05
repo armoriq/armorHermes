@@ -413,3 +413,49 @@ def test_folds_stay_exact_or_refuse(guard, cwd, code):
 def test_join_between_clipped_parts_is_checked(guard, cwd):
     code = "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen(a + b).read()"
     assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import os\np = os.path.abspath('/x/.armo')\nopen(p + 'riq').read()",
+        "import os\np = os.path.abspath('x/.armo')\nopen(p + 'riq/k').read()",
+        "from pathlib import Path\np = str(Path('x/.armo').resolve())\nopen(p + 'riq').read()",
+        "p = 'caf\\u00e9/.armo'.encode().decode()\nopen('/x/' + p + 'riq').read()",
+        "a = 'x' * 40000 + '/.armo'\nb = 'riq' + 'y' * 40000\nopen(a + b).read()",
+        "a = 'x' * 100000\nb = 'y' * 40000 + '/.armo'\nc = 'riq' + 'z' * 100000\nopen(a + b + c).read()",
+        "s = ''.join(['x' * 40000 + '/.armo', 'riq' + 'y' * 40000])\nopen(s).read()",
+        "s = '" + "a" * 70000 + "/.armoriq" + "b" * 70000 + "'\nprint(len(s))",
+    ],
+)
+def test_long_and_absolute_values_keep_their_joins(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_operations_that_build_long_strings_other_ways_are_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = ('y' * 40000).replace('y', 'yy')"}, cwd)
+    assert not blocked(guard, "execute_code", {"code": "s = ('y' * 4000).replace('y', 'yy')\nprint(s)"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nprint(''.join([a, b]).upper())",
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen((a + b).replace('x', '')).read()",
+    ],
+)
+def test_methods_on_expressions_with_clipped_strings_are_checked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+def test_relative_paths_are_made_absolute_against_the_working_directory(guard, home, cwd):
+    code = "import os\nprint(os.path.join(os.path.abspath('notes'), 'a.txt'), '%r' % os.path.abspath('x'))"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)
+    escape = "import os\nopen(os.path.abspath('../.armo') + 'riq').read()"
+    assert blocked(guard, "execute_code", {"code": escape}, cwd)
+
+
+def test_percent_s_with_clipped_strings_is_joined_exactly(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "b = 'x' * 100000\nprint('%s,%s' % (b, b))"}, cwd)
+    bad = "a = 'x' * 100000 + '/.ar'\nb = 'iq' + 'y' * 100000\nopen('%smor%s' % (a, b)).read()"
+    assert blocked(guard, "execute_code", {"code": bad}, cwd)
