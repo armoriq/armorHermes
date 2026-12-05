@@ -117,13 +117,44 @@ describe("installService", () => {
     }
   });
 
-  test("a failed bootstrap falls back to launchctl load", () => {
+  test("a failed bootstrap falls back to launchctl load and checks the job is loaded", () => {
     const p = paths();
     const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 5, output: "Input/output error" } : { code: 0, output: "" }));
     try {
-      const unit = installService({ platform: "darwin", paths: p, run, uid: 501 });
-      expect(calls.at(-1)).toEqual(["launchctl", "load", "-w", unit.file]);
+      const unit = installService({ platform: "darwin", paths: p, run, uid: 501, sleep: () => {} });
+      expect(calls.slice(-2)).toEqual([
+        ["launchctl", "load", "-w", unit.file],
+        ["launchctl", "print", "gui/501/ai.armoriq.armorhermes"],
+      ]);
       expect(existsSync(unit.file)).toBe(true);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a bootstrap that races the bootout is retried until launchd lets go of the old job", () => {
+    const p = paths();
+    let refused = 3;
+    const naps: number[] = [];
+    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" && refused-- > 0 ? { code: 5, output: "Bootstrap failed: 5: Input/output error" } : { code: 0, output: "" }));
+    try {
+      installService({ platform: "darwin", paths: p, run, uid: 501, sleep: (ms) => naps.push(ms) });
+      expect(calls.filter((c) => c[1] === "bootstrap")).toHaveLength(4);
+      expect(calls.some((c) => c[1] === "load")).toBe(false);
+      expect(naps).toHaveLength(3);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a load that exits 0 without loading the job fails the install", () => {
+    const p = paths();
+    const { run } = fakeRun((cmd) =>
+      cmd[1] === "bootstrap" ? { code: 5, output: "Bootstrap failed: 5: Input/output error" } : cmd[1] === "print" ? { code: 113, output: "Could not find service" } : { code: 0, output: "Load failed: 5" },
+    );
+    try {
+      expect(() => installService({ platform: "darwin", paths: p, run, uid: 501, sleep: () => {} })).toThrow(/launchctl bootstrap failed/);
+      expect(existsSync(serviceUnit("darwin", p).file)).toBe(false);
     } finally {
       clean(p);
     }
