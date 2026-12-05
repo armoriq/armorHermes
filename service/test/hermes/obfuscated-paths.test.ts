@@ -7,7 +7,7 @@ import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
 
 const names = (command: string, cwd = "/ahp/dev/ws") => shellNamesDir(command, { cwd, home: "/ahp/dev", dir: "/ahp/dev/.armoriq" });
 
-describe("phase 2 review, round 3", () => {
+describe("obfuscated paths to the ArmorIQ folder", () => {
   test.each([
     ["cat $(echo ~)/.armo[r]iq/credentials.json"],
     ["cat `echo ~`/.armo[r]iq/credentials.json"],
@@ -15,7 +15,7 @@ describe("phase 2 review, round 3", () => {
     ["cat ${HOME%/}/.armo[r]iq/credentials.json"],
     ["cat $PWD/../.armo[r]iq/credentials.json"],
     ["cat ~+/../.armor'i'q/credentials.json"],
-    ["cat ~mohit/.armo[r]iq/credentials.json"],
+    ["cat ~someuser/.armo[r]iq/credentials.json"],
     ["cd $(echo ~) && cat .armor'i'q/credentials.json"],
     ["cat ~/.armo[[:alpha:]]iq/credentials.json"],
     ["cat ~/.armo[[:lower:]]iq/credentials.json"],
@@ -53,7 +53,7 @@ describe("phase 2 review, round 3", () => {
   });
 });
 
-describe("automated review of round 3", () => {
+describe("comments, brace sequences and bracket classes", () => {
   const forbidRmOnly = () => {
     const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "r", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "rm" }] }] }, HERMES_VOCABULARY);
     if (!c.ok) throw new Error(c.error);
@@ -76,7 +76,7 @@ describe("automated review of round 3", () => {
   });
 });
 
-describe("automated review of round 3, part 2", () => {
+describe("comments after expansions and unreadable bracket classes", () => {
   test("a comment after an expansion with a quote, backtick, $ or backslash needs approval", () => {
     const c = compilePolicy({ schemaVersion: "armor.policy.v1", defaults: { decision: "allow" }, statements: [{ id: "r", effect: "forbid", action: { type: "tool", eq: "Bash" }, conditions: [{ field: "bash.program", op: "eq", value: "rm" }] }] }, HERMES_VOCABULARY);
     if (!c.ok) throw new Error(c.error);

@@ -3,7 +3,7 @@ import type { BuiltinContext } from "../../src/core/builtin-rules.ts";
 import { decide } from "../../src/core/decide.ts";
 import { parsePlan as parsePlanFor } from "../../src/core/intent.ts";
 import { compilePolicy as compileFor, DEFAULT_POLICY_SOURCE } from "../../src/core/policy.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { CompiledPolicy, Plan, Session, SessionID, Token } from "../../src/core/types.ts";
 
 const compilePolicy = (raw: unknown) => compileFor(raw, OPENCODE.tools);

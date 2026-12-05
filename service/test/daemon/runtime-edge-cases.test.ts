@@ -7,7 +7,7 @@ import { fileLog } from "../../src/daemon/log.ts";
 import { answerWithin } from "../../src/daemon/server.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 
-describe("runtime review fixes (phase 2 review)", () => {
+describe("runtime edge cases", () => {
   test("a slow answer is replaced by the fallback inside the budget", async () => {
     const slow = new Promise<{ verdict: string }>((resolve) => setTimeout(() => resolve({ verdict: "allow" }), 500));
     expect(await answerWithin(slow, 20, () => ({ verdict: "deny" }))).toEqual({ verdict: "deny" });

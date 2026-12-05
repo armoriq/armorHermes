@@ -8,7 +8,7 @@ import { memoryLog } from "../adapter/support/log.ts";
 
 const lockFile = () => path.join(mkdtempSync("/tmp/ah-lk2-"), "daemon.lock");
 
-describe("instance lock (phase 2 review, round 2)", () => {
+describe("instance lock edge cases", () => {
   test("release leaves a lock that another process wrote", () => {
     const file = lockFile();
     const lock = acquireInstanceLock(file)!;

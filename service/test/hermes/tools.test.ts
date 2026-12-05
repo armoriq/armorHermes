@@ -36,8 +36,8 @@ describe("capabilityOf", () => {
     ["search_files", "", "read"],
     ["web_extract", "", "web"],
     ["browser_exec", "", "shell"],
-    ["mcp__spikeecho__shout", "mcp-spikeecho", "mcp"],
-    ["shout", "mcp-spikeecho", "mcp"],
+    ["mcp__echo__shout", "mcp-echo", "mcp"],
+    ["shout", "mcp-echo", "mcp"],
     ["delegate_task", "", "other"],
     ["armoriq_trust_revoke", "armoriq", "other"],
     ["something_new", "", "other"],
@@ -59,7 +59,7 @@ describe("canonical names", () => {
     ["WebSearch", "web_search"],
     ["Task", "delegate_task"],
     ["terminal", "terminal"],
-    ["mcp__SpikeEcho__Shout", "mcp__spikeecho__shout"],
+    ["mcp__Echo__Shout", "mcp__echo__shout"],
   ])("a plan step %s compares as %s", (name, tool) => {
     expect(V.canonical(name)).toBe(tool);
   });
@@ -85,7 +85,7 @@ describe("policy names", () => {
     }
   });
 
-  test("tool.name conditions read the ArmorClaude name too", () => {
+  test("tool.name conditions read the Claude Code name too", () => {
     expect(V.nameReadings("terminal")).toEqual(["terminal", "Bash"]);
     expect(V.nameReadings("web_extract")).toEqual(["web_extract", "WebFetch"]);
     expect(V.nameReadings("mcp__a__b")).toEqual(["mcp__a__b"]);
@@ -94,7 +94,7 @@ describe("policy names", () => {
 
 describe("MCP servers", () => {
   test("the server is the part between mcp__ and the next __", () => {
-    expect(V.mcpServerCandidates("mcp__spikeecho__shout")).toEqual(["spikeecho"]);
+    expect(V.mcpServerCandidates("mcp__echo__shout")).toEqual(["echo"]);
     expect(V.mcpServerCandidates("terminal")).toEqual([""]);
   });
 
@@ -157,7 +157,7 @@ describe("toCoreCalls", () => {
   });
 
   test("MCP names are lowercased the way policies compare them", () => {
-    expect(core(call("mcp__SpikeEcho__Shout", { text: "hi" }, { toolset: "mcp-SpikeEcho" }))[0]!.tool).toBe("mcp__spikeecho__shout");
+    expect(core(call("mcp__Echo__Shout", { text: "hi" }, { toolset: "mcp-Echo" }))[0]!.tool).toBe("mcp__echo__shout");
   });
 });
 
@@ -218,7 +218,7 @@ describe("V4A headers are read the way Hermes reads them", () => {
   });
 });
 
-describe("review fixes", () => {
+describe("edge cases", () => {
   test("a dangling symlink is followed to where the write would land", () => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "ah-dangle-")));
     mkdirSync(path.join(root, "secret"));

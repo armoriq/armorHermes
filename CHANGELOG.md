@@ -5,7 +5,6 @@
 ### Added
 
 - Design doc for ArmorHermes (`docs/DESIGN.md`).
-- Hermes plugin build guide (`docs/HERMES_PLUGIN_GUIDE.md`).
 - Phase 1 plugin core (`armorhermes/`): self-protection guard, decision gate on `pre_tool_call` and `tool_execution`, local service client and fallback posture, model tools, `/armor help` and `status`, session banner and plan directive, audit and usage events with redaction.
 - Protocol and guard docs (`docs/PROTOCOL.md`, `docs/GUARD.md`).
 - Phase 2 scaffold for the local service (`service/`): TypeScript package on Node 22+, `@armoriq/sdk` 0.8.24.

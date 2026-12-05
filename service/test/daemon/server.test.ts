@@ -131,7 +131,7 @@ describe("state files", () => {
   });
 });
 
-describe("socket limits (phase 2 review)", () => {
+describe("socket limits", () => {
   test("a connection that never sends a full line is closed after the idle timeout", async () => {
     const paths = home();
     await start(paths);

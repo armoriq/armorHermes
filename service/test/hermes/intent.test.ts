@@ -206,7 +206,7 @@ describe("a registered plan reaches the decider", () => {
   });
 });
 
-describe("revoke review fixes (phase 2 review)", () => {
+describe("revoke", () => {
   test("a minted plan cannot be revoked while signed out, and stays in effect", async () => {
     const sessions = createSessionStore();
     await setup({ sessions }).handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
@@ -227,7 +227,7 @@ describe("revoke review fixes (phase 2 review)", () => {
   });
 });
 
-describe("plan step arguments (phase 2 review)", () => {
+describe("plan step arguments", () => {
   test("steps[].arguments from the Hermes tool schema become the step's inputs", async () => {
     const s = setup();
     await s.handlers.register_plan({ args: { goal: "g", steps: [{ action: "terminal", arguments: { command: "ls" } }] }, ids: ids() });
@@ -235,7 +235,7 @@ describe("plan step arguments (phase 2 review)", () => {
   });
 });
 
-describe("policy_read and revoke wording (phase 2 review)", () => {
+describe("policy_read and revoke wording", () => {
   test("reading one rule by id says it is not available yet and still gives the summary", async () => {
     const out = await setup().handlers.policy_read({ args: { id: "no-rm" }, ids: ids() });
     expect(out.ok).toBe(true);
@@ -250,7 +250,7 @@ describe("policy_read and revoke wording (phase 2 review)", () => {
   });
 });
 
-describe("session to conversation (phase 2 review)", () => {
+describe("session to conversation", () => {
   test("a session id seen with a conversation id finds that conversation's plan", async () => {
     const s = setup();
     await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
@@ -260,7 +260,7 @@ describe("session to conversation (phase 2 review)", () => {
   });
 });
 
-describe("ids fall back to task_id (phase 2 review, round 2)", () => {
+describe("ids fall back to task_id", () => {
   test("a plan registered with only a task id is kept under it", async () => {
     const s = setup();
     const out = await s.handlers.register_plan({ args: plan(["Bash"]), ids: { session_id: "", conversation_id: "", task_id: "t-9" } });

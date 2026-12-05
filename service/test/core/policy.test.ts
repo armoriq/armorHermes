@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { compilePolicy as compileFor, DEFAULT_POLICY_SOURCE } from "../../src/core/policy.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { CompiledPolicy, SessionID } from "../../src/core/types.ts";
 
 const compilePolicy = (raw: unknown) => compileFor(raw, OPENCODE.tools);
@@ -36,7 +36,7 @@ describe("compilePolicy", () => {
     expect(compilePolicy({ ...ir([]), intentRequired: "no" })).toEqual({ ok: false, error: "intentRequired must be a boolean" });
   });
 
-  test("reads ArmorClaude's policy state file shape", () => {
+  test("reads the policy state file shape", () => {
     const policy = compile({ version: 2, updatedAt: "x", policy: ir([{ id: "no-bash", effect: "forbid", action: { type: "tool", eq: "Bash" } }], "allow") });
     expect(evaluate(policy, "bash").effect).toBe("forbid");
     expect(evaluate(policy, "read").effect).toBe("permit");
@@ -94,7 +94,7 @@ describe("evaluate", () => {
     expect(evaluate(compile(ir([], "allow")), "bash")).toMatchObject({ effect: "permit", ruleId: null });
   });
 
-  test("ArmorClaude tool names select the OpenCode tool they mean", () => {
+  test("Claude Code tool names select the OpenCode tool they mean", () => {
     const policy = compile(
       ir(
         [
@@ -170,7 +170,7 @@ describe("evaluate", () => {
     expect(evaluate(policy, "apply_patch", patch("*** Update File: /etc/hosts", "@@", "*** Add File: b.ts"))).toMatchObject({ effect: "require_approval", ruleId: "etc" });
   });
 
-  test("tool.name conditions accept ArmorClaude and OpenCode spellings", () => {
+  test("tool.name conditions accept Claude Code and OpenCode spellings", () => {
     const policy = compile(
       ir(
         [

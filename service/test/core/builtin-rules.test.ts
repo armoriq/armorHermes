@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkBuiltin, type BuiltinContext } from "../../src/core/builtin-rules.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { SessionID } from "../../src/core/types.ts";
 
 const ctx: BuiltinContext = {

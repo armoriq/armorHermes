@@ -6,7 +6,7 @@ import { startServer } from "../../src/daemon/server.ts";
 import { resolvePaths } from "../../src/paths.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 
-describe("instance lock (phase 2 review)", () => {
+describe("instance lock", () => {
   test("the lock file is never seen empty: it is created with the pid in it", () => {
     const file = path.join(mkdtempSync("/tmp/ah-lock-"), "daemon.lock");
     const lock = acquireInstanceLock(file);

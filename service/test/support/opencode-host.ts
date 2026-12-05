@@ -1,6 +1,6 @@
 import type { ProductConfig, ToolVocabulary } from "../../src/core/product.ts";
 
-// armorOpenCode's tool vocabulary, used only by the copied core tests.
+// OpenCode's tool vocabulary: a second host the core tests run against.
 
 export const OPENCODE_TOOLS: ReadonlySet<string> = new Set([
   "bash", "read", "write", "edit", "apply_patch", "grep", "glob", "list", "webfetch", "websearch", "task",
@@ -11,7 +11,7 @@ export const OPENCODE_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "read", "grep", "glob", "list", "webfetch", "websearch", "todoread", "todowrite",
 ]);
 
-// ArmorClaude names that differ from OpenCode's by more than case.
+// Claude Code names that differ from OpenCode's by more than case.
 export const CLAUDE_TO_OPENCODE: ReadonlyMap<string, string> = new Map([
   ["multiedit", "edit"],
   ["agent", "task"],
@@ -20,7 +20,7 @@ export const CLAUDE_TO_OPENCODE: ReadonlyMap<string, string> = new Map([
   ["ls", "list"],
 ]);
 
-// For policies written against ArmorClaude's tool.name values.
+// For policies written against Claude Code tool.name values.
 export const OPENCODE_TO_CLAUDE: ReadonlyMap<string, string> = new Map([
   ["bash", "Bash"],
   ["read", "Read"],
@@ -41,7 +41,7 @@ export function sanitizeMcpPart(part: string): string {
   return part.replace(/[^A-Za-z0-9_-]/g, "_");
 }
 
-// ArmorClaude's mcp__server__tool as OpenCode's server_tool; null when the name is not in that form.
+// Claude Code's mcp__server__tool as OpenCode's server_tool; null when the name is not in that form.
 export function mcpToolName(name: string): string | null {
   if (!name.startsWith("mcp__")) return null;
   const sep = name.indexOf("__", 6);
@@ -62,7 +62,7 @@ export function patchPaths(patchText: string): string[] {
   return out;
 }
 
-// Plans written with ArmorClaude names (Bash, MultiEdit, mcp__server__tool)
+// Plans written with Claude Code names (Bash, MultiEdit, mcp__server__tool)
 // resolve to the OpenCode tool they mean.
 function canonical(action: string): string {
   const trimmed = action.trim();

@@ -4,7 +4,7 @@ import { shellNamesDir } from "../../src/hermes/shell-guard.ts";
 const DIR = "/ahp/dev/.armoriq";
 const names = (command: string) => shellNamesDir(command, { cwd: "/ahp/dev/ws", home: "/ahp/dev", dir: DIR });
 
-describe("shell words that reach ~/.armoriq (phase 2 review)", () => {
+describe("shell words that reach ~/.armoriq", () => {
   test.each([
     ["cat ~/.arm?riq/credentials.json"],
     ["cat ~/.arm*/credentials.json"],

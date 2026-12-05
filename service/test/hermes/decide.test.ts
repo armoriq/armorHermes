@@ -245,13 +245,13 @@ describe("v2 holds", () => {
   test("an MCP call is held with its server and tool", async () => {
     const seen: HeldCall[] = [];
     const bundle = bundleOf("      shout: hold\n", "  approvalDefaults: {approvers: 1, roles: [admin]}\n");
-    const d = decider({ mode: "monitor", orgMonitor: { monitor: false, notices: false }, mcpGate: gate({ "spike-echo": "approved" }), bundle, resolveHold: async (held) => (seen.push(held), { kind: "hold", ruleId: null, reason: "x" }) });
-    await d.decide(request("mcp__spike_echo__shout", { text: "hi" }, { toolset: "mcp-spike-echo" }));
-    expect(seen[0]?.mcp).toEqual({ server: "spike-echo", tool: "shout" });
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: false, notices: false }, mcpGate: gate({ "demo-echo": "approved" }), bundle, resolveHold: async (held) => (seen.push(held), { kind: "hold", ruleId: null, reason: "x" }) });
+    await d.decide(request("mcp__demo_echo__shout", { text: "hi" }, { toolset: "mcp-demo-echo" }));
+    expect(seen[0]?.mcp).toEqual({ server: "demo-echo", tool: "shout" });
   });
 });
 
-describe("shell words that reach ~/.armoriq (phase 2 review)", () => {
+describe("shell words that reach ~/.armoriq", () => {
   test.each([["cat ~/.arm?riq/credentials.json"], ["cd ~ && cat .arm*/x"]])("%s is denied in every mode", async (command) => {
     const d = decider({ mode: "monitor", orgMonitor: { monitor: true, notices: false } });
     const v = await d.decide(request("terminal", { command }));
@@ -264,7 +264,7 @@ describe("shell words that reach ~/.armoriq (phase 2 review)", () => {
   });
 });
 
-describe("indirect targets are judged as what they do (phase 2 review)", () => {
+describe("indirect targets are judged as what they do", () => {
   test("a cron script is judged as a shell call by a Bash rule", async () => {
     const v = await decider({ mode: "monitor", policy: policyOf(forbid("no-bash", "Bash")) }).decide(request("cronjob_manage", { action: "create", script: "x.sh", no_agent: true }));
     expect(v.verdict === "deny" && v.message).toContain("no-bash");
@@ -281,7 +281,7 @@ describe("indirect targets are judged as what they do (phase 2 review)", () => {
   });
 });
 
-describe("plan step cursor (phase 2 review)", () => {
+describe("plan step cursor", () => {
   test("an allowed planned call reports its step so the cursor moves on", async () => {
     const steps: [string, number][] = [];
     const planned: Session = { ...session("c1", "enforce"), plan: { id: "p", hash: "h", goal: "g", steps: [{ action: "Bash", tool: "terminal" }, { action: "Bash", tool: "terminal" }], revision: 1, registeredInMessage: "u" }, token: { status: "active", jwt: "j", expiresAt: 1_900_000_000_000, deniedTools: new Set(), heldTools: new Set() } };
@@ -291,7 +291,7 @@ describe("plan step cursor (phase 2 review)", () => {
   });
 });
 
-describe("the workspace boundary does not move with cd (phase 2 review)", () => {
+describe("the workspace boundary does not move with cd", () => {
   test("a relative write from a cwd outside the declared workspace is outside", async () => {
     const bundle = bundleOf("      Bash: allow\n", "  files:\n    allowOutsideWorkspace: false\n");
     const d = decider({ mode: "monitor", bundle });
@@ -302,7 +302,7 @@ describe("the workspace boundary does not move with cd (phase 2 review)", () => 
   });
 });
 
-describe("ids (phase 2 review)", () => {
+describe("ids", () => {
   test("a call with no session_id is decided under its conversation or task id", async () => {
     const v = await decider({ mode: "monitor" }).decide({ ...request("terminal", { command: "ls" }), ids: { session_id: "", conversation_id: "c9", tool_call_id: "" } });
     expect(v).toEqual({ verdict: "allow" });
@@ -311,7 +311,7 @@ describe("ids (phase 2 review)", () => {
   });
 });
 
-describe("time budget (phase 2 review, round 2)", () => {
+describe("time budget", () => {
   test("a fail-closed check that hangs is cut off inside the budget: changes denied, reads run", async () => {
     const d = decider({ mode: "monitor", budgetMs: 60, failClosed: () => new Promise<string | null>(() => {}) });
     const started = Date.now();

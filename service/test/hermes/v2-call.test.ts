@@ -48,7 +48,7 @@ describe("v2 facts for Hermes calls", () => {
     expect(call.derived.host).toBe("a.example");
   });
 
-  test("ArmorClaude names reach Hermes tools", () => {
+  test("Claude Code names reach Hermes tools", () => {
     expect(v2("terminal", { command: "ls" }).names).toEqual(["terminal", "Bash"]);
     expect(v2("web_search", { query: "x" }).capabilities).toEqual(["web.search"]);
   });
@@ -69,7 +69,7 @@ describe("shell operands fail closed", () => {
   });
 });
 
-describe("operand forms that point outside (phase 2 review)", () => {
+describe("operand forms that point outside", () => {
   test.each([
     ["cp evil $T/cron.d/x"],
     ["cp evil $(echo /etc)/x"],
@@ -87,7 +87,7 @@ describe("operand forms that point outside (phase 2 review)", () => {
   });
 });
 
-describe("shell operands from the live cwd, and expanded forms (phase 2 review)", () => {
+describe("shell operands from the live cwd, and expanded forms", () => {
   test("a relative operand resolves against the live cwd, the boundary stays the workspace", () => {
     const mapped = toCoreCalls({ tool: "terminal", toolset: "", args: { command: "rm passwd" }, cwd: "/ahtest/etc", combinedInput: null }, { home, sessionId: "s" as SessionID, callId: "c" });
     const call = v2CallOf(mapped.calls[0]!, { capability: "shell", toolset: "", home, workspace: WS, cwd: "/ahtest/etc", at: 0 });

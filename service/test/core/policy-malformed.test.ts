@@ -9,7 +9,7 @@ const withCondition = (op: string, value: unknown) => ({
   statements: [{ id: "p", effect: "permit", action: { type: "tool", eq: "*" }, conditions: [{ field: "bash.program", op, value }] }],
 });
 
-describe("policy compile fails closed on malformed input (phase 2 review)", () => {
+describe("policy compile fails closed on malformed input", () => {
   test.each([[2], [true], [null], [{}]])("a schemaVersion of %p is refused", (schemaVersion) => {
     expect(compile({ schemaVersion, statements: [] }).ok).toBe(false);
   });
@@ -37,7 +37,7 @@ const forbid = (action: Record<string, unknown>, conditions: unknown[] = []) => 
   return c.policy;
 };
 
-describe("selector types and hosts (phase 2 review)", () => {
+describe("selector types and hosts", () => {
   test("an mcp_server selector reaches every tool of that server", () => {
     const p = forbid({ type: "mcp_server", eq: "github" });
     expect(p.evaluate(call("mcp__github__create_issue")).effect).toBe("forbid");

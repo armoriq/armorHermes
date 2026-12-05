@@ -15,10 +15,10 @@ const until = async (check: () => boolean) => {
 };
 
 describe("parseServerList", () => {
-  test("conmap-auto /mcp/my-servers rows are approved", () => {
+  test("/mcp/my-servers rows are approved", () => {
     expect(parseServerList({ success: true, data: [{ mcpId: "m1", name: "github", url: "https://mcp.github.com" }] })).toEqual([{ name: "github", status: "approved" }]);
   });
-  test("armorClaude shapes with explicit statuses", () => {
+  test("rows with explicit statuses", () => {
     expect(parseServerList({ servers: [{ mcpName: "linear", status: "denied" }, { mcpName: "x", status: "weird" }] })).toEqual([
       { name: "linear", status: "denied" },
       { name: "x", status: "denied" },
@@ -32,7 +32,7 @@ describe("parseServerList", () => {
 });
 
 describe("createMcpGate", () => {
-  test("an unknown server is unapproved and registered once, in the background, as armorClaude does", async () => {
+  test("an unknown server is unapproved and registered once, in the background", async () => {
     const backend = stubBackend({});
     stops.push(backend.stop);
     const gate = createMcpGate({ access: () => ({ login: backend.login, client: "armorhermes/0.1.0" }), log: memoryLog(), ownServer: "armoriq" });

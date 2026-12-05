@@ -78,7 +78,7 @@ describe("decideV2", () => {
     expect(out.enforced?.policy?.name).toBe("Agent hold");
   });
 
-  test("a rule written for ArmorClaude's Bash reaches run_command", () => {
+  test("a rule written for Claude Code's Bash reaches run_command", () => {
     const out = decideV2(agentOf([entry("Org no Bash", "org", "active", doc("org-bash", ORG, "      Bash: block\n"))]), run("ls"));
     expect(out.enforced?.verdict).toBe("block");
   });

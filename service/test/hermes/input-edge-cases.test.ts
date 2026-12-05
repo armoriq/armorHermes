@@ -11,7 +11,7 @@ const map = (tool: string, args: Record<string, unknown>, extra: Record<string, 
   toCoreCalls({ tool, toolset: "", args, cwd: "/ahtest/ws", workspace: "/ahtest/proj", combinedInput: null, hermesHome: "/ahtest/.hermes", ...extra }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
 const reads = (m: ReturnType<typeof map>) => m.calls.filter((c) => c.tool === "read_file").map((c) => c.args.path);
 
-describe("phase 2 review, round 2", () => {
+describe("shell words, V4A patches and session ids", () => {
   test("a glob with an invalid range never throws, and later words are still checked", () => {
     expect(() => names("ls /ahp/dev/[z-a]* ~/.armoriq/credentials.json")).not.toThrow();
     expect(names("ls /ahp/dev/[z-a]* ~/.armoriq/credentials.json")).toBe(true);
@@ -50,7 +50,7 @@ describe("phase 2 review, round 2", () => {
   });
 });
 
-describe("media and cron inputs read like Hermes (phase 2 review, round 2)", () => {
+describe("media and cron inputs read like Hermes", () => {
   test("delegate_task images inside tasks[] and as one string are judged", () => {
     expect(reads(map("delegate_task", { tasks: [{ goal: "g", images: ["~/.armoriq/credentials.json"] }, { goal: "h", images: "b.png" }] }))).toEqual(["/ahtest/.armoriq/credentials.json", "/ahtest/ws/b.png", "/ahtest/proj/b.png"]);
     expect(reads(map("delegate_task", { tasks: [{ goal: "g" }], images: " /ahtmp/x.png" }))).toEqual(["/ahtmp/x.png"]);
@@ -72,7 +72,7 @@ describe("media and cron inputs read like Hermes (phase 2 review, round 2)", () 
   });
 });
 
-describe("automated review of round 2", () => {
+describe("ANSI-C quoting and deep braces", () => {
   test("$'...' quoting with an escaped quote does not confuse the continuation join", () => {
     expect(names("echo $'it\\'s'; cat ~/.armo\\\nriq/x")).toBe(true);
   });
@@ -83,7 +83,7 @@ describe("automated review of round 2", () => {
   });
 });
 
-describe("automated review of round 2, part 2", () => {
+describe("file:// paths, cron scripts and $$", () => {
   test("file:// drops the prefix like Hermes, ~ and relative included", () => {
     expect(reads(map("vision_analyze", { image_url: "file://~/.armoriq/k" }))).toEqual(["/ahtest/.armoriq/k"]);
     expect(reads(map("vision_analyze", { image_url: "file://%2e%2e/x" }))).toEqual(["/ahtest/ws/%2e%2e/x", "/ahtest/proj/%2e%2e/x"]);

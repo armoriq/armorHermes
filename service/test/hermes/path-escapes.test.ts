@@ -16,7 +16,7 @@ const insideOnly = () => agentOf([entry("Stay inside", "org", "active", doc("ins
 const names = (command: string) => shellNamesDir(command, { cwd: "/ahp/dev/ws", home: "/ahp/dev", dir: DIR });
 const map = (tool: string, args: Record<string, unknown>, cwd = "/ahtest/ws") => toCoreCalls({ tool, toolset: "", args, cwd, workspace: cwd, combinedInput: null }, { home: "/ahtest", sessionId: "s" as SessionID, callId: "c" });
 
-describe("security re-review (phase 2 review, round 2)", () => {
+describe("paths that reach outside the workspace", () => {
   test.each([
     ["D=$(printf .arm)oriq; cat ~/$D/c*"],
     ["cat ~/${X}${Y}/*"],
@@ -65,7 +65,7 @@ describe("security re-review (phase 2 review, round 2)", () => {
   });
 });
 
-describe("automated review of round 2, part 3", () => {
+describe("redirections, program paths and $ parity", () => {
   test("<> opens the file for writing too", () => {
     const m = toCoreCalls({ tool: "terminal", toolset: "", args: { command: "cat <> /etc/x" }, cwd: WS, workspace: WS, combinedInput: null }, { home: "/Users/dev", sessionId: "s" as SessionID, callId: "c" });
     const call = v2CallOf(m.calls[0]!, { capability: "shell", toolset: "", home: "/Users/dev", workspace: WS, cwd: WS, at: 0 });
@@ -90,7 +90,7 @@ describe("automated review of round 2, part 3", () => {
   });
 });
 
-describe("round 3 review", () => {
+describe("comma lists and relative media paths", () => {
   const searched = (p: string) => map("search_files", { pattern: "x", path: p }).calls.map((c) => c.args.path);
 
   test("a comma list splits on commas only and keeps spaces inside a part, like Hermes", () => {

@@ -9,7 +9,7 @@ const WS = `${HOME}/ws`;
 const map = (tool: string, args: Record<string, unknown>, extra: Partial<HermesCall> = {}) =>
   toCoreCalls({ tool, toolset: "", args, cwd: WS, combinedInput: null, ...extra }, { home: HOME, sessionId: "s" as SessionID, callId: "c" });
 
-describe("V4A headers the way Python reads them (phase 2 review)", () => {
+describe("V4A headers the way Python reads them", () => {
   test("Python whitespace between tokens and around the path", () => {
     const [c] = map("patch", { patch: "*** Begin Patch\n***\u001cAdd\u001fFile:\u0085/ahtmp/cron.d/x\u0085\n+x\n*** End Patch" }).calls;
     expect(V.multiFileEdit(c!)).toEqual(["/ahtmp/cron.d/x"]);
@@ -21,7 +21,7 @@ describe("V4A headers the way Python reads them (phase 2 review)", () => {
   });
 });
 
-describe("web_extract items the way Hermes reads them (phase 2 review)", () => {
+describe("web_extract items the way Hermes reads them", () => {
   test("an object item is judged by its url or href", () => {
     expect(map("web_extract", { urls: [{ url: "http://blocked.example/x" }, { href: "https://h.example/" }] }).calls.map((c) => c.args.url)).toEqual(["http://blocked.example/x", "https://h.example/"]);
   });
@@ -36,7 +36,7 @@ describe("web_extract items the way Hermes reads them (phase 2 review)", () => {
   });
 });
 
-describe("paths keep the case the disk has (phase 2 review)", () => {
+describe("paths keep the case the disk has", () => {
   test("a path typed in another case resolves to the real name", () => {
     const root = realpathSync(mkdtempSync("/tmp/ah-case-"));
     mkdirSync(path.join(root, "Secret"));
@@ -47,7 +47,7 @@ describe("paths keep the case the disk has (phase 2 review)", () => {
   });
 });
 
-describe("process input with terminal control characters (phase 2 review)", () => {
+describe("process input with terminal control characters", () => {
   test.each([["cat ~/.armZ\x7foriq/x\n"], ["rm\x08\x08ls\n"], ["\x15rm -rf /\n"]])("%j is uncheckable", (input) => {
     expect(map("process_manage", { action: "submit", data: input }, { combinedInput: input }).uncheckable).not.toBeNull();
   });
@@ -57,7 +57,7 @@ describe("process input with terminal control characters (phase 2 review)", () =
   });
 });
 
-describe("tools that run code or reach files indirectly (phase 2 review)", () => {
+describe("tools that run code or reach files indirectly", () => {
   test("browser_exec is shell and its code is checked", () => {
     expect(capabilityOf("browser_exec", "")).toBe("shell");
     expect(V.policyNames("Bash")).toContain("browser_exec");

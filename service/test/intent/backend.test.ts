@@ -13,7 +13,7 @@ describe("mint payload pieces", () => {
     });
   });
 
-  test("the local policy compiles as ArmorClaude sends it", () => {
+  test("the local policy compiles as the other ArmorIQ plugins send it", () => {
     const statements = [
       { id: "a", effect: "forbid" as const, action: { eq: "terminal" } },
       { id: "b", effect: "permit" as const, action: { in: ["read_file", "write_file"] } },

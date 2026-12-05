@@ -22,7 +22,7 @@ const policy = compile({
 });
 
 describe("compilePolicy with a non-OpenCode vocabulary", () => {
-  test("ArmorClaude tool names reach the host's tools and conditions read its argument fields", () => {
+  test("Claude Code tool names reach the host's tools and conditions read its argument fields", () => {
     expect(evaluate(policy, "shell_exec", { Cmd: "rm -rf /" })).toMatchObject({ effect: "forbid", ruleId: "no-rm" });
     expect(evaluate(policy, "shell_exec", { command: "rm -rf /" }).effect).toBe("permit");
     expect(evaluate(policy, "patch_file", { Target: "secrets/key" })).toMatchObject({ effect: "forbid", ruleId: "no-secrets" });

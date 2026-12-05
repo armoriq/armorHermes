@@ -13,7 +13,7 @@ const login = (apiKey: string): Login => ({ backend: "http://backend.test", apiK
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const forbidAll = { schemaVersion: "armor.policy.v1", defaults: { decision: "deny" }, statements: [{ id: "org-no", effect: "forbid", action: { type: "tool", eq: "*" } }] };
 
-describe("policy source (phase 2 review)", () => {
+describe("policy source", () => {
   test.each([[null], ["text"], [{ version: 3 }]])("a malformed body %p keeps the org policy instead of dropping it", async (bad) => {
     let body: unknown = { version: 2, policy: forbidAll };
     const src = createPolicySource({
@@ -35,7 +35,7 @@ describe("policy source (phase 2 review)", () => {
   });
 });
 
-describe("MCP gate (phase 2 review)", () => {
+describe("MCP gate", () => {
   test("a sync that finishes after the login changed is discarded", async () => {
     let access: BackendAccess | null = { login: login("ak_1"), client: "armorhermes/test" };
     let release: (r: Response) => void = () => {};

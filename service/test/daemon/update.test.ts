@@ -212,7 +212,7 @@ describe("the updater", () => {
   });
 });
 
-describe("update review fixes", () => {
+describe("update safety checks", () => {
   const read = (file: string) => readFileSync(file, "utf8");
 
   test("a release whose bundle is not the tagged, newer version is rejected", async () => {

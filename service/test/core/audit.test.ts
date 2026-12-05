@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { toAuditRow, type AuditInput } from "../../src/core/audit.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { Decision, Plan, Session, SessionID } from "../../src/core/types.ts";
 
 const AT = Date.parse("2026-10-11T10:00:01.000Z");
@@ -50,7 +50,7 @@ function build(overrides: Partial<AuditInput>) {
 }
 
 describe("toAuditRow", () => {
-  test("a successful in-plan call carries the plan, its step and armorClaude's attribution", () => {
+  test("a successful in-plan call carries the plan, its step and the plugin's attribution", () => {
     expect(build({})).toEqual({
       plan_id: "plan-1",
       session_id: "ses_root",

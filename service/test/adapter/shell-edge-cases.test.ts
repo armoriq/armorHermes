@@ -8,7 +8,7 @@ const programs = (command: string) => {
   return parsed.ok ? parsed.segments.map((s) => s.argv[0] ?? "") : null;
 };
 
-describe("shell parser review fixes (phase 2 review)", () => {
+describe("shell parser edge cases", () => {
   test("backslash-newline joins the word as bash does", () => {
     expect(programs("r\\\nm -rf /x")).toEqual(["rm"]);
     expect(programs("echo 'a\\\nb'")).toEqual(["echo"]);
@@ -41,7 +41,7 @@ const permitAll: CompiledPolicy = { hash: "h", intentRequired: false, evaluate: 
 const call = (command: string): ToolCall => ({ sessionId: "s" as SessionID, callId: "c", tool: "terminal", args: { command, workdir: "/ws" } });
 const effect = (command: string) => segmentedPolicy(permitAll, { isShell: () => true, home: "/home/dev" }).evaluate(call(command)).effect;
 
-describe("segmented policy review fixes (phase 2 review)", () => {
+describe("segmented policy edge cases", () => {
   test("a dynamic program needs approval", () => {
     expect(effect("$CMD -rf /x")).toBe("require_approval");
     expect(effect("ls -la")).toBe("permit");
