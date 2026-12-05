@@ -29,7 +29,7 @@ export function defaultPolicyState(now: Date = new Date()): PolicyState {
   return { version: 0, updatedAt: now.toISOString(), updatedBy: null, policy: DEFAULT_POLICY_SOURCE, history: [] };
 }
 
-// Accepts the state file and a bare policy file (the shape before phase 3).
+// Accepts the state file and a bare policy file (the older shape).
 export function readPolicyState(text: string): PolicyStateRead {
   let raw: unknown;
   try {

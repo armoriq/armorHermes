@@ -22,7 +22,7 @@ type DrainState = "empty" | "more" | "blocked";
 
 // The backend rejects a row that fails CreateAuditLogDto with this prefix; resending cannot help.
 const isPermanent = (error: string) => error.startsWith("invalid row:");
-// conmap stops writing a batch when its time budget runs out and defers the remaining rows.
+// The backend stops writing a batch when its time budget runs out and defers the remaining rows.
 const isDeferred = (error: string) => /deferred for retry/i.test(error);
 const tooLarge = (f: Failure) => f.status === PAYLOAD_TOO_LARGE;
 

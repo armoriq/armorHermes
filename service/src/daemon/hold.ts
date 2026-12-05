@@ -32,7 +32,7 @@ function scopeOf(held: HeldCall, builtinServer: string): Scope {
 const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 
-// The reference flow is ArmorClaude's resolveV2Hold: /iap/sdk/enforce spends an approved request for this
+// /iap/sdk/enforce spends an approved request for this
 // exact call, and a call still held files one request (reused until the backend spends it).
 export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
   const { log } = opts;

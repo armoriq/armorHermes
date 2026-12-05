@@ -3,9 +3,9 @@ import type { ToolCall } from "./types.ts";
 // Everything in the decision core that names the host agent. The decision
 // order and reason codes are fixed; only these names vary by product.
 export type ProductConfig = {
-  // Audit client_id and the X-ArmorIQ-Client product, e.g. "armorantigravity".
+  // Audit client_id and the X-ArmorIQ-Client product, e.g. "armorhermes".
   slug: string;
-  // Audit agent_id, e.g. "antigravity".
+  // Audit agent_id, e.g. "hermes".
   agentId: string;
   // Input key that carries a subagent's own session id on its root's audit rows.
   childSessionKey: string;
@@ -17,10 +17,10 @@ export type ToolVocabulary = {
   // Tools that need no plan; the backend's denied and held lists still apply.
   readOnly: ReadonlySet<string>;
   // A legacy policy rule naming one of these stays a tool rule even when it is
-  // also a shell program name (OpenCode's `grep`).
+  // also a shell program name (a host's own `grep` tool).
   native: ReadonlySet<string>;
   // The name plan steps and calls are compared by. Both sides pass through it,
-  // so ArmorClaude-style names in a plan reach the native tool they mean.
+  // so a plan written with another host's tool names (`Bash`) reaches the native tool it means.
   canonical(name: string): string;
   // Every native tool a policy action selector value reaches, the value itself
   // included. Names must be lowercase: calls are looked up by lowercased tool name.

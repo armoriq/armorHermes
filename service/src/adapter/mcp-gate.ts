@@ -34,7 +34,7 @@ export type McpGateOptions = {
 const STATUSES: ReadonlySet<string> = new Set<McpServerStatus>(["approved", "denied", "pending"]);
 const isStatus = (v: unknown): v is McpServerStatus => typeof v === "string" && STATUSES.has(v);
 
-// armorClaude reads `{servers}` or a bare array; conmap-auto answers `{success, data}`
+// The backend answers `{servers}`, a bare array or `{success, data}`
 // with `{mcpId, name, url}` rows. A server the org registered counts as approved
 // when the row has no status; a status this code does not know counts as denied.
 export function parseServerList(data: unknown): { name: string; status: McpServerStatus }[] {
@@ -54,7 +54,7 @@ export function parseServerList(data: unknown): { name: string; status: McpServe
   return out;
 }
 
-// PRD 7.1 E7, after armorClaude's engine.mjs MCP deny-by-default gate.
+// MCP servers are denied by default until the org approves them.
 export function createMcpGate(options: McpGateOptions): McpGate {
   const { log } = options;
   const statuses = new Map<string, McpServerStatus>(options.initial ?? []);
@@ -105,8 +105,8 @@ export function createMcpGate(options: McpGateOptions): McpGate {
     async sync() {
       const access = options.access();
       if (!access) return { kind: "skipped", reason: "not logged in" };
-      // /mcp/servers is what armorClaude calls, but conmap-auto guards it with a
-      // dashboard JWT; /mcp/my-servers is the API-key route for the same org list.
+      // /mcp/servers can need a dashboard session; /mcp/my-servers is the API-key route for the same
+      // org list.
       let route = "/mcp/servers";
       let res = await backendRequest(access, { method: "GET", path: route, ...request });
       if (!res.ok && (res.status === 401 || res.status === 403 || res.status === 404)) {

@@ -62,9 +62,8 @@ function fingerprint(s: Stats | null): string {
   return s ? `${s.ino}:${s.size}:${s.mtimeMs}` : "missing";
 }
 
-// Local file layer ported from armorOpenCode src/state/policy-source.ts; the
-// backend layer from armorClaude syncActivePolicyFromBackend. A confirmed org
-// policy is enforced over the local file, as on ArmorClaude; the local file
+// Two layers: the local policy file and the org policy pulled from the backend.
+// A confirmed org policy is enforced over the local file; the local file
 // applies when the org has none. A failed or invalid pull keeps whatever was
 // enforced before; it never loosens.
 export function createPolicySource(options: PolicySourceOptions): PolicySource {
@@ -188,7 +187,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
     const body = res.data;
     options.onOrgMode?.({ mode: body.enforcementMode === "shadow" ? "shadow" : "enforce", notices: body.monitorNotices === true });
     const version = typeof body.version === "number" ? body.version : 0;
-    // conmap-auto returns policy:null until an admin confirms one; the local policy then applies.
+    // The backend returns policy:null until an admin confirms one; the local policy then applies.
     if (body.policy === null || body.policy === undefined) {
       if (remote) log.info("org has no confirmed policy any more; using the local policy");
       remote = null;

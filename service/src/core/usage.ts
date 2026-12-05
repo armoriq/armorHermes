@@ -104,7 +104,7 @@ export type UsageCallSession = { sessionId: string; armored: true; repo?: string
 
 export type UsageParts = { snapshots: UsageSnapshot[]; calls: UsageCallSession[] };
 
-// ArmorAntigravity keys records by message:part. Hermes has no part, so an empty partId keeps the
+// Records are keyed by message:part. Hermes has no part, so an empty partId keeps the
 // key exactly as the caller built it (the Hermes api_request_id, or turn_id:api_call_count).
 export const callKey = (step: Pick<StepUsage, "messageId" | "partId">) =>
   step.partId ? `${step.messageId}:${step.partId}` : step.messageId;

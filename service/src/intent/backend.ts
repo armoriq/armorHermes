@@ -19,7 +19,7 @@ export interface ClientIdentity {
 
 export interface SdkBackendOptions {
   readonly client: ClientIdentity;
-  // The compiled local policy sent as `policy` on the mint (ArmorClaude intent.mjs); OpenCode sends undefined.
+  // The compiled local policy sent as `policy` on the mint ; undefined when there is none.
   mintPolicy(): Record<string, unknown> | undefined;
   readonly loadSdk?: () => Promise<Sdk>;
 }
@@ -39,7 +39,7 @@ export function toSdkPlan(plan: Draft): { goal: string; steps: Record<string, un
 }
 
 // The SDK reads only planId and rawToken.token on revoke and reanchor; the backend resolves the rest from
-// planId. `token: undefined` drops the field from the body, as ArmorOpenCode's request does.
+// planId. `token: undefined` drops the field from the body.
 function minimalToken(planId: string): IntentToken {
   return {
     tokenId: planId,
@@ -145,7 +145,7 @@ export function createSdkBackend(options: SdkBackendOptions): IntentBackend {
           const token = await client.getIntentToken(capture, options.mintPolicy(), TOKEN_VALIDITY_SECONDS, { contextId });
           const validation: Record<string, unknown> = token.policyValidation ?? {};
           // validated:false means the org has no agent or active policy, and the backend then lists every
-          // requested tool as denied. That is "no opinion", not a deny (PRD appendix A).
+          // requested tool as denied. That is "no opinion", not a deny.
           const backendChecked = validation.validated !== false;
           const expiresAtSec = Number(token.expiresAt);
           if (!token.planId) throw new Error("token response has no plan_id");

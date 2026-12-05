@@ -20,7 +20,7 @@ function stripTrailingSlashes(url: string): string {
   return end === url.length ? url : url.slice(0, end);
 }
 
-// API-key call shaped like armorClaude backend-client.mjs, with the client header PRD 4a requires on every call.
+// API-key call, with the client header the backend requires on every call.
 export async function backendRequest(
   access: BackendAccess,
   request: { method: "GET" | "POST" | "PUT"; path: string; body?: unknown; headers?: Readonly<Record<string, string>>; fetch?: Fetch; timeoutMs?: number },

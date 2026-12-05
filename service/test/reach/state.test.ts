@@ -5,7 +5,7 @@ import path from "node:path";
 import { runPing } from "../../src/reach/ping.ts";
 import { claimDay, countsDir, ensureInstallId, environmentFor, pingEnabled } from "../../src/reach/state.ts";
 
-// The install-ping contract v1, copied from armorOpenCode (see service/UPSTREAM.md).
+// The install-ping contract v1, shared with the other ArmorIQ plugins.
 const contract = JSON.parse(readFileSync(path.join(import.meta.dir, "../fixtures/install-ping-v1.json"), "utf8")) as {
   schema: { required: string[]; properties: Record<string, { type?: string; pattern?: string }> };
   origins: Record<string, string[]>;

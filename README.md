@@ -287,7 +287,7 @@ hermes plugins validate ./armorhermes
 | `armorhermes/guard.py`, `programs.py`, `shell_syntax.py` | Self-protection guard |
 | `armorhermes/gate.py`, `client.py`, `posture.py` | Decision gate, service client, fallback when the service is not running |
 | `armorhermes/agent_tools.py`, `commands.py`, `notices.py`, `observe.py` | Model tools, `/armor`, banner and directive, events |
-| `service/` | The local ArmorHermes service; `service/UPSTREAM.md` lists code copied from other ArmorIQ plugins |
+| `service/` | The local ArmorHermes service |
 | `tests/` | Unit tests; `tests/integration/` drives real Hermes |
 
 Pull requests target `dev`, stay under 1,000 changed lines, and need signed commits and one approval.

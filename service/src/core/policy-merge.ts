@@ -75,7 +75,7 @@ function narrowStatement(statement: Statement, others: readonly Bundle[], tools:
   return [statement];
 }
 
-// ArmorClaude scripts/lib/policy-merge.mjs at ede564e, plus narrowStatement.
+// The policy merge shared with the other ArmorIQ plugins, plus narrowStatement.
 // Only the built-in templates are merged; a test checks every set of them.
 // ponytail: hand-written bundles with conditional permits can still merge a deny into a hold (never a permit); a per-call evaluator would close it.
 export function mergePolicies(policies: readonly unknown[], options: { readonly name?: string; readonly description?: string }, tools: ToolVocabulary): unknown {

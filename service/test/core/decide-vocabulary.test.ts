@@ -45,7 +45,7 @@ describe("decide with a non-OpenCode vocabulary", () => {
     expect(run("patch_file", { Target: "a.ts" })).toEqual({ kind: "allow", stepIndex: 1, paramMismatch: false });
   });
 
-  test("a tool outside the plan is drift, with the upstream reason", () => {
+  test("a tool outside the plan is drift, with the shared reason", () => {
     expect(run("multi_patch", { Targets: ["a.ts"] })).toEqual({
       kind: "deny",
       code: "intent_drift",

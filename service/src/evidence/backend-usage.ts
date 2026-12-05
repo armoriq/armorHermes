@@ -46,7 +46,7 @@ export type UsageSdk = {
 
 const AUTH_STATUSES = new Set([401, 402, 403]);
 
-// A stream conmap no longer has fences like a new generation: initializing again recreates it.
+// A stream the backend no longer has fences like a new generation: initializing again recreates it.
 export const isFenced = (r: UsageResult<unknown>) => !r.ok && r.status === 409 && /generation|initialize the usage stream/i.test(r.reason);
 
 // The SDK client is loaded only from a pump, never on the hook path.
@@ -88,7 +88,7 @@ function toSdkBatch(batch: UsageBatch): TokenUsageBatch {
 
 export const newBatchId = () => randomUUID();
 
-// One directory per backend, product, user and device, as ArmorClaude live-usage liveDir.
+// One directory per backend, product, user and device.
 export function scopeDir(dataDir: string, login: Login): string {
   const id = createHash("sha256")
     // The key is part of the id: API-key logins have no user id, and two keys must never share a queue.
@@ -230,7 +230,7 @@ export function updateSession<T>(dir: string, id: string, fn: (state: SessionSta
 }
 
 // ponytail: a session file keeps every step, so a very long session rewrites a growing file on each
-// save (as upstream). Steps cannot be pruned safely: a replayed event for a pruned step would resend
+// save. Steps cannot be pruned safely: a replayed event for a pruned step would resend
 // its hour with a smaller total. Upgrade path: store per-hour sums plus the keys seen per hour.
 export function mergeSteps(state: SessionState, steps: readonly StepUsage[]): SessionState {
   const seen = new Set(state.steps.map((s) => callKey(s)));

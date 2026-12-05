@@ -10,24 +10,24 @@ import { memoryLog } from "../adapter/support/log.ts";
 
 type Call = { tool: string; toolset: string; args: Record<string, unknown> };
 type Recorded = { hermes: Call; verdict: "allow" | "deny" };
+// Verdicts the reference plugin gave for the same calls, recorded once with the same policies.
 type Fixture = {
-  armorClaude: { repo: string; commit: string };
   home: string;
   workspace: string;
   scenarios: { name: string; policy: { rules: unknown[]; intentRequired: boolean }; verdicts: Recorded[] }[];
 };
 
-const fixture: Fixture = JSON.parse(readFileSync(path.join(import.meta.dir, "../fixtures/armorclaude-parity.json"), "utf8"));
+const fixture: Fixture = JSON.parse(readFileSync(path.join(import.meta.dir, "../fixtures/policy-parity.json"), "utf8"));
 
-// Where ArmorHermes decides differently from ArmorClaude on purpose.
+// Where ArmorHermes decides differently from the reference plugin on purpose.
 const DIFFERENCES: { scenario: string; tool: string; hermes: "allow" | "deny"; why: string }[] = [
-  { scenario: "*", tool: "mcp__spikeecho__shout", hermes: "allow", why: "signed out is Monitor: MCP server approvals come from the workspace" },
+  { scenario: "*", tool: "mcp__echo__shout", hermes: "allow", why: "signed out is Monitor: MCP server approvals come from the workspace" },
   { scenario: "deny Write", tool: "patch", hermes: "deny", why: "a V4A patch can add files, so Write rules reach patch" },
 ];
 
-function expected(scenario: string, call: Call, claude: "allow" | "deny"): "allow" | "deny" {
+function expected(scenario: string, call: Call, reference: "allow" | "deny"): "allow" | "deny" {
   const diff = DIFFERENCES.find((d) => (d.scenario === "*" || d.scenario === scenario) && d.tool === call.tool);
-  return diff ? diff.hermes : claude;
+  return diff ? diff.hermes : reference;
 }
 
 function sourceOf(policy: Fixture["scenarios"][number]["policy"]): PolicySource {
@@ -39,7 +39,7 @@ function sourceOf(policy: Fixture["scenarios"][number]["policy"]): PolicySource 
 
 const session = (id: SessionID): Session => ({ id, parentId: null, mode: "monitor", plan: null, token: null, stepCursor: 0, revisionsThisMessage: 0, currentMessageId: null });
 
-describe(`parity with ${fixture.armorClaude.repo}@${fixture.armorClaude.commit.slice(0, 7)} (signed out, local policy)`, () => {
+describe("parity with the reference plugin (signed out, local policy)", () => {
   for (const scenario of fixture.scenarios) {
     const decide = createHermesDecider({
       policy: sourceOf(scenario.policy),

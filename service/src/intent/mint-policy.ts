@@ -15,7 +15,7 @@ const actionValues = (action: MintPolicyStatement["action"]): readonly string[] 
 
 const unique = (values: readonly string[]) => [...new Set(values.filter((v) => v.trim()))];
 
-// ArmorClaude policy-compiler.mjs compilePolicyForSdkIntent. The local IR is already enforced before the
+// Compiles the policy sent with an intent mint. The local IR is already enforced before the
 // mint, so the CSRG token policy allows every plan path and carries the statements for the backend.
 export function compileMintPolicy<S extends MintPolicyStatement>(ir: MintPolicyIr<S>, policyHash: string): Record<string, unknown> {
   const allowed: string[] = [];

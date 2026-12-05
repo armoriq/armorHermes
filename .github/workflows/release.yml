@@ -1,7 +1,7 @@
 name: Release
 
 # Tags cut a draft stable release; a manual dispatch builds the dev channel or a draft stable release.
-# Nothing runs on a branch push: phase 5 has no public release yet (DESIGN.md §6.7).
+# Nothing runs on a branch push.
 on:
   push:
     tags: ["v*"]
