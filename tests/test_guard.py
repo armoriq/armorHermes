@@ -288,7 +288,6 @@ def test_code_that_builds_a_protected_path_is_blocked(guard, cwd, code):
         "from pathlib import Path\nprint(sorted(p.name for p in (Path.home() / 'work').iterdir()))",
         "import os\nprint(os.path.join(os.environ['HOME'], 'notes', 'a' + '.txt'))",
         "x = 'abc'[::-1] + chr(65)\nprint(x)",
-        "def f(:\n  pass",
     ],
 )
 def test_code_that_builds_an_ordinary_path_is_allowed(guard, cwd, code):
@@ -349,3 +348,37 @@ def test_huge_strings_keep_their_ends(guard, cwd):
 
 def test_code_whose_strings_are_too_big_to_build_is_blocked(guard, cwd):
     assert blocked(guard, "execute_code", {"code": "s = 'a' * 60000\nt = s.replace('', s)"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(:\n  pass",
+        "# -*- coding: utf-7 -*-\nopen('/x/+AC4-armoriq/k').read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s.replace('x', '')).read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s[50000:50008]).read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s.strip('x')).read()",
+    ],
+)
+def test_python_code_that_cannot_be_checked_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_clipped_strings_allow_reads_of_their_ends(guard, cwd):
+    code = "s = 'x' * 100000\nprint(len(s), s[:10], s[-10:], s.startswith('x'), str(s)[:3])"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+def test_format_widths_are_not_expanded(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print('%.999999999f' % 1, '{:>999999999}'.format(1))"}, cwd)
+
+
+def test_process_input_that_is_not_python_is_not_parsed_strictly(guard, cwd):
+    assert not blocked(guard, "process_manage", {"action": "write", "session_id": "p", "data": "ls -la ("}, cwd)
+
+
+def test_clipped_strings_keep_exact_ends_when_repeated_or_trimmed(guard, cwd):
+    ok = "s = b'x' * 1024 * 1024 * 16\nt = ('y' * 100000)[:-1]\nprint(len(s), t[1:])"
+    assert not blocked(guard, "execute_code", {"code": ok}, cwd)
+    bad = "s = ('x' * 100000 + '/.armo') * 3\nopen(s[:-1] + 'oriq').read()"
+    assert blocked(guard, "execute_code", {"code": bad}, cwd)

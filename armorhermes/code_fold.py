@@ -5,7 +5,7 @@ import re
 import warnings
 from string import Formatter
 
-CLIP = 4096
+CLIP = 1 << 15
 MAX_WORK = 1 << 22
 MIN_BUDGET = 1 << 20
 PATH_TYPES = {"Path", "PurePath", "PosixPath", "PurePosixPath"}
@@ -15,7 +15,10 @@ STR_METHODS = {
     "replace", "lower", "upper", "casefold", "strip", "lstrip", "rstrip", "removeprefix", "removesuffix",
     "split", "rsplit",
 }  # fmt: skip
-PERCENT_WIDTH = re.compile(r"%[-#0 +]*[\d*]")
+PERCENT_PLAIN = re.compile(r"%(?![sdir%])")
+CODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+UTF8 = {"utf-8", "utf8", "utf_8", "utf-8-sig"}
+KEEPS_ENDS = (ast.BinOp, ast.JoinedStr, ast.FormattedValue, ast.NamedExpr, ast.List, ast.Tuple)
 ENVIRON = {"os.environ", "environ"}
 Value = str | int | list | slice
 
@@ -24,14 +27,21 @@ class _Uncheckable(Exception):
     pass
 
 
-def folded_strings(code: str, home: str) -> list[str] | None:
-    """Strings the code holds or builds from constants; [] if it is not Python, None if it cannot be checked."""
+class _Clipped(str):
+    """A long string cut to its first and last CLIP characters around a NUL."""
+
+
+def folded_strings(code: str, home: str, strict: bool = False) -> list[str] | None:
+    """Strings the code holds or builds from constants. None if it cannot be checked; when the text may not be
+    Python at all (strict False), [] if it does not parse."""
+    if any(CODING.match(line) and CODING.match(line).group(1).lower() not in UTF8 for line in code.splitlines()[:2]):
+        return None
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
             tree = ast.parse(code)
         except (SyntaxError, ValueError):
-            return []
+            return None if strict else []
         except (RecursionError, MemoryError):
             return None
     folder = _Folder(home, max(MIN_BUDGET, 4 * len(code)))
@@ -40,6 +50,10 @@ def folded_strings(code: str, home: str) -> list[str] | None:
     except (_Uncheckable, RecursionError, MemoryError):
         return None
     return list(folder.found)
+
+
+def _mult_or_mod(node: ast.AST) -> bool:
+    return isinstance(node, ast.BinOp) and not isinstance(node.op, (ast.Add, ast.Div, ast.Mult))
 
 
 def _dotted(node: ast.expr) -> str:
@@ -53,18 +67,45 @@ def _dotted(node: ast.expr) -> str:
     return ""
 
 
-def _clip(value: Value | None) -> Value | None:
+def _clip(value: Value | None, force: bool = False) -> Value | None:
     """Keep the start and end of a long string: a path built onto padding still ends in the path."""
-    if isinstance(value, str) and len(value) > 2 * CLIP + 1:
-        return value[:CLIP] + "\0" + value[-CLIP:]
+    if isinstance(value, str) and (force or len(value) > 2 * CLIP + 1):
+        return _Clipped(value[:CLIP] + "\0" + value[-CLIP:] if len(value) > 2 * CLIP + 1 else value)
     return value
+
+
+def _clipped(value: Value | None) -> bool:
+    return isinstance(value, _Clipped) or (isinstance(value, list) and any(isinstance(item, _Clipped) for item in value))
 
 
 def _repeat(text: str, count: int) -> str:
     if len(text) * max(count, 0) <= 2 * CLIP + 1:
         return text * count
     cover = text * (CLIP // len(text) + 1)
-    return cover[:CLIP] + "\0" + cover[-CLIP:]
+    return _Clipped(cover[:CLIP] + "\0" + cover[-CLIP:])
+
+
+def _clipped_index(text: _Clipped, index: int | slice) -> Value:
+    """Read a clipped string where its kept start and end make the answer exact, else refuse."""
+    if "\0" not in text:
+        return _clip(text[index], force=True)
+    head, tail = text.split("\0", 1)
+    if isinstance(index, int):
+        if 0 <= index < len(head) or (tail and -len(tail) <= index < 0):
+            return text[index]
+        raise _Uncheckable
+    lower, upper = index.start, index.stop
+    front = lower is None or 0 <= lower <= len(head)
+    back = upper is None or (tail and -len(tail) <= upper < 0)
+    if index.step not in (None, 1):
+        raise _Uncheckable
+    if upper is not None and 0 <= upper <= len(head) and front:
+        return head[index]
+    if lower is not None and tail and -len(tail) <= lower < 0 and (upper is None or -len(tail) <= upper < 0):
+        return tail[index]
+    if front and back:
+        return _Clipped(head[lower:] + "\0" + tail[:upper])
+    raise _Uncheckable
 
 
 def _join(parts: list[str]) -> str:
@@ -96,7 +137,14 @@ class _Folder:
 
     def _leave(self, node: ast.AST) -> None:
         if isinstance(node, ast.expr) and not (isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)):
-            value = _clip(self._value(node))
+            value = self._value(node)
+            if value is not None and not isinstance(node, (ast.Constant, ast.Name, ast.Subscript, ast.Call)):
+                tainted = any(_clipped(self.values.get(child)) for child in ast.iter_child_nodes(node))
+                if tainted and not (isinstance(node, KEEPS_ENDS) and not _mult_or_mod(node)):
+                    raise _Uncheckable
+                value = _clip(value, force=tainted and isinstance(value, str))
+            elif isinstance(node, ast.Call):
+                value = _clip(value)
             if value is not None:
                 self.values[node] = value
                 if isinstance(value, str):
@@ -178,10 +226,12 @@ class _Folder:
     def _binop(self, op: ast.operator, left: Value | None, right: Value | None) -> str | None:
         if isinstance(op, ast.Mult):
             text, count = (left, right) if isinstance(left, str) else (right, left)
+            if isinstance(text, _Clipped):
+                return text if isinstance(count, int) and count > 0 else None
             if isinstance(text, str) and isinstance(count, int):
                 return _repeat(text, count)
             return None
-        if isinstance(op, ast.Mod) and isinstance(left, str) and not PERCENT_WIDTH.search(left):
+        if isinstance(op, ast.Mod) and isinstance(left, str) and not PERCENT_PLAIN.search(left.replace("%%", "")):
             items = right if isinstance(right, list) else [right]
             self._fit(len(left) + left.count("%") * max((len(str(item)) for item in items), default=0))
             try:
@@ -202,12 +252,30 @@ class _Folder:
         target, index = self.values.get(node.value), self.values.get(node.slice)
         if not isinstance(target, (str, list)) or not isinstance(index, (int, slice)):
             return None
+        if isinstance(target, _Clipped):
+            return _clipped_index(target, index)
         try:
             return target[index]
         except (IndexError, ValueError):
             return None
 
     def _call(self, node: ast.Call) -> Value | None:
+        if not any(_clipped(self.values.get(arg)) for arg in node.args):
+            return self._plain_call(node)
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+        owner = _dotted(func.value) if isinstance(func, ast.Attribute) else ""
+        keeps_ends = name in {"str", "reversed", "joinpath", *PATH_TYPES} or (
+            owner in PATH_MODULES and name in {"join", "abspath", "normpath", "expanduser"}
+        )
+        value = self._plain_call(node)
+        if value is None:
+            return None
+        if not keeps_ends:
+            raise _Uncheckable
+        return _clip(value, force=True)
+
+    def _plain_call(self, node: ast.Call) -> Value | None:
         args = [self.values.get(arg) for arg in node.args]
         func = node.func
         name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
@@ -232,6 +300,8 @@ class _Folder:
         receiver = self.values.get(func.value) if isinstance(func, ast.Attribute) else None
         if not isinstance(receiver, str):
             return None
+        if _clipped(receiver) or any(_clipped(arg) for arg in args):
+            return self._clipped_call(name, receiver, args)
         if name == "join" and len(args) == 1 and isinstance(args[0], (str, list)):
             if not all(isinstance(item, str) for item in args[0]):
                 return None
@@ -252,6 +322,15 @@ class _Folder:
                 return getattr(str, name)(receiver, *args)
             except (TypeError, ValueError):
                 return None
+        return None
+
+    def _clipped_call(self, name: str, receiver: str, args: list[Value | None]) -> Value | None:
+        if name == "joinpath" and all(isinstance(arg, str) for arg in args):
+            return _clip(self._paths([receiver, *args]), force=True)
+        if name in SAME_VALUE and isinstance(receiver, _Clipped):
+            return receiver
+        if name in STR_METHODS or name in {"join", "format", "expanduser"}:
+            raise _Uncheckable
         return None
 
     def _format(self, template: str, args: list[Value | None]) -> str | None:

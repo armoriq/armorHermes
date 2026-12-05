@@ -168,6 +168,31 @@ def is_python(program: str) -> bool:
     return program.rstrip("0123456789.") in PYTHONS
 
 
+def python_code(rest: list[str]) -> list[str]:
+    """The code a python command line runs with -c, if any."""
+    skip = False
+    for i, word in enumerate(rest):
+        if skip:
+            skip = False
+            continue
+        if word in {"-W", "-X"}:
+            skip = True
+            continue
+        if not word.startswith("-") or word in {"-", "--"} or word.startswith("--"):
+            if word.startswith("--") and word != "--":
+                continue
+            return []
+        for j, flag in enumerate(word[1:], start=2):
+            if flag == "m":
+                return []
+            if flag == "c":
+                return [word[j:]] if word[j:] else rest[i + 1 : i + 2]
+            if flag in "WX":
+                skip = j == len(word)
+                break
+    return []
+
+
 def has_code_flag(words: list[str]) -> bool:
     return any(
         w in LONG_CODE_FLAGS or (w.startswith("-") and not w.startswith("--") and bool(set(w[1:]) & {"c", "e", "E"}))
