@@ -75,7 +75,9 @@ def _clip(value: Value | None, force: bool = False) -> Value | None:
 
 
 def _clipped(value: Value | None) -> bool:
-    return isinstance(value, _Clipped) or (isinstance(value, list) and any(isinstance(item, _Clipped) for item in value))
+    return isinstance(value, _Clipped) or (
+        isinstance(value, list) and any(isinstance(item, _Clipped) for item in value)
+    )
 
 
 def _repeat(text: str, count: int) -> str:
