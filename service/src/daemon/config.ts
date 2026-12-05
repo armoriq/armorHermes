@@ -10,6 +10,9 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = { backendUrl: null, channel: "stable", forceMonitor: false };
 
+// For the CLI, which reads the config without a service log.
+export const QUIET_LOG: Log = { info: () => {}, warn: () => {}, error: () => {} };
+
 export function readConfig(file: string, log: Log): Config {
   let raw: unknown;
   try {
@@ -21,6 +24,6 @@ export function readConfig(file: string, log: Log): Config {
   if (typeof raw !== "object" || raw === null) return DEFAULT_CONFIG;
   const backendUrl = "backendUrl" in raw && typeof raw.backendUrl === "string" && raw.backendUrl.trim() ? raw.backendUrl.trim() : null;
   const channel = "channel" in raw && raw.channel === "dev" ? "dev" : "stable";
-  const forceMonitor = "mode" in raw && raw.mode === "monitor";
+  const forceMonitor = "forceMonitor" in raw && raw.forceMonitor === true;
   return { backendUrl, channel, forceMonitor };
 }

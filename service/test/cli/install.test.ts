@@ -207,6 +207,21 @@ describe("installFromDir", () => {
     }
   });
 
+  test("a reinstall keeps forceMonitor", async () => {
+    const src = source();
+    const h = harness();
+    try {
+      await installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      const file = path.join(h.paths.stateDir, "config.json");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), forceMonitor: true }));
+      await installFromDir({ env: { HOME: h.home }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps);
+      expect(JSON.parse(readFileSync(file, "utf8")).forceMonitor).toBe(true);
+    } finally {
+      clean(h.home);
+      clean(src);
+    }
+  });
+
   test("the dev channel writes the staging backend", async () => {
     const src = source();
     const h = harness();

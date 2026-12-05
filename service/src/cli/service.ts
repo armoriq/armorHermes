@@ -194,8 +194,21 @@ function startLaunchd(deps: ServiceDeps, file: string): void {
     booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
   }
   if (booted.code === 0) return;
-  // bootstrap fails over SSH, where the legacy load still works; load exits 0 even when it fails, so check the job.
-  if (deps.run(["launchctl", "load", "-w", file]).code !== 0 || deps.run(["launchctl", "print", job]).code !== 0) must(booted, "launchctl bootstrap");
+  // Still racing after the retries: launchd has not let go of the old job, and a legacy load would only find it.
+  if (booted.code === LAUNCHD_EIO) must(booted, "launchctl bootstrap");
+  // bootstrap fails over SSH, where there is no GUI domain and the legacy load still works. load exits 0 even when
+  // it fails and loads into the caller's domain, so check with `launchctl list`, which looks there.
+  if (deps.run(["launchctl", "load", "-w", file]).code !== 0 || deps.run(["launchctl", "list", LABEL]).code !== 0) must(booted, "launchctl bootstrap");
+}
+
+// Best effort after a failed start: the old unit file is back, so start the job it describes again.
+function restartPrevious(deps: ServiceDeps, file: string): void {
+  if (deps.platform === "darwin") {
+    deps.run(["launchctl", "bootstrap", domain(deps), file]);
+    return;
+  }
+  deps.run(["systemctl", "--user", "daemon-reload"]);
+  deps.run(["systemctl", "--user", "restart", `${SYSTEMD_UNIT}.service`]);
 }
 
 // A failed start restores the unit that was there before, so a re-install never leaves a broken
@@ -219,7 +232,10 @@ export function installService(deps: ServiceDeps): ServiceUnit {
     }
   } catch (error) {
     if (previous === null) unlinkSync(unit.file);
-    else writeFileSync(unit.file, previous, { mode: 0o644 });
+    else {
+      writeFileSync(unit.file, previous, { mode: 0o644 });
+      restartPrevious(deps, unit.file);
+    }
     throw error;
   }
   return unit;

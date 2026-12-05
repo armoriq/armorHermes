@@ -411,6 +411,7 @@ nothing_installed() {
   [[ ! -e "${HERMES_HOME:-${HOME}/.hermes}/plugins/armorhermes" ]] || return 1
   [[ ! -e "${HOME}/Library/LaunchAgents/ai.armoriq.armorhermes.plist" ]] || return 1
   [[ ! -e "${HOME}/.config/systemd/user/armorhermes.service" ]] || return 1
+  [[ ! -e "${HOME}/.armoriq/armorhermes/bin" && ! -e "${HOME}/.armoriq/armorhermes/bin.prev" ]] || return 1
   [[ "${PURGE}" -eq 0 || ! -e "${HOME}/.armoriq/armorhermes" ]]
 }
 
