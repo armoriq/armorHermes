@@ -5,7 +5,7 @@
 import { verify } from "node:crypto";
 
 export const RELEASE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAh0+QQtLJWNnFLlHMDsYTtaFVquIo+27B7Xwv9mdw66Y=
+MCowBQYDK2VwAyEAoMN5nd5st/Z7lMy7KLcFg/qqoRBykHx9hkKSFYfic+o=
 -----END PUBLIC KEY-----
 `;
 
