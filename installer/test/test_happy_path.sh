@@ -21,7 +21,9 @@ assert_file_contains "hermes plugins doctor armorhermes --ci" "${RECORD}"
 if [[ "$(uname -s)" == "Darwin" ]]; then
   assert_file_contains "launchctl bootstrap" "${RECORD}"
 else
-  assert_file_contains "systemctl --user enable --now armorhermes.service" "${RECORD}"
+  # enable, then restart: an upgrade must run the new files, and `enable --now` leaves a running unit alone.
+  assert_file_contains "systemctl --user enable armorhermes.service" "${RECORD}"
+  assert_file_contains "systemctl --user restart armorhermes.service" "${RECORD}"
 fi
 
 assert_present "${home}/.armoriq/armorhermes/bin/armorhermes-service"
