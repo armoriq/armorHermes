@@ -4,7 +4,7 @@ ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-ag
 
 ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off.
 
-> **Status: in development, not for production.** Phases 0–3 are built: the Hermes plugin core, the local ArmorIQ service that makes policy decisions, and the `/armor` policy commands. Without the service the plugin runs its self-protection guard and treats the service as "not running" (see [Without the service](#without-the-service)).
+> **Status: developer preview.** There is no published release yet; install from source as described below. Expect changes before 1.0.
 
 ## Contents
 
@@ -15,7 +15,6 @@ ArmorHermes checks every tool call Hermes makes before it runs: shell commands, 
 - [Data and privacy](#data-and-privacy)
 - [Security model](#security-model)
 - [Development](#development)
-- [Roadmap](#roadmap)
 - [Docs](#docs)
 
 ## How it works
@@ -44,19 +43,14 @@ ArmorIQ local service
 
 ## Features
 
-Built to match the other ArmorIQ plugins (ArmorClaude, ArmorCodex, ArmorOpenCode, ArmorAntigravity). Status by phase:
-
-| Feature | Status |
-|---|---|
-| Self-protection guard: secrets, Hermes and ArmorIQ settings, plugin files, managed config, Hermes install, tamper commands | ✅ phase 1 |
-| Gate on every tool call, fail-closed in Block mode, reads keep working when the service is not running | ✅ phase 1 |
-| Model tools: register plan, read policy, reanchor, revoke, delegate | ✅ phase 1 (need the service) |
-| `/armor help` and `/armor status` | ✅ phase 1 |
-| Session banner, plan directive, audit and usage events | ✅ phase 1 (sent to the service) |
-| Workspace modes Quiet / Show in chat / Block, org + local policy, intent tokens, holds, MCP server approval, folder rules | ✅ phase 2 |
-| Full `/armor` policy commands: templates, drafts, profiles, MCP approve/deny, telemetry setting, first-run picker | ✅ phase 3 |
-| Traces and usage reporting (opt-in) | ✅ phase 4 |
-| One-line installer, org lock, self-update, uninstall that keeps your login | ✅ phase 5 |
+- Self-protection guard: secrets, Hermes and ArmorIQ settings, plugin files, managed config, the Hermes install and tamper commands, in every mode
+- A gate on every tool call that fails closed in Block mode and keeps reads working when the service is not running
+- Workspace modes Quiet, Show in chat and Block, with the organisation policy, a local policy, intent plans and tokens, holds, MCP server approval and folder rules
+- Model tools to register a plan, read the policy, and reanchor, revoke or delegate trust
+- `/armor` commands: status, templates, drafts, profiles, MCP approvals and the telemetry setting, with a first-run picker
+- A session banner, a plan directive and a desktop status-bar item
+- Opt-in traces and usage reporting
+- An installer with signed releases, self-update, an organisation lock, and an uninstall that keeps your login
 
 ## Install (developer preview)
 
@@ -96,7 +90,7 @@ Then start a Hermes session and run `/armor status`. Without a sign-in the servi
 |---|---|
 | `--skip-login` | Install without signing in (monitor mode). |
 | `--force-login` | Sign in again even when a login exists. |
-| `--dev` (or `install_armorhermes_dev.sh` from a checkout) | The dev channel and `https://staging-api.armoriq.ai`. |
+| `--dev` (or `install_armorhermes_dev.sh` from a checkout) | The dev channel and the ArmorIQ dev backend. |
 | `--org` | Also write the organisation lock (needs `sudo`). |
 | `--org-telemetry` | With `--org`, turn telemetry on for every signed-in user. Without it, `--org` turns org telemetry off. |
 | `--org-remove` | Take the ArmorHermes lock out of the managed config and put back what was there before the first `--org` (needs `sudo`). |
@@ -119,7 +113,7 @@ The plugin is removed first; if Hermes refuses, the uninstall stops and changes 
 
 ### Updates
 
-Every six hours the service checks its channel's release (`latest` on stable, `dev-latest` on dev). It verifies the signature and channel of `SHA256SUMS` and the archive's SHA-256, checks that the staged bundle is the tagged, newer version and starts (`version`), keeps the running build in `bin.prev/`, swaps its own bundle and exits 75; launchd and systemd start it again. If the new build fails to start three times before it has run for a minute, the wrapper puts `bin.prev/` back and that build is never installed again. For an installer install it also moves the plugin pin with `hermes plugins install … --force --ref <new commit>`; a catalog install is never moved (catalog pins change by PR). The next session banner names the update once. `ARMORHERMES_NO_AUTO_UPDATE=1` turns the checks off.
+Every six hours the service checks its channel's release (`latest` on stable, `dev-latest` on dev). It verifies the signature and channel of `SHA256SUMS` and the archive's SHA-256, checks that the staged bundle is the tagged, newer version and starts (`version`), keeps the running build in `bin.prev/`, swaps its own bundle and exits 75; launchd and systemd start it again. If the new build has not run for a minute by its fourth start, the wrapper puts `bin.prev/` back and that build is never installed again. For an installer install it also moves the plugin pin with `hermes plugins install … --force --ref <new commit>`; a catalog install is never moved (catalog pins change by PR). The next session banner names the update once. `ARMORHERMES_NO_AUTO_UPDATE=1` turns the checks off.
 
 ### Lock it on for an organisation
 
@@ -141,7 +135,7 @@ model:
 
 Other keys are kept. Hermes replaces a list wholesale, so the pinned `enabled` list is every user's list on this machine: include every plugin people need, because they can no longer enable or disable other plugins themselves. Org telemetry follows the last `--org` run. `/armor status` shows `Org lock: on` only when every pin is there. `armorhermes-lock.json` beside the managed config records what each pinned key held before the first `--org`. `--org-remove` puts those keys back, keeps any the admin changed since, and deletes a config or folder the lock created, so users control their plugins again. Under the lock, `hermes plugins disable armorhermes` still prints "disabled", but the managed lists win and the plugin stays on.
 
-What the lock does not stop: `--safe-mode`, `hermes plugins remove armorhermes`, deleting `~/.hermes/plugins/armorhermes`, `--ignore-user-config` and a `HERMES_MANAGED_DIR` that points elsewhere all turn ArmorHermes off, and the org lock stops none of them: it pins only the plugin lists (so `hermes plugins disable` and `config set` cannot unload it), approvals and the runtime.
+What the lock cannot stop is listed in [docs/HERMES_HARNESS_LIMITATIONS.md](docs/HERMES_HARNESS_LIMITATIONS.md).
 
 ## Using it
 
@@ -215,7 +209,7 @@ Its outbound connections are:
 
 | Destination | When | What is sent |
 |---|---|---|
-| Your ArmorIQ backend (`api.armoriq.ai`, or `staging-api.armoriq.ai` on dev) | Signed in | Policy pulls, audit rows, and (with telemetry on) traces, usage, the daily ping and history backfill. Nothing is sent while signed out. |
+| Your ArmorIQ backend (`api.armoriq.ai`, or the dev backend with `--dev`) | Signed in | Policy pulls, audit rows, and (with telemetry on) traces, usage, the daily ping and history backfill. Nothing is sent while signed out. |
 | `api.github.com` and the release asset URLs | Every 6 hours, unless `ARMORHERMES_NO_AUTO_UPDATE=1` | The release check and archive download. It sends only a `User-Agent` (`armorhermes/<version>`); no install id, login or usage data. |
 
 The plugin itself never opens a network connection: it writes to the local socket. The org lock is read from the local root-owned managed config. The daily ping uses `~/.armoriq/install-id`; the update check does not.
@@ -225,11 +219,7 @@ The plugin itself never opens a network connection: it writes to the local socke
 - Only you can change policy. `/armor` requests are signed with the service key, which the guard keeps unreadable, so a tool the agent starts cannot send one. A confirmed workspace policy is enforced over local changes; local changes apply when the org has none.
 - The self-protection guard runs before any policy decision, in every mode. What it protects, the commands it blocks on purpose, and its known limits are in [docs/GUARD.md](docs/GUARD.md).
 - The guard is defence in depth, not a sandbox. It checks code as text, so code that builds a protected path at run time gets past it; the policy service decides on shell and code capability. For an organisation, the managed config above plus normal file permissions is the strongest lock Hermes offers, with the limits listed there. For untrusted work, run Hermes with a Docker or SSH terminal backend.
-- Hermes limits that no plugin can close:
-  - Tools another plugin runs with `ctx.dispatch_tool` skip all hooks.
-  - Another plugin's `pre_tool_call` `modify` can change arguments after ArmorIQ decided.
-  - `--safe-mode`, `hermes plugins remove armorhermes`, deleting `~/.hermes/plugins/armorhermes`, `--ignore-user-config` and a `HERMES_MANAGED_DIR` that points elsewhere all turn ArmorHermes off, and the org lock stops none of them: it pins only the plugin lists (so `hermes plugins disable` and `config set` cannot unload it), approvals and the runtime.
-  - The Codex app-server runtime runs its own shell and patch tools without plugin hooks.
+- Some things no Hermes plugin can see or stop, such as tools another plugin runs or `--safe-mode`. They are listed in [docs/HERMES_HARNESS_LIMITATIONS.md](docs/HERMES_HARNESS_LIMITATIONS.md).
 
 Report security issues privately to the ArmorIQ team, not in a public issue.
 
@@ -290,19 +280,7 @@ hermes plugins validate ./armorhermes
 | `service/` | The local ArmorHermes service |
 | `tests/` | Unit tests; `tests/integration/` drives real Hermes |
 
-Pull requests target `dev`, stay under 1,000 changed lines, and need signed commits and one approval.
-
-## Roadmap
-
-| Phase | Scope | Status |
-|---|---|---|
-| 0 | Record real Hermes hook payloads, settle the open questions | ✅ done |
-| 1 | Python plugin core: guard, gate, client, tools, command, events, wiring | ✅ done |
-| 2 | ArmorHermes' own local service: policy, plan and token, holds, MCP gate, folder rules, audit outbox, gateway notices, desktop status bar | ✅ done |
-| 3 | Full `/armor` policy commands | ✅ done |
-| 4 | Traces, usage and cost reporting (opt-in) | ✅ done |
-| 5 | Installer, org lock, self-update, product registration | ✅ done |
-| 6 | Hardening: latency budget, CI on macOS and Linux, docs | planned |
+Pull requests target `dev` and need signed commits.
 
 ## Docs
 

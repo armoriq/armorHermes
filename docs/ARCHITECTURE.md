@@ -52,7 +52,7 @@ Before changing anything, the model calls `armoriq_register_intent_plan` with it
 
 ## Failure behaviour
 
-- If the service does not answer (not running, timeout, malformed or unsigned reply), Block mode blocks every call that is not a read. Monitor mode lets calls run.
+- If the service is not running, Block mode blocks every call that is not a read. If it times out or sends a malformed or unsigned reply, Block mode blocks reads too. Monitor mode lets calls run in both cases.
 - If the backend cannot be reached, the last policy that was enforced stays in force; a failed pull never loosens it. Reads keep working.
 - If the backend rejects the device's key, only read calls run until the user signs in again.
 
