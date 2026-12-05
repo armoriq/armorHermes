@@ -4,7 +4,7 @@ ArmorIQ intent-based security for [Nous Research Hermes Agent](https://hermes-ag
 
 ArmorHermes checks every tool call Hermes makes before it runs: shell commands, file edits, web and browser tools, MCP tools, sub-agents and `execute_code`. Each call is allowed, blocked, or held for approval by your ArmorIQ policy, and every decision is written to an audit log. The plugin also protects itself: the agent cannot read ArmorIQ credentials, edit the policy layer or turn the plugin off through its own tools.
 
-> **Status: 0.1.0, the first release.** Expect changes before 1.0.
+> **Status: 0.1.x, early releases.** Expect changes before 1.0.
 
 ## Contents
 
@@ -232,7 +232,7 @@ The plugin itself never opens a network connection: it writes to the local socke
 
 - Only you can change policy. `/armor` requests are signed with the service key, which the guard keeps unreadable, so a tool the agent starts cannot send one. A confirmed workspace policy is enforced over local changes; local changes apply when the org has none.
 - The self-protection guard runs before any policy decision, in every mode. What it protects, the commands it blocks on purpose, and its known limits are in [docs/GUARD.md](docs/GUARD.md).
-- The guard is defence in depth, not a sandbox. It checks code as text, so code that builds a protected path at run time gets past it; the policy service decides on shell and code capability. For an organisation, the managed config above plus normal file permissions is the strongest lock Hermes offers, with the limits listed there. For untrusted work, run Hermes with a Docker or SSH terminal backend.
+- The guard is defence in depth, not a sandbox. It checks code as text, and for Python also the strings the code builds from constants; code that builds a protected path in other ways at run time gets past it; the policy service decides on shell and code capability. For an organisation, the managed config above plus normal file permissions is the strongest lock Hermes offers, with the limits listed there. For untrusted work, run Hermes with a Docker or SSH terminal backend.
 - Some things no Hermes plugin can see or stop, such as tools another plugin runs or `--safe-mode`. They are listed in [docs/HERMES_HARNESS_LIMITATIONS.md](docs/HERMES_HARNESS_LIMITATIONS.md).
 
 Report security issues privately through GitHub's private vulnerability reporting on this repository (see [SECURITY.md](SECURITY.md)), not in a public issue.

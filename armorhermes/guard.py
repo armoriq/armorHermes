@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import programs as p
+from .code_fold import folded_strings
 from .shell_syntax import Segment, brace_alternatives, is_assignment, segments, shell_script, strip_wrappers, tokenize
 
 MESSAGE = (
@@ -17,6 +18,11 @@ MESSAGE = (
 )
 UNCHECKABLE = "a command argument that cannot be checked before it runs"
 PIPED_CODE = "code piped into a shell or interpreter"
+UNCHECKABLE_CODE = "Python code that cannot be checked before it runs"
+HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:(\\?)([A-Za-z_][\w.-]*)|'([^'\n]+)'|\"([^\"\n]+)\")(?=[\s;&|)<>]|$)")
+HEREDOC_OPERATOR = re.compile(r"(?<!<)<<(?!<)")
+SHELL_EXPANSION = re.compile(r"\$[\w{(@*#?$!-]|`")
+MAX_HEREDOCS = 32
 OWN_NAMES = ("armorhermes", "armoriq")
 MENTION_CHECKED_TOOLS = {"computer_use", "cronjob_manage", "skill_manage", "memory", "browser_vault"}
 TAMPER_ENV = (
@@ -69,10 +75,11 @@ class Guard:
     extra_write_roots: tuple[Path, ...] = field(default=())
     default_hermes_home: Path | None = None
     scoped_roots: tuple[Path, ...] = field(default=())
+    cwd: Path | None = None
 
     def check(self, tool_name: str, args: object, cwd: Path) -> str | None:
         try:
-            scoped = replace(self, scoped_roots=(Path(cwd) / ".hermes" / "plugins",))
+            scoped = replace(self, scoped_roots=(Path(cwd) / ".hermes" / "plugins",), cwd=Path(cwd))
             return scoped._check(tool_name, args if isinstance(args, dict) else {}, Path(cwd))
         except Exception:
             return MESSAGE.format(detail="the call could not be checked")
@@ -95,7 +102,7 @@ class Guard:
             data = args.get("data")
             return self._code(data) or self._command(data, cwd)
         if tool_name == "execute_code":
-            return self._code(args.get("code"))
+            return self._code(args.get("code"), strict=True)
         if tool_name in MENTION_CHECKED_TOOLS:
             return self._mentions(json.dumps(args, default=str))
         return self._secret_mention(json.dumps(args, default=str)) or self._generic(args, cwd, 0)
@@ -315,8 +322,26 @@ class Guard:
         hit = self._roots_mentioned(flat, (*self._write_roots(), *self.scoped_roots))
         return MESSAGE.format(detail=hit) if hit else None
 
-    def _code(self, code: object) -> str | None:
-        return self._mentions(code) if isinstance(code, str) else None
+    def _code(self, code: object, strict: bool = False) -> str | None:
+        return (self._mentions(code) or self._folded(code, strict)) if isinstance(code, str) else None
+
+    def _folded(self, code: str, strict: bool = False, cwd: Path | None = None) -> str | None:
+        built = folded_strings(code, str(self.home), str(cwd or self.cwd or self.home), strict)
+        if built is None:
+            return MESSAGE.format(detail=UNCHECKABLE_CODE)
+        return self._mentions("\n".join(built)) if built else None
+
+    def _python(self, rest: list[str], segment: Segment, raw: str, cwd: Path) -> str | None:
+        bodies = _heredocs(raw) if segment.body and HEREDOC_OPERATOR.search(raw) else []
+        if bodies is None:
+            return MESSAGE.format(detail=UNCHECKABLE_CODE)
+        mine = _loose(segment.body)
+        own = [body for body in bodies if _loose(body) and (_loose(body) in mine or mine in _loose(body))]
+        for code in [*p.python_code(rest), *own]:
+            found = self._folded(code, strict=True, cwd=cwd)
+            if found:
+                return found
+        return next(filter(None, (self._folded(text, cwd=cwd) for text in [*rest, segment.body])), None)
 
     def _command(self, command: object, cwd: Path) -> str | None:
         if not isinstance(command, str) or not command.strip():
@@ -412,6 +437,8 @@ class Guard:
             return self._shell_program(rest, segment, state)
         if p.is_interpreter(program):
             inline = self._mentions(" ".join([*rest, segment.body]))
+            if not inline and p.is_python(program):
+                inline = self._python(rest, segment, state["raw"], state["cwd"])
             if inline:
                 return inline
             if not p.has_code_flag(rest) and not segment.body and segment.piped and not p.has_operand(rest):
@@ -519,6 +546,35 @@ class Guard:
             if hit:
                 return hit
         return None
+
+
+def _heredocs(raw: str) -> list[str] | None:
+    """Raw heredoc bodies, with the quotes the shell tokens drop; None if any cannot be recovered exactly."""
+    openers = list(HEREDOC.finditer(raw))
+    if len(openers) != len(HEREDOC_OPERATOR.findall(raw)) or len(openers) > MAX_HEREDOCS:
+        return None
+    bodies, position = [], 0
+    for opener in openers:
+        dash, escaped, bare, single, double = opener.groups()
+        line_end = raw.find("\n", max(opener.end(), position))
+        if line_end < 0:
+            return None
+        indent = "\t*" if dash else ""
+        end = re.compile(rf"^{indent}{re.escape(bare or single or double)}$", re.MULTILINE).search(raw, line_end + 1)
+        if not end:
+            return None
+        body = raw[line_end + 1 : end.start()]
+        if dash:
+            body = re.sub(r"^\t+", "", body, flags=re.MULTILINE)
+        if bare and not escaped and SHELL_EXPANSION.search(body):
+            return None
+        bodies.append(body)
+        position = end.end()
+    return bodies
+
+
+def _loose(text: str) -> str:
+    return "".join(re.sub(r"[\"'\\]", "", text).split())
 
 
 def _key(path: Path | str) -> str:
