@@ -26,7 +26,7 @@ function setup(answer: (signal: AbortSignal) => Promise<Response>, timeoutMs = 5
 
 const hang = (signal: AbortSignal) => new Promise<Response>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
 
-test("the spec's numbers: a 2 second probe timeout and a 30 second cache", () => {
+test("a 2 second probe timeout and a 30 second cache", () => {
   expect(PROBE_TIMEOUT_MS).toBe(2_000);
   expect(CACHE_MS).toBe(30_000);
 });

@@ -5,9 +5,10 @@ import path from "node:path";
 import { runPing } from "../../src/reach/ping.ts";
 import { claimDay, countsDir, ensureInstallId, environmentFor, pingEnabled } from "../../src/reach/state.ts";
 
-// The install-ping contract v1, copied from armorOpenCode (see service/UPSTREAM.md).
+// The ArmorIQ install-ping contract, v1.
 const contract = JSON.parse(readFileSync(path.join(import.meta.dir, "../fixtures/install-ping-v1.json"), "utf8")) as {
-  schema: { required: string[]; properties: Record<string, { type?: string; pattern?: string }> };
+  schema: { required: string[]; properties: Record<string, { type?: string; pattern?: string; enum?: string[] }> };
+  examples: { valid: Array<Record<string, unknown>> };
   origins: Record<string, string[]>;
   optOut: { testVectors: Array<{ env: Record<string, string>; settings?: unknown; settingsJson?: unknown; settingsReadable?: boolean; enabled: boolean; pluginConfig?: unknown; plugin?: string }> };
 };
@@ -23,9 +24,9 @@ const home = () => {
 };
 
 describe("install-ping contract v1", () => {
-  // Every vector except those for another plugin's own config. ArmorHermes' consent
+  // The vectors every plugin must pass; the contract has none specific to ArmorHermes. ArmorHermes' consent
   // (/armor settings telemetry) is checked before these opt-outs, so with it off the ping is off.
-  const vectors = contract.optOut.testVectors.filter((v) => !("pluginConfig" in v) && (v.plugin === undefined || v.plugin === "armoropencode"));
+  const vectors = contract.optOut.testVectors.filter((v) => v.plugin === undefined && !("pluginConfig" in v));
 
   test("there are vectors to check", () => {
     expect(vectors.length).toBeGreaterThan(20);
@@ -65,7 +66,10 @@ describe("install-ping contract v1", () => {
       if (spec.type === "boolean") expect(typeof value).toBe("boolean");
       if (spec.type === "array") expect(Array.isArray(value)).toBe(true);
       if (spec.pattern && typeof value === "string") expect(value).toMatch(new RegExp(spec.pattern));
+      if (spec.enum) expect(spec.enum).toContain(value as string);
     }
+    // The backend allows only listed plugin and host pairs; its own example for ArmorHermes is the pair sent.
+    expect(contract.examples.valid.some((e) => e.plugin === body.plugin && e.hostAgent === body.hostAgent)).toBe(true);
   });
 });
 

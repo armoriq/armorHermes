@@ -168,12 +168,12 @@ describe("uninstall order", () => {
     const { home, managed } = makeHome();
     const reach = path.join(home, ".armoriq", "reach", "v1", "armorhermes");
     mkdirSync(path.join(reach, "production"), { recursive: true });
-    mkdirSync(path.join(home, ".armoriq", "reach", "v1", "armorclaude"), { recursive: true });
+    mkdirSync(path.join(home, ".armoriq", "reach", "v1", "otherproduct"), { recursive: true });
     const h = harness(home, managed);
     try {
       uninstallFromHome({ env: h.env, purge: true, logout: false }, h.deps);
       expect(existsSync(reach)).toBe(false);
-      expect(existsSync(path.join(home, ".armoriq", "reach", "v1", "armorclaude"))).toBe(true);
+      expect(existsSync(path.join(home, ".armoriq", "reach", "v1", "otherproduct"))).toBe(true);
     } finally {
       clean(home);
     }

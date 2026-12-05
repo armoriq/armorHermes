@@ -17,7 +17,7 @@ function tryJson(value: unknown): unknown {
   }
 }
 
-// ArmorClaude dev policy-mcp.mjs coercePlanArgs: models sometimes send the
+// Models sometimes send the
 // plan wrapped in `plan`, or `steps` as a JSON string.
 function coercePlanArgs(raw: unknown): unknown {
   if (!isPlainObject(raw)) return raw;
@@ -37,7 +37,7 @@ function stepHashShape(step: PlanStep): unknown {
   return step.params === undefined ? { action: step.action, tool: step.tool } : step;
 }
 
-// ArmorClaude dev intent-schema.mjs INTENT_PLAN_ZOD, with the same leniency.
+// The intent plan schema, with the same leniency.
 export function parsePlan(raw: unknown, revision: number, messageId: string, tools: ToolVocabulary): ParsePlanResult {
   const args = coercePlanArgs(raw);
   if (!isPlainObject(args)) return { ok: false, error: "plan must be an object with goal and steps" };
@@ -66,7 +66,7 @@ export function parsePlan(raw: unknown, revision: number, messageId: string, too
   return { ok: true, plan: { hash, goal: args.goal, steps, revision, registeredInMessage: messageId } };
 }
 
-// ArmorClaude common.mjs isSubsetValue.
+// True when every key and value of `expected` is present in `actual`.
 function isSubsetValue(candidate: unknown, target: unknown): boolean {
   if (candidate === undefined) return true;
   if (candidate === null || target === null) return candidate === target;
@@ -83,7 +83,7 @@ function isSubsetValue(candidate: unknown, target: unknown): boolean {
 
 export type PlanCheck = { inPlan: boolean; stepIndex: number | null; paramMismatch: boolean };
 
-// Tool membership decides; params are advisory as in ArmorClaude
+// Tool membership decides; params are advisory
 // (strictParamCheck: false). The step chosen is the first match at or after
 // the cursor, preferring one whose declared inputs the call satisfies.
 export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: ToolVocabulary): PlanCheck {

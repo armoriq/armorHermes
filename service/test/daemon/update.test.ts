@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { releaseHeader } from "../../src/daemon/release-key.ts";
-import { pluginSource, takeUpdateNotice, createUpdater, isNewerVersion, realExec, type UpdaterDeps } from "../../src/daemon/update.ts";
+import { pluginSource, takeUpdateNotice, createUpdater, isNewerVersion, realExec, stopRunningCommands, type UpdaterDeps } from "../../src/daemon/update.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 const OLD = "fedcba9876543210fedcba9876543210fedcba98";
@@ -212,7 +212,7 @@ describe("the updater", () => {
   });
 });
 
-describe("update review fixes", () => {
+describe("update safety checks", () => {
   const read = (file: string) => readFileSync(file, "utf8");
 
   test("a release whose bundle is not the tagged, newer version is rejected", async () => {
@@ -371,8 +371,38 @@ describe("update review fixes", () => {
 
   test("realExec gives up on a command that hangs", async () => {
     const started = Date.now();
-    const result = await realExec(["sh", "-c", "sleep 5"], 100);
+    // The second command keeps sh from exec-ing sleep, so sleep is a grandchild holding the pipes.
+    const result = await realExec(["sh", "-c", "sleep 5; true"], 100);
     expect(result.code).not.toBe(0);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  test("the timeout also kills what the command started", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "ah-exec-"));
+    try {
+      const pidFile = path.join(dir, "child.pid");
+      await realExec(["sh", "-c", `sleep 30 & echo $! > ${pidFile}; wait`], 200);
+      const pid = Number(readFileSync(pidFile, "utf8").trim());
+      await Bun.sleep(100);
+      expect(() => process.kill(pid, 0)).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a command whose child left the process group is still answered after the kill", async () => {
+    const started = Date.now();
+    const result = await realExec(["sh", "-c", "perl -MPOSIX -e 'POSIX::setsid(); sleep 5' & sleep 5"], 100);
+    expect(result.code).toBe(124);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  test("stopping the updater kills the commands it is running", async () => {
+    const started = Date.now();
+    const running = realExec(["sh", "-c", "sleep 5; true"], 60_000);
+    await Bun.sleep(100);
+    stopRunningCommands();
+    expect((await running).code).not.toBe(0);
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

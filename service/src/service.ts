@@ -305,7 +305,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
   });
 
-  // As on ArmorClaude, a pulled org policy is also written into the local file,
+  // A pulled org policy is also written into the local file,
   // so a start without a network still enforces it.
   const pullOrgPolicy = () => syncPolicyFromWorkspace({ stateFile: policyFile, tools: HERMES_VOCABULARY, refresh: () => policy.refresh(), remote: () => policy.remoteSource() });
 

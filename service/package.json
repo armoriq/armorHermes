@@ -9,7 +9,6 @@
   "scripts": {
     "test": "bun scripts/test.ts",
     "typecheck": "tsc --noEmit",
-    "check:upstream": "bun scripts/check-upstream.ts",
     "build": "bun scripts/build.ts"
   },
   "dependencies": {

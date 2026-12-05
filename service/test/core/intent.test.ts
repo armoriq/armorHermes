@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkCall as checkCallFor, parsePlan as parsePlanFor } from "../../src/core/intent.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { Plan, SessionID, ToolCall } from "../../src/core/types.ts";
 
 const parsePlan = (raw: unknown, revision: number, messageId: string) => parsePlanFor(raw, revision, messageId, OPENCODE.tools);
@@ -88,7 +88,7 @@ describe("parsePlan", () => {
 });
 
 describe("planToolName", () => {
-  test("maps ArmorClaude names to OpenCode names", () => {
+  test("maps Claude Code names to OpenCode names", () => {
     expect(planToolName("Bash")).toBe("bash");
     expect(planToolName("MultiEdit")).toBe("edit");
     expect(planToolName("Agent")).toBe("task");
@@ -128,7 +128,7 @@ describe("checkCall", () => {
     expect(checkCall(plan(), call("read", { filePath: "a.ts" }), 4).stepIndex).toBe(0);
   });
 
-  test("plans written with ArmorClaude names match OpenCode calls", () => {
+  test("plans written with Claude Code names match OpenCode calls", () => {
     const p = plan({ goal: "g", steps: [{ action: "MultiEdit" }, { action: "mcp__github__create_issue" }] });
     expect(checkCall(p, call("edit"), 0).stepIndex).toBe(0);
     expect(checkCall(p, call("github_create_issue"), 0).stepIndex).toBe(1);

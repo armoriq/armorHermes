@@ -8,7 +8,7 @@ export type Recorded = { method: string; path: string; body: unknown; headers: H
 export type Reply = { status?: number; body?: unknown; headers?: Record<string, string> };
 export type Handler = (req: Recorded) => Reply | Promise<Reply>;
 
-// A local HTTP server standing in for conmap's routes, recording every request it receives.
+// A local HTTP server standing in for the backend's routes, recording every request it receives.
 export function stubBackend(routes: Record<string, Handler>) {
   const requests: Recorded[] = [];
   const server = Bun.serve({

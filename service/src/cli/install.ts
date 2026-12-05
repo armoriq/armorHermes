@@ -5,6 +5,7 @@
 import { loadProfile } from "@armoriq/sdk/dist/credentials.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { QUIET_LOG, readConfig } from "../daemon/config.ts";
 import { writeAtomic } from "../daemon/state.ts";
 import { resolvePaths, type Env, type Paths } from "../paths.ts";
 import { check as realCheck, type CheckResult } from "./check.ts";
@@ -237,7 +238,9 @@ export async function installFromDir(opts: InstallOptions, deps: InstallDeps): P
     });
     try {
       for (const name of PAYLOAD) copyFile(path.join(opts.sourceDir, name), path.join(paths.binDir, name), EXECUTABLE.has(name) ? 0o755 : 0o644);
-      writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor: false })}\n`);
+      // A reinstall keeps the user's forceMonitor; the channel and backend follow this install.
+      const forceMonitor = readConfig(configFile, QUIET_LOG).forceMonitor;
+      writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor })}\n`);
     } catch (error) {
       rollback(`could not write the release (${error instanceof Error ? error.message : String(error)})`);
     }

@@ -1,7 +1,7 @@
 import type { ToolVocabulary } from "../../src/core/product.ts";
 
 // A host whose names share nothing with OpenCode's, to prove the core reads
-// every name through the vocabulary. Not Antigravity's real mapping.
+// every name through the vocabulary.
 const CLAUDE_NAMES: ReadonlyMap<string, string> = new Map([
   ["bash", "shell_exec"],
   ["read", "open_file"],

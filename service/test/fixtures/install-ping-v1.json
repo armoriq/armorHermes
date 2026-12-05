@@ -23,7 +23,7 @@
       },
       "plugin": {
         "type": "string",
-        "enum": ["armorclaude", "armorcodex", "armoropencode", "armorantigravity"]
+        "enum": ["armorclaude", "armorcodex", "armoropencode", "armorantigravity", "armorhermes"]
       },
       "pluginVersion": {
         "type": "string",
@@ -32,7 +32,7 @@
       },
       "hostAgent": {
         "type": "string",
-        "enum": ["claude-code", "codex", "opencode", "antigravity"]
+        "enum": ["claude-code", "codex", "opencode", "antigravity", "hermes"]
       },
       "hostVersion": {
         "type": ["string", "null"],
@@ -85,7 +85,7 @@
   "extraRules": [
     {"id": "calendar-valid-day", "rule": "Each localCounts day must be a real calendar date in the Gregorian calendar, including leap year rules. A YYYY-MM-DD shape alone is insufficient; reject dates such as 2026-02-30."},
     {"id": "distinct-days", "rule": "Every localCounts entry must have a distinct day; reject duplicate days."},
-    {"id": "plugin-host-pair", "rule": "Only these plugin and hostAgent pairs are allowed: armorclaude/claude-code, armorcodex/codex, armoropencode/opencode, armorantigravity/antigravity."}
+    {"id": "plugin-host-pair", "rule": "Only these plugin and hostAgent pairs are allowed: armorclaude/claude-code, armorcodex/codex, armoropencode/opencode, armorantigravity/antigravity, armorhermes/hermes."}
   ],
   "examples": {
     "valid": [
@@ -93,6 +93,7 @@
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armorcodex", "pluginVersion": "1.2.3", "hostAgent": "codex", "hostVersion": "2.3.4-beta.1", "os": "linux", "signedIn": false, "environment": "production", "localCounts": []},
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armoropencode", "pluginVersion": "1.2.3", "hostAgent": "opencode", "hostVersion": null, "os": "windows", "signedIn": false, "environment": "production", "localCounts": [{"day": "2000-02-29", "plans": 0, "blocked": 100000, "held": 1}]},
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armorantigravity", "pluginVersion": "1.2.3", "hostAgent": "antigravity", "hostVersion": "2.3.4-beta.1", "os": "other", "signedIn": false, "environment": "production", "localCounts": []},
+      {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armorhermes", "pluginVersion": "0.1.0", "hostAgent": "hermes", "hostVersion": "0.23.5", "os": "linux", "signedIn": true, "environment": "production", "localCounts": []},
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armorclaude", "pluginVersion": "1.2.3", "hostAgent": "claude-code", "hostVersion": null, "os": "macos", "signedIn": true, "environment": "staging", "localCounts": []},
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armorcodex", "pluginVersion": "0.0.0-dev.1", "hostAgent": "codex", "hostVersion": "2.3.4-beta.1", "os": "linux", "signedIn": true, "environment": "staging", "localCounts": [{"day": "2026-11-13", "plans": 1, "blocked": 2, "held": 3}]},
       {"schemaVersion": 1, "installId": "e77b035b-79b5-4be4-9984-87400678dfe1", "plugin": "armoropencode", "pluginVersion": "1.2.3", "hostAgent": "opencode", "hostVersion": null, "os": "windows", "signedIn": true, "environment": "staging", "localCounts": []},
@@ -167,7 +168,8 @@
         "source": "config.json",
         "key": "usagePing",
         "disabledValue": false
-      }
+      },
+      "armorhermes": null
     },
     "precedence": "Any disabling source wins. No enabled setting or unrecognised environment value can override an opt out. When disabled, send nothing and write no claim, counter or install id file. Check again immediately before sending. A backend outside the origins table also disables the ping.",
     "vectorRules": "Each vector has env, settings and enabled. settings null means a missing global settings file; an object is its parsed content; malformed means a parse failure. When settingsJson is present, it supplies the parsed file content instead of settings, including null; any non object or array is malformed and disables the ping. A present usagePing key with a non boolean value also makes the file malformed. settingsReadable false represents an unreadable file regardless of settings. Optional plugin and pluginConfig give that plugin's own configuration from the source in pluginSettings. Omitted environment variables and plugin settings do not disable the ping. The vectors assume a backend in the origins table.",

@@ -6,7 +6,7 @@ import type { HeldCall } from "../../src/hermes/decide.ts";
 const quiet = { info() {}, warn() {}, error() {} };
 const login: Login = { backend: "https://backend.test", apiKey: "ak_1", userId: "u", orgId: "o", email: "dev@acme.test", deviceId: "d", deviceName: "n" };
 const PLAN: SignedPlan = { planId: "8f0b2a8e-8f0b-4a8e-8f0b-2a8e8f0b2a8e", jwt: "h.p.s" };
-const writeArgs = { path: "/ws/notes.txt", content: "spike" };
+const writeArgs = { path: "/ws/notes.txt", content: "note" };
 
 function held(args: Record<string, unknown> = writeArgs, tool = "write_file", mcp: HeldCall["mcp"] = null): HeldCall {
   return {
@@ -118,7 +118,7 @@ test("MCP server review keeps holding until the backend confirms a workspace app
   expect(await resolve(target)).toMatchObject({ kind: "allow" });
 });
 
-test("a policy hold is released only by an approved delegation (phase 2 review)", async () => {
+test("a policy hold is released only by an approved delegation", async () => {
   let reason = "allowed";
   const { resolve } = setup({ "/iap/sdk/enforce": () => [200, { allowed: true, enforcementAction: "allow", reason }] });
   expect(await resolve(held())).toMatchObject({ kind: "hold" });
@@ -126,7 +126,7 @@ test("a policy hold is released only by an approved delegation (phase 2 review)"
   expect(await resolve(held())).toMatchObject({ kind: "allow" });
 });
 
-test("two identical held calls at once file one request (phase 2 review)", async () => {
+test("two identical held calls at once file one request", async () => {
   let filed = 0;
   const { resolve } = setup({
     "/iap/sdk/enforce": stillHeld,
@@ -138,7 +138,7 @@ test("two identical held calls at once file one request (phase 2 review)", async
   expect([a, b].every((d) => d.kind === "hold" && d.reason.includes("req-1"))).toBe(true);
 });
 
-test("two identical held calls at once share one approval check (phase 2 review, round 2)", async () => {
+test("two identical held calls at once share one approval check", async () => {
   let checks = 0;
   const { resolve } = setup({ "/iap/sdk/enforce": () => (checks++, [200, { allowed: true, enforcementAction: "allow", reason: "approved_delegation" }]) });
   const [a, b] = await Promise.all([resolve(held()), resolve(held())]);

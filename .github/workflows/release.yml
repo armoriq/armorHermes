@@ -1,7 +1,7 @@
 name: Release
 
 # Tags cut a draft stable release; a manual dispatch builds the dev channel or a draft stable release.
-# Nothing runs on a branch push: phase 5 has no public release yet (DESIGN.md §6.7).
+# Nothing runs on a branch push.
 on:
   push:
     tags: ["v*"]
@@ -203,6 +203,6 @@ jobs:
             else
               gh release create "$TAG" "${assets[@]}" \
                 --target "$SHA" --draft --title "ArmorHermes $VERSION" \
-                --notes "Draft. Review the CHANGELOG and the install proof before publishing."
+                --notes "Draft. Review the CHANGELOG and the install test before publishing."
             fi
           fi

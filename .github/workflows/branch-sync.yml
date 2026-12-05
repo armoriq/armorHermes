@@ -1,10 +1,4 @@
-# Every promotion merges dev into main and leaves a merge commit on main that
-# dev does not have. main then stops being an ancestor of dev, the next
-# promotion PR reads as out of date, and someone has to notice and back-merge
-# by hand. Nobody does, so dev drifts and fixes merged there reach no one.
-#
-# dev requires a pull request, so this cannot push the merge itself. It opens
-# the back-merge PR instead, which is the step that was being forgotten.
+# After a release merges dev into main, open a pull request that merges main back into dev.
 name: Back-merge main into dev
 
 on:

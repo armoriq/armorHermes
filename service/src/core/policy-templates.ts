@@ -19,7 +19,7 @@ const policy = (name: string, description: string, decision: string, statements:
 
 const READ_TOOLS = ["read_file", "search_files"];
 
-// ArmorClaude scripts/lib/policy-templates.mjs at ede564e, in Hermes tool names.
+// The ArmorIQ policy templates, in Hermes tool names.
 export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
   "all-allow": {
     name: "All Allow",

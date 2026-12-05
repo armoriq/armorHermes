@@ -22,7 +22,7 @@ const forbid = (id: string, tool: string) => ({
   statements: [{ id, effect: "forbid", principal: { type: "agent", id: "claude-code" }, action: { type: "tool", eq: tool }, resource: { type: "workspace", scope: "current" }, conditions: [] }],
 });
 
-// conmap-auto ArmorPolicyService.getActiveForOrg
+// The backend route for the active org policy.
 const active = (version: number, policy: unknown) => Response.json({ version, policy, updatedBy: "dashboard", publishedAt: policy ? "2026-10-12T10:00:00.000Z" : null });
 
 let dir = "";
@@ -134,7 +134,7 @@ describe("org policy from GET /policies/profiles/active", () => {
     expect(src.current().origin).toBe("file");
   });
 
-  test("a confirmed org policy wins over a local change, as on ArmorClaude", async () => {
+  test("a confirmed org policy wins over a local change", async () => {
     const org = forbid("org-no-shell", "terminal");
     const local = { ...forbid("local-no-writes", "write_file"), defaults: { decision: "allow" } };
     const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });

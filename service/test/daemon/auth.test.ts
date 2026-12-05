@@ -46,7 +46,7 @@ test("every trailing slash is dropped, however many, without a slow scan", () =>
 });
 
 test("only the armorhermes profile for the resolved backend counts", () => {
-  save(STAGING, "armoropencode", "ak_opencode");
+  save(STAGING, "otherproduct", "ak_other");
   save("https://api.armoriq.ai", "armorhermes", "ak_prod");
   expect(readLogin({}, STAGING)).toBeNull();
   save(STAGING, "armorhermes", "ak_staging");

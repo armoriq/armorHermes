@@ -124,4 +124,4 @@ The plugin reads `~/.armoriq/armorhermes/posture.json`, which the daemon writes:
 
 The service writes `posture.json` at start and whenever sign-in or the workspace mode changes: `signed_in` is false only when no ArmorHermes login exists; `mode` is `monitor` when signed out, when the workspace is in Quiet or Show in chat, or when the service config forces monitor, and `enforce` otherwise (including after a 401, so a rejected key keeps blocking changes while the service is down).
 
-`install.json` is written by the installer and the daemon. The self-protection guard runs before the daemon is asked and blocks in every mode.
+`install.json` is written by the service on its first start. The self-protection guard runs before the daemon is asked and blocks in every mode.

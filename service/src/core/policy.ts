@@ -7,9 +7,8 @@ export type CompileResult = { ok: true; policy: CompiledPolicy } | { ok: false; 
 
 export const POLICY_IR_VERSION = "armor.policy.v1";
 
-// Normalization and hashing below are ported from ArmorClaude dev
-// scripts/lib/policy-ir.mjs and policy.mjs, key order included, so the same
-// policy file yields the same canonicalPolicyHash in both products.
+// Normalization and hashing below match the other ArmorIQ plugins, key order
+// included, so the same policy file yields the same canonicalPolicyHash in each.
 
 type Json = unknown;
 type Obj = Record<string, Json>;
@@ -60,6 +59,9 @@ const LEGACY_BASH_PROGRAMS = new Set([
   "ss", "tail", "tree", "psql", "gcloud", "kubectl", "aws", "az",
 ]);
 
+// Part of the ArmorIQ policy format: legacy rules get this principal, and changing it changes policy hashes.
+const DEFAULT_PRINCIPAL_ID = "claude-code";
+
 function isPlainObject(value: unknown): value is Obj {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -98,7 +100,7 @@ function safeToolSuffix(tool: string): string {
   return String(tool).replace(/[^A-Za-z0-9_-]/g, "_");
 }
 
-// ArmorClaude would read a legacy `grep` rule as the shell program; where
+// A legacy `grep` rule reads as the shell program; where
 // `grep` is a native tool, it stays a tool rule.
 function isLegacyBashProgramTool(value: string, native: ReadonlySet<string>): boolean {
   if (KNOWN_TOOLS.has(value)) return false;
@@ -132,7 +134,7 @@ function legacyRulesToPolicyIr(rules: LegacyRule[], native: ReadonlySet<string>)
     return {
       id: rule.id || `policy${idx + 1}`,
       effect,
-      principal: { type: "agent", id: "claude-code" },
+      principal: { type: "agent", id: DEFAULT_PRINCIPAL_ID },
       action: { type: "tool", eq: isBashProgram ? "Bash" : tool },
       resource: { type: "workspace", scope: "current" },
       conditions: isBashProgram
@@ -185,7 +187,7 @@ function normalizeStatement(statement: Json, idx: number): Statement {
     effect: EFFECTS.has(input.effect as string) ? (input.effect as PolicyEffect) : "forbid",
     principal: {
       type: PRINCIPAL_TYPES.has(principal.type as string) ? (principal.type as string) : "agent",
-      id: typeof principal.id === "string" && principal.id.trim() ? principal.id.trim() : "claude-code",
+      id: typeof principal.id === "string" && principal.id.trim() ? principal.id.trim() : DEFAULT_PRINCIPAL_ID,
     },
     action: normalizeSelector(input.action, "tool"),
     resource: {
@@ -325,7 +327,7 @@ function firstArg(f: Fields, keys: readonly string[]): string {
   return "";
 }
 
-// ArmorClaude parseBashCommand, without split(/\s+/) over the whole command.
+// Splits the command with the shell lexer, not split(/\s+/) over the whole command.
 function bashFields(f: Fields): NonNullable<Fields["bash"]> {
   if (f.bash) return f.bash;
   const raw = firstArg(f, f.tools.args.command).trim();
@@ -404,7 +406,7 @@ function testPredicate(op: string, value: Json, where: string): ((actual: unknow
 }
 
 // tool.name and mcp.server can have several readings of one native name
-// (OpenCode's `bash` is also ArmorClaude's `Bash`). A positive op matches if
+// (one host's `bash` is another's `Bash`). A positive op matches if
 // any reading does; a negated op holds only if none does.
 function multiValued(field: string): ((f: Fields) => readonly string[]) | null {
   if (field === "tool.name") return (f) => f.tools.nameReadings(f.call.tool);
@@ -533,7 +535,7 @@ function checkConditionNames(body: Obj): string | null {
     for (const condition of statement.conditions) {
       const field = isPlainObject(condition) ? condition.field : undefined;
       const op = isPlainObject(condition) ? condition.op : undefined;
-      // ArmorClaude drops these silently, which turns a conditional permit into an unconditional one.
+      // Dropping these silently would turn a conditional permit into an unconditional one.
       if (typeof field !== "string" || !CONDITION_FIELDS.has(field.trim())) {
         return `statement ${id}: unknown condition field ${JSON.stringify(field)}`;
       }
@@ -544,7 +546,7 @@ function checkConditionNames(body: Obj): string | null {
 }
 
 // Accepts the armor.policy.v1 IR, the legacy {rules: [...]} format, and either
-// wrapped in ArmorClaude's policy state file ({version, policy}).
+// wrapped in the policy state file ({version, policy}).
 // `intentRequired` (top level of the file or of the policy) defaults to true.
 export function compilePolicy(raw: unknown, tools: ToolVocabulary): CompileResult {
   if (!isPlainObject(raw)) return { ok: false, error: "policy must be a JSON object" };
@@ -598,7 +600,7 @@ export function compilePolicy(raw: unknown, tools: ToolVocabulary): CompileResul
   };
 }
 
-// ArmorClaude's fresh-install policy: allow every tool.
+// The fresh-install policy: allow every tool.
 export const DEFAULT_POLICY_SOURCE: unknown = {
   schemaVersion: POLICY_IR_VERSION,
   defaults: { decision: "allow" },

@@ -117,13 +117,77 @@ describe("installService", () => {
     }
   });
 
-  test("a failed bootstrap falls back to launchctl load", () => {
+  test("a bootstrap that fails for another reason falls back to launchctl load and checks the job with list", () => {
     const p = paths();
-    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 5, output: "Input/output error" } : { code: 0, output: "" }));
+    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 125, output: "Domain does not support specified action" } : { code: 0, output: "" }));
     try {
-      const unit = installService({ platform: "darwin", paths: p, run, uid: 501 });
-      expect(calls.at(-1)).toEqual(["launchctl", "load", "-w", unit.file]);
+      const unit = installService({ platform: "darwin", paths: p, run, uid: 501, sleep: () => {} });
+      expect(calls.filter((c) => c[1] === "bootstrap")).toHaveLength(1);
+      expect(calls.slice(-2)).toEqual([
+        ["launchctl", "load", "-w", unit.file],
+        ["launchctl", "list", "ai.armoriq.armorhermes"],
+      ]);
       expect(existsSync(unit.file)).toBe(true);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a bootstrap that races the bootout is retried until launchd lets go of the old job", () => {
+    const p = paths();
+    let refused = 3;
+    const naps: number[] = [];
+    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" && refused-- > 0 ? { code: 5, output: "Bootstrap failed: 5: Input/output error" } : { code: 0, output: "" }));
+    try {
+      installService({ platform: "darwin", paths: p, run, uid: 501, sleep: (ms) => naps.push(ms) });
+      expect(calls.filter((c) => c[1] === "bootstrap")).toHaveLength(4);
+      expect(calls.some((c) => c[1] === "load")).toBe(false);
+      expect(naps).toHaveLength(3);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a bootstrap still racing after 40 tries fails, without a load that could find the old job", () => {
+    const p = paths();
+    const { run, calls } = fakeRun((cmd) => (cmd[1] === "bootstrap" ? { code: 5, output: "Bootstrap failed: 5: Input/output error" } : { code: 0, output: "" }));
+    try {
+      expect(() => installService({ platform: "darwin", paths: p, run, uid: 501, sleep: () => {} })).toThrow(/launchctl bootstrap failed \(exit 5\)/);
+      expect(calls.filter((c) => c[1] === "bootstrap" && c.length === 4)).toHaveLength(40);
+      expect(calls.some((c) => c[1] === "load")).toBe(false);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a load that exits 0 without loading the job fails the install", () => {
+    const p = paths();
+    const { run } = fakeRun((cmd) =>
+      cmd[1] === "bootstrap" ? { code: 125, output: "Domain does not support specified action" } : cmd[1] === "list" ? { code: 113, output: "Could not find service" } : { code: 0, output: "Load failed: 5" },
+    );
+    try {
+      expect(() => installService({ platform: "darwin", paths: p, run, uid: 501, sleep: () => {} })).toThrow(/launchctl bootstrap failed/);
+      expect(existsSync(serviceUnit("darwin", p).file)).toBe(false);
+    } finally {
+      clean(p);
+    }
+  });
+
+  test("a failed re-install starts the previous job again", () => {
+    const p = paths();
+    try {
+      const first = installService({ platform: "darwin", paths: p, run: fakeRun().run, uid: 501 });
+      const before = readFileSync(first.file, "utf8");
+      let failing = true;
+      const { run, calls } = fakeRun((cmd) => (failing && (cmd[1] === "bootstrap" || cmd[1] === "load") ? { code: 1, output: "boom" } : { code: 0, output: "" }));
+      const wrapped: Run = (cmd) => {
+        const result = run(cmd);
+        if (cmd[1] === "load") failing = false;
+        return result;
+      };
+      expect(() => installService({ platform: "darwin", paths: p, run: wrapped, uid: 501, sleep: () => {} })).toThrow();
+      expect(readFileSync(first.file, "utf8")).toBe(before);
+      expect(calls.at(-1)).toEqual(["launchctl", "bootstrap", "gui/501", first.file]);
     } finally {
       clean(p);
     }

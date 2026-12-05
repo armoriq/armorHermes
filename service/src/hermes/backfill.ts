@@ -96,7 +96,7 @@ export type BackfillDeps = {
   readonly backfill: (steps: readonly StepUsage[]) => Promise<boolean>;
 };
 
-// ponytail: a session active since consent is skipped whole, so its tokens from before consent are
+// Limitation: a session active since consent is skipped whole, so its tokens from before consent are
 // not sent; counting it here too would double count the part live sync already sent.
 function beforeConsent(rows: readonly unknown[], since: number | null): unknown[] {
   if (since === null) return [...rows];

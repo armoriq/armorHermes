@@ -72,7 +72,7 @@ describe("posture file", () => {
   });
 });
 
-describe("workspace bundle (phase 2 review)", () => {
+describe("workspace bundle", () => {
   const agent = { inactive: false, policies: [], tools: [], members: [] };
   test.each<[unknown, boolean, string, boolean]>([
     [null, false, "enforce", true],

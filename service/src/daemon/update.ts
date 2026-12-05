@@ -93,17 +93,48 @@ const sha256 = (data: Uint8Array | string) => createHash("sha256").update(data).
 
 // Asynchronous, so a slow `git clone` inside `hermes plugins install` never blocks decisions, and
 // bounded, so a hung hermes cannot stall the updater.
+// How long to wait for a killed command to close its pipes before answering anyway.
+const KILL_GRACE_MS = 1000;
+const running = new Set<() => void>();
+
+// Kills every command realExec is running, children included; the updater calls it when the service stops.
+export function stopRunningCommands(): void {
+  for (const kill of [...running]) kill();
+}
+
 export function realExec(cmd: readonly string[], timeoutMs: number = EXEC_TIMEOUT_MS): Promise<ExecResult> {
   return new Promise((resolve) => {
     let output = "";
+    let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let kill = (): void => {};
     const done = (result: ExecResult) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(grace);
+      running.delete(kill);
       resolve(result);
     };
     try {
-      const child = spawn(cmd[0] as string, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
-      timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      // Its own process group, so a kill also stops what it started (git under `hermes plugins install`).
+      const child = spawn(cmd[0] as string, cmd.slice(1), { stdio: ["ignore", "pipe", "pipe"], detached: true });
+      kill = () => {
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+        // A process that left the group can still hold the pipes; answer without waiting for it.
+        grace = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          done({ code: 124, output: output.trim() });
+        }, KILL_GRACE_MS);
+      };
+      running.add(kill);
+      timer = setTimeout(kill, timeoutMs);
       child.stdout?.on("data", (chunk) => (output += String(chunk)));
       child.stderr?.on("data", (chunk) => (output += String(chunk)));
       child.on("error", (error) => done({ code: 127, output: String(error) }));
@@ -167,7 +198,7 @@ export function parseVersion(tag: string): { readonly core: [number, number, num
   return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] !== undefined };
 }
 
-// ponytail: two pre-releases of one version never update to each other; only the release does.
+// Limitation: two pre-releases of one version never update to each other; only the release does.
 export function isNewerVersion(candidate: string, current: string): boolean {
   const [a, b] = [parseVersion(candidate), parseVersion(current)];
   if (a === null || b === null) return false;
@@ -475,6 +506,7 @@ export function createUpdater(deps: UpdaterDeps): Updater {
     async stop() {
       stopped = true;
       abort.abort();
+      stopRunningCommands();
       if (timer !== undefined) {
         clearTimeout(timer as ReturnType<typeof setTimeout>);
         clearInterval(timer as ReturnType<typeof setInterval>);

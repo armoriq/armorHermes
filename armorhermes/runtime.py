@@ -245,8 +245,8 @@ def _declared_workspace(ctx: Any) -> Path:
 
 def _live_terminal_cwd(task_id: str) -> str:
     # Hermes resolves file paths and runs commands in the terminal's per-task directory, which `cd` moves;
-    # ctx.session_cwd() is the declared workspace. No public seam exposes the per-task record. The key
-    # follows terminal_tool: the gateway session key, or the task id for a delegated child.
+    # ctx.session_cwd() is the declared workspace. Hermes keeps the live directory per task, keyed by
+    # the gateway session key or, for a delegated child, the task id; it is read through its helper.
     try:
         from tools.terminal_tool import get_session_cwd
     except Exception:

@@ -3,7 +3,7 @@ import { backendRequest, type BackendAccess, type Fetch } from "./backend-http.t
 import type { Log } from "../core/types.ts";
 import { isRecord } from "./json.ts";
 
-// The product slug conmap resolves to this org's Hermes agent (policy v2 shared contract).
+// The product slug the backend resolves to this org's Hermes agent (policy v2).
 export const V2_AGENT = "armorhermes";
 // Half the 60 s a console edit must take to reach every device, so a slow fetch still lands in time;
 // an unchanged bundle costs a 304.
@@ -80,7 +80,7 @@ function parseTool(raw: unknown): V2Tool | null {
   };
 }
 
-// conmap feat/policy-v2-org-target: `policies[]` carries org-wide and agent documents, active and
+// `policies[]` carries org-wide and agent documents, active and
 // shadow. Older backends send only `policy`, the agent's own active document.
 export function parseBundleAgent(bundle: unknown, agent: string): V2Agent | null {
   if (!isRecord(bundle) || !Array.isArray(bundle.agents)) return null;

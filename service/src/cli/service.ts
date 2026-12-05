@@ -1,6 +1,6 @@
 // The background service: one launchd agent on macOS or one systemd user unit on Linux, both
 // pointing at the wrapper in ~/.armoriq/armorhermes/bin. The daemon in src/main.ts keeps no state
-// here; it runs exactly as it did when a launcher started it by hand.
+// here; it runs exactly as it does when started by hand.
 import { spawnSync } from "node:child_process";
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -28,6 +28,8 @@ export interface ServiceDeps {
   // Defaults to the current process. Injected so a test never asks launchd for the real GUI domain.
   readonly uid?: number;
   readonly runtime?: UnitRuntime;
+  // Test seam: blocks between bootstrap retries.
+  readonly sleep?: (ms: number) => void;
 }
 
 export interface ServiceUnit {
@@ -50,7 +52,7 @@ function executable(file: string): boolean {
 }
 
 // The install runs under the node the wrapper chose, so that is the node the service keeps using.
-// ponytail: an nvm node pinned by version breaks if that version is removed; re-running the installer fixes it.
+// Limitation: an nvm node pinned by version breaks if that version is removed; re-running the installer fixes it.
 export function unitRuntime(env: Env, node: string = process.execPath): UnitRuntime {
   const hermes = (env.PATH ?? "").split(":").find((dir) => dir !== "" && executable(path.join(dir, "hermes")));
   const dirs = [...(hermes ? [hermes] : []), path.dirname(node), ...SYSTEM_PATH];
@@ -174,11 +176,39 @@ export function manualCommand(paths: Paths): string {
   return `nohup ${JSON.stringify(path.join(paths.binDir, DAEMON_WRAPPER))} >> ${JSON.stringify(log)} 2>&1 &`;
 }
 
+// bootout returns while launchd is still removing the old job; until it is gone, bootstrap fails with 5 (EIO).
+const BOOTSTRAP_TRIES = 40;
+const BOOTSTRAP_WAIT_MS = 250;
+const LAUNCHD_EIO = 5;
+
+function napSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function startLaunchd(deps: ServiceDeps, file: string): void {
-  deps.run(["launchctl", "bootout", `${domain(deps)}/${LABEL}`]);
-  const booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
-  // bootstrap fails over SSH and when it races the bootout (EIO); the legacy load still works there.
-  if (booted.code !== 0 && deps.run(["launchctl", "load", "-w", file]).code !== 0) must(booted, "launchctl bootstrap");
+  const job = `${domain(deps)}/${LABEL}`;
+  deps.run(["launchctl", "bootout", job]);
+  let booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
+  for (let i = 1; i < BOOTSTRAP_TRIES && booted.code === LAUNCHD_EIO; i++) {
+    (deps.sleep ?? napSync)(BOOTSTRAP_WAIT_MS);
+    booted = deps.run(["launchctl", "bootstrap", domain(deps), file]);
+  }
+  if (booted.code === 0) return;
+  // Still racing after the retries: launchd has not let go of the old job, and a legacy load would only find it.
+  if (booted.code === LAUNCHD_EIO) must(booted, "launchctl bootstrap");
+  // bootstrap fails over SSH, where there is no GUI domain and the legacy load still works. load exits 0 even when
+  // it fails and loads into the caller's domain, so check with `launchctl list`, which looks there.
+  if (deps.run(["launchctl", "load", "-w", file]).code !== 0 || deps.run(["launchctl", "list", LABEL]).code !== 0) must(booted, "launchctl bootstrap");
+}
+
+// Best effort after a failed start: the old unit file is back, so start the job it describes again.
+function restartPrevious(deps: ServiceDeps, file: string): void {
+  if (deps.platform === "darwin") {
+    deps.run(["launchctl", "bootstrap", domain(deps), file]);
+    return;
+  }
+  deps.run(["systemctl", "--user", "daemon-reload"]);
+  deps.run(["systemctl", "--user", "restart", `${SYSTEMD_UNIT}.service`]);
 }
 
 // A failed start restores the unit that was there before, so a re-install never leaves a broken
@@ -202,7 +232,10 @@ export function installService(deps: ServiceDeps): ServiceUnit {
     }
   } catch (error) {
     if (previous === null) unlinkSync(unit.file);
-    else writeFileSync(unit.file, previous, { mode: 0o644 });
+    else {
+      writeFileSync(unit.file, previous, { mode: 0o644 });
+      restartPrevious(deps, unit.file);
+    }
     throw error;
   }
   return unit;

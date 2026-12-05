@@ -5,7 +5,7 @@ export const ORG = 'org: "*"';
 export const AGENT = "agent: armorhermes";
 export const APPROVAL = "  approvalDefaults: {approvers: 1, roles: [admin]}\n";
 
-// Compiled by policy-ir exactly as conmap compiles a v2 YAML policy.
+// Compiled exactly as the backend compiles a v2 YAML policy.
 export function doc(policyId: string, target: string, rules: string, toolsDefault = "allow", extra = ""): PolicyDocument {
   const yaml = `apiVersion: armor.io/v2\nkind: Policy\nmetadata:\n  name: ${policyId}\n  orgId: 11111111-1111-4111-8111-111111111111\ntarget:\n  ${target}\nspec:\n  tools:\n    default: ${toolsDefault}\n    rules:\n${rules}${extra}`;
   const parsed = parseYaml(yaml);
@@ -18,7 +18,7 @@ export function doc(policyId: string, target: string, rules: string, toolsDefaul
 export type Entry = { policyId: string; name: string; document: PolicyDocument; targetType: "org" | "agent"; status: "active" | "shadow" };
 export const entry = (name: string, targetType: Entry["targetType"], status: Entry["status"], document: PolicyDocument): Entry => ({ policyId: `id-${name}`, name, document, targetType, status });
 
-// conmap feat/policy-v2-org-target PolicyBundleService: one entry per requested agent.
+// The policy bundle: one entry per requested agent.
 export const bundleOf = (policies: Entry[], extra: Record<string, unknown> = {}) => ({
   orgId: "org-1",
   agents: [{ agentId: "armorhermes", name: "armorhermes", registeredName: null, registered: false, inactive: false, policy: null, policies: policies.map((p) => ({ ...p, policyHash: `sha256:${p.name}` })), tools: [], members: [], ...extra }],

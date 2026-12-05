@@ -2,7 +2,7 @@ import type { Login } from "../../../src/core/types.ts";
 
 export type Seen = { method: string; path: string; headers: Headers; body: unknown };
 
-// A real HTTP server on an ephemeral port, answering with conmap-auto origin/dev response shapes.
+// A real HTTP server on an ephemeral port, answering with the backend's response shapes.
 export function stubBackend(routes: Record<string, (req: Request) => Response | Promise<Response>>) {
   const seen: Seen[] = [];
   const server = Bun.serve({

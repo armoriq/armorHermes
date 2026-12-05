@@ -84,8 +84,8 @@ describe("parseShell: every segment of a compound command", () => {
   });
 
   test("cd changes the directory of later segments", () => {
-    const r = parseShell("cd ~/.gemini && cd config && rm hooks.json", { cwd: "/repo", home });
-    expect(r.ok && r.segments.map((s) => s.cwd)).toEqual(["/Users/dev/.gemini", "/Users/dev/.gemini/config", "/Users/dev/.gemini/config"]);
+    const r = parseShell("cd ~/.example && cd config && rm hooks.json", { cwd: "/repo", home });
+    expect(r.ok && r.segments.map((s) => s.cwd)).toEqual(["/Users/dev/.example", "/Users/dev/.example/config", "/Users/dev/.example/config"]);
   });
 
   test("an unterminated quote does not parse", () => {

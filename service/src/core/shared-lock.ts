@@ -75,7 +75,7 @@ export async function tryLock(path: string, evict: Evict = evictUnderGuard): Pro
   }
 }
 
-// O_EXCL-style lockfile with stale-owner recovery, as ArmorClaude dev scripts/lib/live-usage.mjs.
+// O_EXCL-style lockfile with stale-owner recovery.
 export async function withLock<T>(path: string, fn: () => Promise<T>, waitMs = LOCK_WAIT_MS): Promise<T> {
   const until = Date.now() + waitMs;
   let release = await tryLock(path);

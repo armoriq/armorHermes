@@ -5,8 +5,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { profileName, removeProfile } from "@armoriq/sdk/dist/credentials.js";
 import { resolveBackend } from "../daemon/auth.ts";
-import { readConfig } from "../daemon/config.ts";
-import type { Log } from "../core/types.ts";
+import { QUIET_LOG, readConfig } from "../daemon/config.ts";
 import { resolvePaths, type Env } from "../paths.ts";
 import { PRODUCT } from "./install.ts";
 import { uninstallService, type Run } from "./service.ts";
@@ -24,13 +23,12 @@ export interface UninstallDeps {
   readonly logout?: (backend: string) => void;
 }
 
-const QUIET: Log = { info: () => {}, warn: () => {}, error: () => {} };
 
 const indent = (line: string) => line.length - line.trimStart().length;
 const unquote = (item: string) => item.trim().replace(/^(["'])(.*)\1$/, "$2");
 
 // The block-style YAML org_lock.py writes (PyYAML's indentless or indented lists) and the inline
-// `[a, b]` form. ponytail: a minimal reader for one key, not a YAML parser; anchors and multi-line
+// `[a, b]` form. Limitation: a minimal reader for one key, not a YAML parser; anchors and multi-line
 // flow lists read as no lock, which only lets the uninstall run.
 export function managedEnabled(text: string): string[] {
   const lines = text.split(/\r?\n/).map((line) => line.replace(/(^|\s)#.*$/, "").trimEnd());
@@ -79,7 +77,7 @@ export function uninstallFromHome(opts: UninstallOptions, deps: UninstallDeps): 
     throw new Error("ArmorHermes is locked by your organisation. Ask your admin to run the installer with --org-remove first. Nothing was changed.");
   }
   const paths = resolvePaths(opts.env);
-  const config = readConfig(path.join(paths.stateDir, "config.json"), QUIET);
+  const config = readConfig(path.join(paths.stateDir, "config.json"), QUIET_LOG);
   const backend = resolveBackend(opts.env, config.backendUrl);
   const hermesHome = opts.env.HERMES_HOME?.trim() || path.join(paths.home, ".hermes");
 

@@ -80,7 +80,7 @@ function optionalFields(input: AuditInput): Partial<AuditRow> {
   return out;
 }
 
-// Drift and plan-missing rows omit plan_id so the backend does not fail the plan (design Q2).
+// Drift and plan-missing rows omit plan_id so the backend does not fail the plan.
 const isPlanless = (decision: Decision | null) => decision?.kind === "deny" && PLANLESS_CODES.has(decision.code);
 
 function errorText({ status, error, decision }: AuditInput): string | undefined {

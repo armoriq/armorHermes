@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { CompiledPolicy, PolicyEffect, SessionID, ToolCall as CoreToolCall } from "../../src/core/types.ts";
 import { segmentedPolicy } from "../../src/adapter/shell-policy.ts";
 
-// Program-level rules, as ArmorClaude's bash.program conditions read them: the first word.
+// Program-level rules, as bash.program conditions read them: the first word.
 function programPolicy(rules: Record<string, PolicyEffect>, fallback: PolicyEffect = "permit"): CompiledPolicy & { seen: string[] } {
   const seen: string[] = [];
   return {

@@ -1,4 +1,4 @@
-// From armorOpenCode dev test/io/helpers/stub.ts: only the helpers the outbox and lock tests use.
+// Only the helpers the outbox and lock tests use.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

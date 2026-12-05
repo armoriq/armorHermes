@@ -39,13 +39,13 @@ function run(tool: string, args: Record<string, unknown>, root = session()) {
 }
 
 describe("decide with a non-OpenCode vocabulary", () => {
-  test("plan steps written with ArmorClaude names match the host's tools", () => {
+  test("plan steps written with Claude Code names match the host's tools", () => {
     expect(plan.steps.map((s) => s.tool)).toEqual(["shell_exec", "patch_file"]);
     expect(run("shell_exec", { Cmd: "ls" })).toEqual({ kind: "allow", stepIndex: 0, paramMismatch: false });
     expect(run("patch_file", { Target: "a.ts" })).toEqual({ kind: "allow", stepIndex: 1, paramMismatch: false });
   });
 
-  test("a tool outside the plan is drift, with the upstream reason", () => {
+  test("a tool outside the plan is drift, with the shared reason", () => {
     expect(run("multi_patch", { Targets: ["a.ts"] })).toEqual({
       kind: "deny",
       code: "intent_drift",

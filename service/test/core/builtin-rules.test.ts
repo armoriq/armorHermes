@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkBuiltin, type BuiltinContext } from "../../src/core/builtin-rules.ts";
-import { OPENCODE } from "../support/opencode.ts";
+import { OPENCODE } from "../support/opencode-host.ts";
 import type { SessionID } from "../../src/core/types.ts";
 
 const ctx: BuiltinContext = {
@@ -28,7 +28,7 @@ describe("checkBuiltin", () => {
     const cases: [string, Record<string, unknown>][] = [
       ["read", { filePath: "/Users/dev/.armoriq/credentials.json" }],
       ["read", { filePath: "/USERS/DEV/.ARMORIQ/credentials.json" }],
-      ["write", { filePath: "/Users/dev/.armoriq/armoropencode/policy.json", content: "{}" }],
+      ["write", { filePath: "/Users/dev/.armoriq/otherproduct/policy.json", content: "{}" }],
       ["edit", { filePath: "/Users/dev/project/../.armoriq/x", oldString: "a", newString: "b" }],
       ["list", { path: "/Users/dev/.armoriq" }],
       ["list", { path: ".armoriq" }],
