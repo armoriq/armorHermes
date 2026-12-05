@@ -119,7 +119,7 @@ def _joins(node: ast.AST) -> bool:
         return isinstance(node.op, (ast.Add, ast.Mult))
     if isinstance(node, ast.Call):
         return isinstance(node.func, ast.Attribute) and node.func.attr == "join" and _dotted(node.func.value) == ""
-    return isinstance(node, (ast.JoinedStr, ast.FormattedValue, ast.Name, ast.NamedExpr, ast.Subscript))
+    return isinstance(node, (ast.JoinedStr, ast.Name, ast.NamedExpr, ast.Subscript))
 
 
 def _clipped_index(text: _Clipped, index: int | slice) -> Value:
@@ -318,6 +318,10 @@ class _Folder:
         owner = _dotted(func.value) if isinstance(func, ast.Attribute) else ""
         args = [self.values.get(arg) for arg in node.args]
         receiver = self.values.get(func.value) if isinstance(func, ast.Attribute) else None
+        if node.keywords:
+            if _has_clipped(receiver, *args) and name in FOLDED_CALLS:
+                raise _Uncheckable
+            return None
         if _has_clipped(receiver, *args):
             return self._clipped_call(name, owner if isinstance(func, ast.Attribute) else None, receiver, args)
         strings = all(isinstance(arg, str) for arg in args)

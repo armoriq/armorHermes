@@ -459,3 +459,14 @@ def test_percent_s_with_clipped_strings_is_joined_exactly(guard, cwd):
     assert not blocked(guard, "execute_code", {"code": "b = 'x' * 100000\nprint('%s,%s' % (b, b))"}, cwd)
     bad = "a = 'x' * 100000 + '/.ar'\nb = 'iq' + 'y' * 100000\nopen('%smor%s' % (a, b)).read()"
     assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+def test_long_padded_f_string_parts_are_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = f'{\"armoriq\":.^100000}'\nopen('/x/' + s).read()"}, cwd)
+    assert not blocked(guard, "execute_code", {"code": "print(f'{\"a\":>10}|')"}, cwd)
+
+
+def test_calls_with_keyword_arguments_are_not_folded_wrongly(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print('a-b c'.split(sep='-'), 'x'.encode(encoding='utf-16'))"}, cwd)
+    clipped = "s = 'x' * 100000 + '/.armo'\nt = s.split(sep='-')"
+    assert blocked(guard, "execute_code", {"code": clipped}, cwd)
