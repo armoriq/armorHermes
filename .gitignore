@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+!armorhermes/dashboard/dist/
+build/
+.pytest_cache/
+node_modules/
+coverage/
+.env
+.DS_Store

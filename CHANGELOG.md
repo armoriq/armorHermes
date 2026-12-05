@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to ArmorHermes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-05
+
+First release.
+
+### Added
+
+- **Tool-call gate.** Every Hermes tool call is checked before it runs, at both `pre_tool_call` and the `tool_execution` middleware, with one decision per call. Blocks reach the model as a reason it can act on.
+- **Self-protection guard.** In every mode, the agent cannot read ArmorIQ credentials or change the policy layer, the plugin, Hermes settings, the managed config or the local service. See [docs/GUARD.md](docs/GUARD.md).
+- **Local ArmorIQ service.** A background service per user (launchd on macOS, systemd on Linux) that holds the policy and intent plans, decides each call over a signed unix socket, and sends audit rows to your ArmorIQ workspace.
+- **Policies and modes.** Workspace policy (organisation floor and agent policy, with shadow policies logged only), a local policy when the organisation has none, Quiet, Show in chat and Block modes, folder rules for file and shell tools, and MCP server approval.
+- **Intent plans.** `armoriq_register_intent_plan` and the trust tools (reanchor, revoke, delegate); calls outside the plan are blocked as drift.
+- **Holds and approvals.** Held calls are blocked and filed as approval requests in the ArmorIQ console; Hermes' own approval prompt is never used.
+- **`/armor` commands.** Status, policy view and export, staged changes (add, remove, default, templates, drafts, profiles) that apply only on confirmation, MCP approvals, sync and the telemetry setting, plus a first-run template picker.
+- **Desktop status bar.** The Hermes desktop app shows the current mode and opens `/armor status`.
+- **Opt-in telemetry.** Traces of turns, decisions, tools and model calls, hourly token usage with cost estimates, a one-time history backfill and an anonymous daily ping, all behind one switch that starts off. Prompts, replies and tool output are never exported.
+- **Installer.** `install_armorhermes.sh` checks prerequisites, verifies the release signature and checksum, installs the service and pins the plugin, signs in, and restores everything if any step fails. `--uninstall` keeps your login unless `--logout` is given; `--purge` also deletes the product data.
+- **Organisation lock.** `--org` pins ArmorHermes on in Hermes' root-owned managed config, with optional organisation-wide telemetry; `--org-remove` restores the config as it was.
+- **Signed releases and self-update.** Releases are signed with Ed25519. The service checks for updates every six hours, smoke-tests the new build, and rolls back a build that does not stay up.
+- **Docs.** [Architecture](docs/ARCHITECTURE.md), [Hermes harness limitations](docs/HERMES_HARNESS_LIMITATIONS.md), [protocol](docs/PROTOCOL.md) and [guard](docs/GUARD.md).

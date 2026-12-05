@@ -1,0 +1,107 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "manifest",
+      "ok": true,
+      "detail": "plugin.yaml parses"
+    },
+    {
+      "name": "manifest fields",
+      "ok": true,
+      "detail": "name, version, description present"
+    },
+    {
+      "name": "requires_hermes",
+      "ok": true,
+      "detail": "spec '>=0.23.5' parses"
+    },
+    {
+      "name": "config schema",
+      "ok": true,
+      "detail": "shape valid"
+    },
+    {
+      "name": "requires_env",
+      "ok": true,
+      "detail": "all entries UPPER_SNAKE"
+    },
+    {
+      "name": "oauth",
+      "ok": true,
+      "detail": "not declared"
+    },
+    {
+      "name": "loadable",
+      "ok": true,
+      "detail": "entry: __init__.py, desktop/plugin.js"
+    },
+    {
+      "name": "python dependencies",
+      "ok": true,
+      "detail": "none declared"
+    },
+    {
+      "name": "capability probe",
+      "ok": true,
+      "detail": "register() ran in isolation"
+    },
+    {
+      "name": "declared tools",
+      "ok": true,
+      "detail": "matches registrations"
+    },
+    {
+      "name": "declared hooks",
+      "ok": true,
+      "detail": "matches registrations"
+    },
+    {
+      "name": "declared middleware",
+      "ok": true,
+      "detail": "matches registrations"
+    },
+    {
+      "name": "built-in tool collisions",
+      "ok": true,
+      "detail": "no collisions"
+    },
+    {
+      "name": "security scan",
+      "ok": true,
+      "detail": "caution"
+    },
+    {
+      "name": "no core override",
+      "ok": true,
+      "detail": "no runtime rebinds of Hermes core"
+    },
+    {
+      "name": "desktop surface",
+      "ok": true,
+      "detail": "stays inside the plugin SDK surface"
+    }
+  ],
+  "warnings": [
+    "security scan caution: curl_pipe_shell (canary.py:2), python_os_system (canary.py:2)",
+    "private core imports (catalog rule 9: public surfaces only; these can break on any release): runtime.py:218 hermes_cli; runtime.py:251 tools.terminal_tool.get_session_cwd; runtime.py:255 tools.approval.get_current_session_key; runtime.py:261 agent.delegation_context.is_delegated_child_context. Use ctx.* / documented plugin APIs, or open an issue for the seam you need."
+  ],
+  "isolation": {
+    "verdict": "in_process",
+    "host_ready": false,
+    "reasons": [
+      "runtime.py:154 ctx.post_message(): the returned handle is bound to the gateway's event loop and live adapter"
+    ],
+    "notes": [
+      "dashboard backend API is served through the plugin host (buffered responses)"
+    ],
+    "ctx_methods": [
+      "emit",
+      "register_command",
+      "register_hook",
+      "register_middleware",
+      "register_system_prompt_section",
+      "register_tool"
+    ]
+  }
+}
