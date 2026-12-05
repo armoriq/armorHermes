@@ -406,6 +406,17 @@ describe("update safety checks", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  test("a long run of slashes in the API URL is trimmed in linear time", () => {
+    const f = fixture();
+    try {
+      const started = performance.now();
+      createUpdater({ ...f.deps, apiUrl: `https://api.example.test${"/".repeat(50_000)}x` });
+      expect(performance.now() - started).toBeLessThan(200);
+    } finally {
+      f.clean();
+    }
+  });
+
   test("without an override, a download off GitHub is refused", async () => {
     const f = fixture();
     const fetch = f.deps.fetch;
