@@ -242,10 +242,12 @@ The local service (`service/`, TypeScript) needs [bun](https://bun.sh) to build 
 
 ```bash
 cd service && bun install
-bun run test                 # unit tests under a temporary HOME, no network
+bun run test                 # unit and end-to-end tests under a temporary HOME, no network
 bun run typecheck
 bun run build                # dist/armorhermes-service (shell wrapper) + dist/armorhermes-service.js (Node bundle)
 ```
+
+`test/e2e/` runs the real service against a stub ArmorIQ backend in monitor, Show in chat and Block mode, and checks the gate's latency budget (p95 under 5 ms per decision on a warm service).
 
 Run the service by hand with `service/dist/armorhermes-service` (it needs Node 22+; set `ARMORHERMES_NODE` to use another Node). It listens on `~/.armoriq/armorhermes/daemon.sock`, logs to `~/.armoriq/armorhermes/logs/service.log` and stops on SIGTERM. A local v1 policy can go in `~/.armoriq/armorhermes/policy.json`.
 
