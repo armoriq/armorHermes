@@ -26,18 +26,15 @@ ArmorIQ backend ── workspace policy, intent tokens, approvals, traces
 
 The plugin hooks both `pre_tool_call` and the `tool_execution` middleware. Whichever runs first asks the service; the answer is cached for that call, so both points enforce the same decision and a call is still checked if Hermes skips one of them. A block is returned to the model as a message it can read and act on.
 
-The service checks a call in this order and stops at the first answer:
+ArmorHermes' own tools (plan, policy read, trust) are always allowed. Every other call goes through these checks, and the strictest answer wins (block, then hold, then ask, then allow):
 
-1. ArmorHermes' own tools (plan, policy read, trust) are always allowed.
-2. The self-protection guard ([GUARD.md](GUARD.md)): reads of ArmorIQ credentials, changes to the policy layer, the plugin, Hermes settings and the service, and tamper commands are blocked in every mode.
-3. The workspace policy bundle: the organisation floor plus the policy for the Hermes agent. Shadow policies are evaluated and logged but never enforced.
-4. Read-only tools skip the intent plan; workspace folder rules still apply.
-5. MCP servers are denied until the workspace approves them; an unknown server is registered for review the first time it is seen.
-6. The active policy: a confirmed organisation policy, or the local policy file when the organisation has none.
-7. The intent plan: a call whose tool is not in the plan registered for this conversation is blocked as drift.
-8. Holds and "require approval" rules block the call and file an approval request in the ArmorIQ console. ArmorHermes never answers with Hermes' own approval prompt, because YOLO and unattended modes approve it without asking.
+- **Self-protection** ([GUARD.md](GUARD.md)): reads of ArmorIQ credentials, changes to the policy layer, the plugin, Hermes settings and the service, and tamper commands are blocked in every mode.
+- **The active policy**: a confirmed organisation policy, or the local policy file when the organisation has none. Shell commands are checked per segment.
+- **The intent plan**: a call whose tool is not in the plan registered for this conversation is blocked as drift. Read-only tools need no plan.
+- **MCP server approval**: once the policy allows an MCP tool, its server must be approved by the workspace; an unknown server is registered for review the first time it is seen.
+- **The workspace policy bundle**: the organisation floor plus the policy for the Hermes agent. Shadow policies are evaluated and logged but never enforced.
 
-When rules disagree, the strictest wins.
+A hold or a "require approval" rule blocks the call and files an approval request in the ArmorIQ console; once it is approved, the same call goes through when it is tried again. ArmorHermes never answers with Hermes' own approval prompt, because YOLO and unattended modes approve it without asking.
 
 ## Modes
 
