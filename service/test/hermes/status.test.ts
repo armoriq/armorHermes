@@ -12,6 +12,8 @@ const base: StatusView = {
   mcp: { approved: 3, pending: 1, denied: 0 },
   plan: { id: "plan-1", steps: 4, expiresAt: Date.UTC(2026, 11, 2, 12, 0) },
   telemetry: true,
+  telemetrySource: "you",
+  org: { locked: false, telemetry: false },
 };
 
 describe("banner", () => {
@@ -52,6 +54,13 @@ describe("status", () => {
     expect(text).toContain("MCP servers: 3 approved, 1 pending, 0 denied");
     expect(text).toContain("Plan: plan-1, 4 steps, token valid until 2026-12-02T12:00:00.000Z");
     expect(text).toContain("Telemetry: on (you)");
+    expect(text).toContain("Org lock: off");
+  });
+
+  test("org consent is named and the lock is shown", () => {
+    const text = statusText({ ...base, telemetrySource: "org", org: { locked: true, telemetry: true } });
+    expect(text).toContain("Telemetry: on (org)");
+    expect(text).toContain("Org lock: on");
   });
 
   test("signed out and no plan", () => {

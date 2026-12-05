@@ -24,6 +24,7 @@ export type PolicyCommandDeps = {
   readonly now?: () => Date;
   readonly orgPolicyActive?: () => boolean;
   readonly binding?: () => string | null;
+  readonly org?: () => { readonly locked: boolean; readonly telemetry: boolean };
 };
 
 const YES: ReadonlySet<string> = new Set(["yes", "y", "approve", "ok"]);
@@ -143,7 +144,7 @@ const draftCommand: CommandHandler = (rest, lower, deps) => {
 };
 
 const profileOrSettingsCommand: CommandHandler = (rest, _lower, deps) =>
-  settingsCommand(rest, { stateFile: deps.stateFile, ...(deps.binding ? { binding: deps.binding } : {}) }) ??
+  settingsCommand(rest, { stateFile: deps.stateFile, ...(deps.binding ? { binding: deps.binding } : {}), ...(deps.org ? { org: deps.org } : {}) }) ??
   profileCommand(rest, {
     stateFile: deps.stateFile,
     tools: deps.tools,

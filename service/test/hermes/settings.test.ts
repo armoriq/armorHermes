@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createConsent, DEFAULT_SETTINGS, loadSettings, saveSettings, settingsFile, telemetryOn } from "../../src/daemon/settings.ts";
+import { createConsent, consentSource, DEFAULT_SETTINGS, loadSettings, saveSettings, settingsFile, telemetryOn } from "../../src/daemon/settings.ts";
 import { settingsCommand } from "../../src/hermes/settings-commands.ts";
 
 let dir = "";
@@ -54,6 +54,28 @@ describe("settings store", () => {
     consent.refresh();
     expect(consent.current()).toBe(false);
   });
+
+  test("org telemetry turns consent on for any signed-in login", () => {
+    const off = { telemetry: false, binding: null, telemetrySince: null } as const;
+    expect(telemetryOn(off, "b1", true)).toBe(true);
+    expect(telemetryOn(off, null, true)).toBe(false);
+    expect(consentSource(off, "b1", true)).toBe("org");
+    expect(consentSource(off, null, true)).toBe(null);
+    expect(consentSource(off, "b1", false)).toBe(null);
+    expect(consentSource({ telemetry: true, binding: "b1", telemetrySince: null }, "b1", false)).toBe("you");
+  });
+
+  test("consent source and since follow the org switch", () => {
+    const { file } = files();
+    let org = false;
+    const consent = createConsent(file, () => "b1", () => org, () => "2026-12-04T11:00:00.000Z");
+    expect(consent.current()).toBe(false);
+    expect(consent.source()).toBe(null);
+    org = true;
+    expect(consent.current()).toBe(true);
+    expect(consent.source()).toBe("org");
+    expect(consent.since()).toBe("2026-12-04T11:00:00.000Z");
+  });
 });
 
 describe("/armor settings", () => {
@@ -86,6 +108,28 @@ describe("/armor settings", () => {
     const { stateFile, file } = files();
     expect(run("settings telemetry off", stateFile, null)).toContain("Telemetry is off");
     expect(existsSync(file)).toBe(true);
+  });
+
+  test("under org telemetry, off is refused and changes nothing", () => {
+    const { stateFile, file } = files();
+    const org = () => ({ locked: true, telemetry: true });
+    const reply = settingsCommand("settings telemetry off", { stateFile, binding: () => "b1", org });
+    expect(reply).toContain("organisation turned telemetry on");
+    expect(loadSettings(file)).toEqual(DEFAULT_SETTINGS);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test("shows org telemetry and the lock", () => {
+    const { stateFile } = files();
+    const text = settingsCommand("settings", { stateFile, binding: () => "b1", org: () => ({ locked: true, telemetry: true }) });
+    expect(text).toContain("Telemetry: on (org)");
+    expect(text).toContain("Org lock: on");
+  });
+
+  test("signed out, off is not blocked by org telemetry", () => {
+    const { stateFile } = files();
+    const text = settingsCommand("settings telemetry off", { stateFile, binding: () => null, org: () => ({ locked: true, telemetry: true }) });
+    expect(text).toContain("Telemetry is off");
   });
 
   test("an unknown value and an unknown setting are refused", () => {

@@ -74,6 +74,14 @@ describe("the service, signed out", () => {
     expect(await ask("command", { text: "status", ids })).toEqual({ text: expect.stringContaining("Mode: Monitor (signed out)") });
   });
 
+  test("shows an applied update notice once", async () => {
+    writeFileSync(path.join(service.paths.stateDir, "update.json"), JSON.stringify({ notice: "ArmorHermes updated to 0.2.0; it applies from this session." }));
+    const first = await ask("banner", { ids, platform: "cli" });
+    expect(String(first.text)).toContain("ArmorHermes updated to 0.2.0; it applies from this session.");
+    const second = await ask("banner", { ids, platform: "cli" });
+    expect(String(second.text)).not.toContain("updated to 0.2.0");
+  });
+
   test("shows the local policy with /armor list", async () => {
     expect(await ask("command", { text: "list", ids })).toEqual({ text: expect.stringContaining("no-curl") });
   });

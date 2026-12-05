@@ -40,8 +40,8 @@ export function markBackfilled(file: string, binding: string, at = new Date()): 
 }
 
 // The banner asks the plugin to start a backfill only while consent is live and this login has not sent one.
-export function backfillNeeded(file: string, settings: Settings, binding: string | null): boolean {
-  return telemetryOn(settings, binding) && binding !== null && !hasBackfilled(file, binding);
+export function backfillNeeded(file: string, settings: Settings, binding: string | null, org = false): boolean {
+  return telemetryOn(settings, binding, org) && binding !== null && !hasBackfilled(file, binding);
 }
 
 // One step per session and model from Hermes' own per-session totals. A bad row is skipped.

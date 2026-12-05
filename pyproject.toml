@@ -5,6 +5,10 @@ description = "ArmorIQ intent-based security plugin for Hermes Agent"
 requires-python = ">=3.11"
 license = "MIT"
 
+[project.optional-dependencies]
+# Test-only: the plugin runs inside Hermes, whose venv already ships PyYAML 6.
+test = ["pytest>=8", "ruff>=0.6", "pyyaml>=6"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -m 'not e2e'"

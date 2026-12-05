@@ -12,7 +12,7 @@ import { memoryLog } from "../adapter/support/log.ts";
 const KEY = "ak_test_key_for_consent_e2e";
 const generation = crypto.randomUUID();
 
-type Rig = { service: RunningService; dir: string; state: string; seen: string[]; pings: ReachOptions[]; stop(): Promise<void> };
+type Rig = { service: RunningService; dir: string; state: string; seen: string[]; pings: ReachOptions[]; stop(): Promise<void>; restart(): Promise<void> };
 const rigs: Rig[] = [];
 
 afterEach(async () => {
@@ -45,27 +45,32 @@ async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0, conse
   const binding = consent === "other-login" ? "someone-else" : loginBinding(login);
   writeFileSync(path.join(state, "settings.json"), JSON.stringify({ telemetry: consent !== "off", binding }));
   const pings: ReachOptions[] = [];
-  const service = await startService({
+  const options = {
     env,
     log: memoryLog(),
     fetch: async () => new Response("not found", { status: 404 }),
     pingFirstMs: 0,
     pingRetryMs: 20,
     ...(consentEveryMs === undefined ? {} : { consentEveryMs }),
-    ping: async (options) => {
+    ping: async (options: ReachOptions) => {
       pings.push(options);
       await Bun.sleep(pingDelayMs);
       return "failed" as const;
     },
-  });
+  };
+  const service = await startService(options);
   const r: Rig = {
     service,
     dir,
     state,
     seen,
     pings,
+    restart: async () => {
+      await r.service.stop();
+      r.service = await startService(options);
+    },
     stop: async () => {
-      await service.stop();
+      await r.service.stop();
       server.stop(true);
       rmSync(dir, { recursive: true, force: true });
     },
@@ -74,14 +79,17 @@ async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0, conse
   return r;
 }
 
-function ask(r: Rig, kind: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+// Signs a command, and a banner's org claim, the way armorhermes/client.py does.
+function ask(r: Rig, kind: string, body: Record<string, unknown>, signed = true): Promise<Record<string, unknown>> {
   const id = randomBytes(8).toString("hex");
   let frame = body;
-  if (kind === "command") {
+  if (signed && (kind === "command" || kind === "banner")) {
     const key = Buffer.from(readFileSync(r.service.paths.key, "utf8").trim(), "hex");
     const ids = (body.ids ?? {}) as { session_id?: string; conversation_id?: string };
-    const auth = createHmac("sha256", key).update(JSON.stringify(["request", id, "command", String(body.text ?? ""), ids.session_id ?? "", ids.conversation_id ?? ""])).digest("hex");
-    frame = { ...body, auth };
+    const org = (body.org ?? {}) as { locked?: boolean; telemetry?: boolean };
+    const fields = ["request", id, kind, String(body.text ?? ""), ids.session_id ?? "", ids.conversation_id ?? ""];
+    if (kind === "banner") fields.push(org.locked === true ? "locked" : "", org.telemetry === true ? "telemetry" : "");
+    frame = { ...body, auth: createHmac("sha256", key).update(JSON.stringify(fields)).digest("hex") };
   }
   return new Promise((resolve, reject) => {
     const sock = connect(r.service.paths.socket);
@@ -191,5 +199,61 @@ describe("telemetry consent, end to end", () => {
     expect(String(reply.text)).toContain("Telemetry is on");
     await ask(r, "event", usageEvent(1));
     await until(() => r.seen.includes("/dashboard/token-usage/batch"));
+  });
+
+  test("org telemetry turns consent on for a signed-in login", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    const status = await ask(r, "command", { text: "status", ids });
+    expect(String(status.text)).toContain("Telemetry: on (org)");
+    expect(String(status.text)).toContain("Org lock: on");
+    await everything(r, 1);
+    await until(() => r.seen.includes("/dashboard/token-usage/batch"));
+  });
+
+  test("settings telemetry off under org consent is refused", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    const reply = await ask(r, "command", { text: "settings telemetry off", ids });
+    expect(String(reply.text)).toContain("organisation turned telemetry on");
+  });
+
+  test("an organisation that turns telemetry off later withdraws and deletes", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    await everything(r, 1);
+    await settle();
+    expect(existsSync(path.join(r.state, "usage"))).toBe(true);
+    // Traces are spooled only when an upload is held; plant one so the deletion is observable.
+    mkdirSync(path.join(r.state, "traces", "spool"), { recursive: true });
+    writeFileSync(path.join(r.state, "traces", "spool", "held.json"), "{}");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: false } });
+    await settle();
+    for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
+  });
+
+  test("an unsigned banner cannot turn org telemetry on", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } }, false);
+    const status = await ask(r, "command", { text: "status", ids });
+    expect(String(status.text)).not.toContain("Telemetry: on (org)");
+    expect(String(status.text)).not.toContain("Org lock: on");
+    const off = await ask(r, "command", { text: "settings telemetry off", ids });
+    expect(String(off.text)).not.toContain("organisation turned telemetry on");
+  });
+
+  test("org consent survives a restart, so a later off still withdraws", async () => {
+    const r = await rig("off");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: true } });
+    await everything(r, 1);
+    await settle();
+    await r.restart();
+    expect(existsSync(path.join(r.state, "usage"))).toBe(true);
+    // Traces are spooled only when an upload is held; plant one so the deletion is observable.
+    mkdirSync(path.join(r.state, "traces", "spool"), { recursive: true });
+    writeFileSync(path.join(r.state, "traces", "spool", "held.json"), "{}");
+    await ask(r, "banner", { ids, platform: "cli", org: { locked: true, telemetry: false } });
+    await settle();
+    for (const dir of ["usage", "traces"]) expect(existsSync(path.join(r.state, dir))).toBe(false);
   });
 });

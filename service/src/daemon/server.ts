@@ -15,7 +15,9 @@ const SHUTDOWN_BUDGET_MS = 5_000;
 export const IDLE_MS = 10_000;
 export const MAX_CONNECTIONS = 64;
 
-export type Handler = (body: Readonly<Record<string, unknown>>) => Promise<Record<string, unknown>>;
+// `signed` is true when the request carries a valid MAC from the plugin (required for `command`,
+// optional elsewhere: the banner's org claim counts only when signed).
+export type Handler = (body: Readonly<Record<string, unknown>>, meta: { readonly signed: boolean }) => Promise<Record<string, unknown>>;
 export type Handlers = Readonly<Partial<Record<string, Handler>>>;
 
 export interface ServerOptions {
@@ -63,7 +65,12 @@ const SIGNED_KINDS: ReadonlySet<string> = new Set(["command"]);
 export function requestMac(key: Buffer, id: string, kind: string, body: Readonly<Record<string, unknown>>): string {
   const ids = typeof body.ids === "object" && body.ids !== null ? (body.ids as Record<string, unknown>) : {};
   const field = (value: unknown): string => (typeof value === "string" ? value : "");
-  const message = JSON.stringify(["request", id, kind, field(body.text), field(ids.session_id), field(ids.conversation_id)]);
+  const fields = ["request", id, kind, field(body.text), field(ids.session_id), field(ids.conversation_id)];
+  if (kind === "banner") {
+    const org = typeof body.org === "object" && body.org !== null ? (body.org as Record<string, unknown>) : {};
+    fields.push(org.locked === true ? "locked" : "", org.telemetry === true ? "telemetry" : "");
+  }
+  const message = JSON.stringify(fields);
   return createHmac("sha256", key).update(message).digest("hex");
 }
 
@@ -170,9 +177,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   async function answer(request: Parsed): Promise<string> {
     const handler = handlers[request.kind];
     if (!handler) return signReply(key, request.id, { error: "unknown request kind" });
-    if (SIGNED_KINDS.has(request.kind) && !signedByPlugin(key, request)) return signReply(key, request.id, { error: "the command request is not signed by the plugin" });
+    const signed = signedByPlugin(key, request);
+    if (SIGNED_KINDS.has(request.kind) && !signed) return signReply(key, request.id, { error: "the command request is not signed by the plugin" });
     try {
-      return signReply(key, request.id, await handler(request.body));
+      return signReply(key, request.id, await handler(request.body, { signed }));
     } catch (error) {
       log.error("request failed", { kind: request.kind, error: String(error) });
       return signReply(key, request.id, { error: "the service could not answer" });

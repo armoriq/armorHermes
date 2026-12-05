@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs
 import { connect } from "node:net";
 import path from "node:path";
 import { resolvePaths, type Paths } from "../../src/paths.ts";
-import { AlreadyRunning, IDLE_MS, MAX_CONNECTIONS, startServer, type Handlers, type RunningServer } from "../../src/daemon/server.ts";
+import { AlreadyRunning, IDLE_MS, MAX_CONNECTIONS, requestMac, startServer, type Handlers, type RunningServer } from "../../src/daemon/server.ts";
 import { loadOrCreateKey, writePosture } from "../../src/daemon/state.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 
@@ -151,5 +151,18 @@ describe("socket limits (phase 2 review)", () => {
     for (const s of held) s.destroy();
     await Bun.sleep(100);
     expect(JSON.parse(await send(paths.socket, request("decide"))).id).toBe("a1b2c3");
+  });
+});
+
+describe("the banner's org MAC", () => {
+  // Golden values from armorhermes/client.py _request_mac with the same inputs.
+  const key = Buffer.from("11".repeat(32), "hex");
+  test("matches the plugin's MAC for the org claim", () => {
+    expect(requestMac(key, "req-1", "banner", { ids: { session_id: "s1", conversation_id: "c1" }, org: { locked: true, telemetry: true } })).toBe(
+      "cb37bc994528e333c3a865e3cf81e7459a2bc463b85c748a03622c6dbac28c75",
+    );
+    expect(requestMac(key, "req-1", "banner", { ids: { session_id: "s1" }, org: { locked: false, telemetry: true } })).toBe(
+      "a7df72d338088396a2df940133667c01ecea3a294c9fe0f30c1f5b3048c9d057",
+    );
   });
 });

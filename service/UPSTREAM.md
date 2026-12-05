@@ -103,6 +103,15 @@ Phase 4 part 1 refreshed four armorAntigravity rows to `8339ec3`: the only upstr
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-merge.mjs` | `src/core/policy-merge.ts` | 9e72643fc38a7e5ea22719d06d64dcb3b747884e |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/policy-profiles.mjs` | `src/daemon/profile-file.ts` (one file, seeded templates) | 119f77d66ae7cfd8e88a7367d9913dbb4c0893e6 |
 | armoriq/armorClaude | dev | ede564e | `scripts/lib/backend-client.mjs` | `src/hermes/profile-sync.ts` (profile push and pull) | 8abb683be38898cb5c853fee92849cf8383c23e6 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `scripts/build-release.ts` | `scripts/build-release.ts` (one platform-independent archive; no native binaries, no per-OS targets) | 80f51c80400c0c46b2155e5ede90158a6af811ae |
+| armoriq/armorAntigravity | dev | 8339ec3 | `.github/workflows/release.yml` | `.github/workflows/release.yml` (tag or manual dispatch only; no push trigger) | 0f49cd5b2438ba3c16d17d2f4c2e91791f429d35 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/cli/src/service.ts` | `src/cli/service.ts` (unit text inline, exit 75 restart, uid and run injected) | fc5240526384e7a6d59d527a7dd0fe94ba76a069 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/cli/src/install.ts` | `src/cli/install.ts` (payload, config, service, plugin pin, doctor, socket check, login; rollback on any failure) | 8ebc04a34d215082bf653e9ccccc01c2571d0a94 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/cli/src/login.ts` | `src/cli/install.ts` (`hasLogin`, `deviceLogin` through the SDK CLI) | df604deca6acf153b3202b28ec1863d8d3c1d142 |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/src/update.ts` | `src/daemon/update.ts` (one platform-independent archive, release.json fingerprint for dev, plugin pin only for installer installs, no receipt) | 860e9b2fc7d27305f6849bb29bf390a2bc24234c |
+| armoriq/armorIQ-landing | main | c3b64bc | `public/install_armorantigravity.sh` | `installer/install_armorhermes.sh` (one archive; prerequisites before download; no platform matrix) | b695d6177fa2aebc7e647b62007c11dee340645c |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/service/ai.armoriq.armorantigravity.agd.plist` | `src/cli/service.ts` (armorhermes label, binary and log paths) | 473cdf27e5ded29dc18c6ea463fbbe0407f2ce7b |
+| armoriq/armorAntigravity | dev | 8339ec3 | `packages/daemon/service/armoriq-agd.service` | `src/cli/service.ts` (armorhermes unit) | 66b6c1860925cad5582ba34b822021d3e65a59f6 |
 
 `test/fixtures/armorclaude-parity.json` holds PreToolUse verdicts recorded from armoriq/armorClaude at `0d9e05d` for the real Hermes calls in `spike/payloads/`. The recorder runs outside this repo, so nothing here imports ArmorClaude; re-record when ArmorClaude changes its gate.
 

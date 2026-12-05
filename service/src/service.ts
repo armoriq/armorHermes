@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
@@ -10,12 +11,14 @@ import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
 import type { Log, SessionID } from "./core/types.ts";
 import { createAuth, loginBinding, resolveBackend } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
+import { writeAtomic } from "./daemon/state.ts";
 import { createHoldResolver } from "./daemon/hold.ts";
 import { fileLog } from "./daemon/log.ts";
 import { loadMcpStatus, saveMcpStatus } from "./daemon/mcp-status.ts";
 import { bundleUnusable, createFailClosed, publishPosture } from "./daemon/posture.ts";
 import { createReachability } from "./daemon/reachability.ts";
 import { createConsent, loadSettings, settingsFile, telemetryOn } from "./daemon/settings.ts";
+import { createUpdater, realExec, takeUpdateNotice } from "./daemon/update.ts";
 import { deleteTelemetryFiles } from "./hermes/settings-commands.ts";
 import { answerWithin, startServer, type Handler, type RunningServer } from "./daemon/server.ts";
 import { createAuditPump } from "./evidence/audit-pump.ts";
@@ -63,6 +66,10 @@ export interface ServiceOptions {
   readonly pingFirstMs?: number;
   readonly pingRetryMs?: number;
   readonly consentEveryMs?: number;
+  // Called once the updater has swapped its bundle into place; the caller stops and exits 75.
+  readonly onRestart?: (version: string) => void;
+  // Test seam for the updater's `hermes plugins install` step.
+  readonly exec?: typeof realExec;
 }
 
 export interface RunningService {
@@ -84,6 +91,18 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const home = env.HOME || homedir();
   const log = options.log ?? fileLog(path.join(paths.stateDir, "logs", "service.log"), false);
   const config = readConfig(path.join(paths.stateDir, "config.json"), log);
+  const updater = createUpdater({
+    channel: config.channel,
+    dataDir: paths.stateDir,
+    binDir: paths.binDir,
+    current: pkg.version,
+    fetch: options.fetch ?? ((input, init) => fetch(input, init)),
+    exec: options.exec ?? realExec,
+    now: Date.now,
+    env,
+    log,
+    ...(options.onRestart ? { onRestart: options.onRestart } : {}),
+  });
   const auth = createAuth(log, { env, config, dataDir: paths.stateDir });
   const access = (): BackendAccess | null => {
     const login = auth.uploadLogin();
@@ -138,7 +157,13 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     const login = auth.uploadLogin();
     return login ? loginBinding(login) : null;
   };
-  const consent = createConsent(settingsFile(policyFile), binding);
+  // Set by the first banner of each session from the plugin's read of the root-owned managed config.
+  // The org claim comes from a signed banner and is kept in org.json, so a restart still knows the
+  // organisation had telemetry on and a later "off" still withdraws.
+  const orgFile = path.join(paths.stateDir, "org.json");
+  let org = readOrg(orgFile);
+  const orgOn = () => org.telemetry && binding() !== null;
+  const consent = createConsent(settingsFile(policyFile), binding, orgOn, () => org.since);
   const telemetry = () => consent.current();
   // One pending backfill token per login. A banner repeats it until the rows are accepted or it expires.
   let pendingBackfill: { token: string; binding: string; expiresAt: number } | null = null;
@@ -259,6 +284,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       mcp: { approved: statuses.filter((s) => s === "approved").length, pending: statuses.filter((s) => s === "pending").length, denied: statuses.filter((s) => s === "denied").length },
       plan: root.plan ? { id: root.plan.id, steps: root.plan.steps.length, expiresAt: token?.expiresAt ?? null } : null,
       telemetry: telemetry(),
+      telemetrySource: consent.source(),
+      org: { locked: org.locked, telemetry: orgOn() },
     };
   };
   const conversationOf = (body: Readonly<Record<string, unknown>>) => {
@@ -312,6 +339,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       tools: HERMES_VOCABULARY,
       orgPolicyActive: () => policy.current().origin === "backend",
       binding,
+      org: () => ({ locked: org.locked, telemetry: orgOn() }),
     });
     if (reply !== null) return { text: reply };
     return { text: `Unknown command: ${word}. Run /armor help to see the commands.` };
@@ -324,10 +352,21 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       return answerWithin<Record<string, unknown>>(decide(body), DECIDE_BUDGET_MS, () => TIMED_OUT);
     },
     ...intent,
-    banner: async (body) => {
-      const text = bannerText(view(conversationOf(body)));
+    banner: async (body, meta) => {
+      const was = consent.current();
+      // Any process of this user can reach the socket; only the plugin holds daemon.key.
+      if (meta.signed && isRecord(body.org)) {
+        const telemetry = body.org.telemetry === true;
+        org = { locked: body.org.locked === true, telemetry, since: telemetry && !org.telemetry ? new Date().toISOString() : org.since };
+        writeOrg(orgFile, org);
+      }
+      // An organisation that turns telemetry off later runs the same withdrawal as the user.
+      if (was && !consent.current()) await withdraw();
+      // An applied update shows once, on the first banner after the restart.
+      const notice = takeUpdateNotice(paths.stateDir);
+      const text = [bannerText(view(conversationOf(body))), ...(notice === null ? [] : [notice])].join("\n");
       const who = binding();
-      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who)
+      return who && backfillNeeded(backfillFile, loadSettings(settingsFile(policyFile)), who, orgOn())
         ? { text, backfill: true, backfillToken: backfillTokenFor(who) }
         : { text };
     },
@@ -401,6 +440,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   syncOrg();
   drain();
   auditPump.start();
+  updater.start();
   usagePump.start();
   tracePump.start();
   // The anonymous daily ping runs off the hook path, so a slow backend never delays a tool call.
@@ -437,6 +477,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         unsubscribe();
         stopOrgMode();
         await server.stop();
+        await updater.stop();
         await auditPump.stop();
         await usagePump.stop();
         await tracePump.stop();
@@ -445,4 +486,25 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         auth.stop();
       })()),
   };
+}
+
+interface OrgState {
+  readonly locked: boolean;
+  readonly telemetry: boolean;
+  readonly since: string | null;
+}
+
+function readOrg(file: string): OrgState {
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    return { locked: raw.locked === true, telemetry: raw.telemetry === true, since: typeof raw.since === "string" ? raw.since : null };
+  } catch {
+    return { locked: false, telemetry: false, since: null };
+  }
+}
+
+function writeOrg(file: string, state: OrgState): void {
+  try {
+    writeAtomic(file, `${JSON.stringify(state)}\n`);
+  } catch {}
 }

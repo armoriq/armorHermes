@@ -19,7 +19,7 @@ from .gate import Gate
 from .guard import Guard
 from .notices import DIRECTIVE, Banner
 from .observe import Events
-from .posture import load_posture
+from .posture import load_posture, managed_org
 
 LOG = logging.getLogger("armorhermes")
 VERSION = "0.1.0"
@@ -97,6 +97,7 @@ def wire(ctx: Any, settings: Settings) -> None:
         notify=notify,
         backfill=lambda token, home: send_backfill(client, home, {}, token),
         home=lambda: _hermes_home(settings),
+        org=lambda: managed_org(settings.managed_dir),
     )
     commands = Commands(
         client=client,
