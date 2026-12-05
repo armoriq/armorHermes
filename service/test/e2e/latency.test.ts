@@ -36,7 +36,7 @@ afterAll(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function decideOnce(tool: string, args: Record<string, unknown>, n: number): Promise<number> {
+function decideOnce(tool: string, args: Record<string, unknown>, n: number): Promise<[number, string]> {
   const started = performance.now();
   return new Promise((resolve, reject) => {
     const sock = connect(service.paths.socket);
@@ -45,8 +45,12 @@ function decideOnce(tool: string, args: Record<string, unknown>, n: number): Pro
     sock.on("data", (c) => (data += c));
     sock.on("error", reject);
     sock.on("close", () => {
-      if (!data.includes('"verdict')) reject(new Error(`no verdict: ${data}`));
-      resolve(performance.now() - started);
+      const ms = performance.now() - started;
+      try {
+        resolve([ms, String((JSON.parse((JSON.parse(data) as { body: string }).body) as { verdict?: unknown }).verdict)]);
+      } catch {
+        reject(new Error(`no verdict: ${data}`));
+      }
     });
     const ids = { session_id: "lat", conversation_id: "lat", task_id: "", turn_id: "t", tool_call_id: `c${n}` };
     sock.write(`${JSON.stringify({ v: 1, id: randomBytes(8).toString("hex"), kind: "decide", tool, toolset: "", capability: "", args, ids, cwd: home, workspace: home })}\n`);
@@ -62,9 +66,15 @@ test(`a decision over the socket has a p95 under ${BUDGET_P95_MS} ms`, async () 
     ["terminal", { command: "rm notes.txt" }],
     ["write_file", { path: "out.txt", content: "x" }],
   ];
+  // The real policy decides: rm is forbidden, the rest is allowed while signed out.
+  const expected = ["allow", "allow", "deny", "allow"];
   for (let i = 0; i < WARMUP; i++) await decideOnce(...calls[i % calls.length]!, i);
   const times: number[] = [];
-  for (let i = 0; i < SAMPLES; i++) times.push(await decideOnce(...calls[i % calls.length]!, WARMUP + i));
+  for (let i = 0; i < SAMPLES; i++) {
+    const [ms, verdict] = await decideOnce(...calls[i % calls.length]!, WARMUP + i);
+    expect(verdict).toBe(expected[i % calls.length]!);
+    times.push(ms);
+  }
   times.sort((a, b) => a - b);
   const p50 = percentile(times, 50);
   const p95 = percentile(times, 95);

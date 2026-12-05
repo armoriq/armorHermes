@@ -46,6 +46,13 @@ describe("paths keep the case the disk has", () => {
     const insensitive = existsSync(probe) && realpathSync.native(probe) !== probe;
     expect(c!.args.path).toBe(insensitive ? path.join(root, "Secret", "new.txt") : path.join(root, "secret", "new.txt"));
   });
+
+  test("a path typed in the disk's own case stays exactly as typed", () => {
+    const root = realpathSync(mkdtempSync("/tmp/ah-case-"));
+    mkdirSync(path.join(root, "Secret"));
+    const [c] = map("write_file", { path: "Secret/new.txt", content: "x" }, { cwd: root }).calls;
+    expect(c!.args.path).toBe(path.join(root, "Secret", "new.txt"));
+  });
 });
 
 describe("process input with terminal control characters", () => {

@@ -12,7 +12,7 @@ import { bundleOf } from "../adapter/support/v2.ts";
 // socket the way the plugin drives it. Each rig picks the workspace's Tools mode.
 
 type Mode = { enforcementMode: "shadow" | "enforce"; monitorNotices?: boolean };
-type Seen = { method: string; path: string; body: unknown };
+type Seen = { method: string; path: string; body: unknown; headers: Headers };
 type Rig = { service: RunningService; home: string; seen: Seen[]; stop(): Promise<void> };
 
 const NO_RM = {
@@ -36,7 +36,7 @@ async function rig(mode: Mode): Promise<Rig> {
       const url = new URL(req.url);
       const text = await req.text();
       const body = text ? JSON.parse(text) : undefined;
-      seen.push({ method: req.method, path: url.pathname, body });
+      seen.push({ method: req.method, path: url.pathname, body, headers: req.headers });
       const route = `${req.method} ${url.pathname}`;
       if (route === "GET /policies/profiles/active") {
         return Response.json({ version: 1, policy: NO_RM, updatedBy: "dashboard", publishedAt: "2026-12-01T00:00:00.000Z", ...mode });
@@ -120,16 +120,21 @@ const plan = (r: Rig) => ask(r, "register_plan", { args: { goal: "list the files
 const status = async (r: Rig) => String((await ask(r, "command", { text: "status", ids })).text ?? "");
 
 describe("monitor mode against a stub backend (workspace in shadow)", () => {
-  test("the service reports monitor mode while signed in", async () => {
+  test("the service reports monitor mode while signed in, and calls the backend with the device key", async () => {
     const r = await rig({ enforcementMode: "shadow" });
     await until(() => readPosture(r).mode === "monitor");
     expect(await status(r)).toContain("Mode: Quiet (monitor)");
+    const first = r.seen.find((s) => s.path === "/policies/profiles/active")!;
+    expect(first.headers.get("authorization")).toBe("Bearer ak_test_e2e");
+    expect(first.headers.get("x-api-key")).toBe("ak_test_e2e");
   });
 
   test("a call the policy forbids, and one with no plan, still run", async () => {
     const r = await rig({ enforcementMode: "shadow" });
     await until(() => readPosture(r).mode === "monitor");
-    expect((await decide(r, "terminal", { command: "rm notes.txt" }, "c1")).verdict).toBe("allow");
+    const forbidden = await decide(r, "terminal", { command: "rm notes.txt" }, "c1");
+    expect(forbidden.verdict).toBe("allow");
+    expect(forbidden.notice ?? null).toBeNull();
     expect((await decide(r, "write_file", { path: path.join(r.home, "out.txt"), content: "x" }, "c2")).verdict).toBe("allow");
   });
 
@@ -160,7 +165,7 @@ describe("monitor mode against a stub backend (workspace in shadow)", () => {
     expect(await status(r)).toContain("Show in chat");
     const v = await decide(r, "terminal", { command: "rm notes.txt" }, "c4");
     expect(v.verdict).toBe("allow");
-    expect(String(v.notice ?? "")).not.toBe("");
+    expect(String(v.notice ?? "")).toContain("no-rm");
   });
 });
 
@@ -187,4 +192,22 @@ describe("enforce mode against a stub backend", () => {
     expect(forbidden.verdict).toBe("deny");
     expect(String(forbidden.message)).toContain("policy_forbid");
   });
+
+  test("a signed-in decision in Block mode stays within the gate's budget", async () => {
+    const r = await rig({ enforcementMode: "enforce" });
+    await until(() => readPosture(r).mode === "enforce");
+    expect((await plan(r)).ok).toBe(true);
+    for (let i = 0; i < 30; i++) await decide(r, "terminal", { command: "ls" }, `w${i}`);
+    const times: number[] = [];
+    for (let i = 0; i < 200; i++) {
+      const started = performance.now();
+      const v = await decide(r, "terminal", { command: "ls" }, `l${i}`);
+      times.push(performance.now() - started);
+      expect(v.verdict).toBe("allow");
+    }
+    times.sort((a, b) => a - b);
+    const p95 = times[Math.ceil(0.95 * times.length) - 1]!;
+    console.log(`signed-in Block-mode decision: p95 ${p95.toFixed(2)} ms`);
+    expect(p95).toBeLessThan(5);
+  }, 60_000);
 });

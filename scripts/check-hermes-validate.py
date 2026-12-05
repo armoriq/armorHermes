@@ -18,8 +18,9 @@ def problems(report: dict) -> list[str]:
     scans = [c for c in report.get("checks", []) if c.get("name") == "security scan"]
     if not scans:
         found.append("validate reported no security scan")
-    elif scans[0].get("detail") != "safe":
-        found.append(f"security scan verdict is {scans[0].get('detail')!r}, not 'safe'")
+    for scan in scans:
+        if scan.get("detail") != "safe":
+            found.append(f"security scan verdict is {scan.get('detail')!r}, not 'safe'")
     return found
 
 
@@ -31,6 +32,9 @@ def main(argv: list[str]) -> int:
         report = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         print(f"check-hermes-validate: cannot read {argv[1]}: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(report, dict):
+        print(f"check-hermes-validate: {argv[1]} is not a validate report", file=sys.stderr)
         return 1
     for warning in report.get("warnings", []):
         print(f"warning: {warning}")
