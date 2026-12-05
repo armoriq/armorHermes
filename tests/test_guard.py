@@ -494,3 +494,10 @@ def test_keyword_forms_of_str_and_replace_are_folded(guard, cwd):
     assert not blocked(guard, "execute_code", {"code": "print(str(object=5), 'aa'.replace('a', 'b', count=1))"}, cwd)
     bad = "p = '/x/.armoXriq'.replace('X', '', count=1)\nopen(p).read()"
     assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+def test_str_object_keyword_keeps_clipped_strings_clipped(guard, cwd):
+    code = "s = '/.armo' + 'x' * 100000 + 'riq'\nt = str(object=s)\nopen(t[:6] + t[-3:]).read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+    code = "s = 'x' * 100000\nt = str(object=s)\nprint(t[40000:40010])"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)

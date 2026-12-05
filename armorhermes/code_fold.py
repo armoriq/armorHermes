@@ -407,7 +407,8 @@ class _Folder:
         if not all(isinstance(arg, (str, int)) for arg in args):
             return None
         if not method and name == "str" and not args and set(keywords) == {"object"}:
-            return str(keywords["object"]) if not isinstance(keywords["object"], bool) else None
+            value = keywords["object"]
+            return None if isinstance(value, bool) else value if isinstance(value, _Clipped) else str(value)
         if not method or _has_clipped(receiver, *args, *keywords.values()):
             raise _Uncheckable
         if name in ABSOLUTE and not args and set(keywords) <= {"strict"}:
