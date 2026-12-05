@@ -27,7 +27,7 @@ output="$(
   eval "$(sed -n '/^RELEASE_PUBLIC_KEY=/,/END PUBLIC KEY/p; /^release_key()/,/^}/p' "${ROOT}/installer/install_armorhermes.sh")"
   release_key
 )"
-grep -qF "MCowBQYDK2VwAyEAh0+QQtLJWNnFLlHMDsYTtaFVquIo+27B7Xwv9mdw66Y=" <<< "${output}" || fail "expected the shipped key without an override, got: ${output}"
+grep -qF "MCowBQYDK2VwAyEAoMN5nd5st/Z7lMy7KLcFg/qqoRBykHx9hkKSFYfic+o=" <<< "${output}" || fail "expected the shipped key without an override, got: ${output}"
 
 # Upper-case hex in SHA256SUMS is the same digest.
 build_release "${release}"
