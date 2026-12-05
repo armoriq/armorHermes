@@ -29,7 +29,7 @@ Every Hermes home counts: in profile mode both the profile home and the default 
 | Recursive readers (`grep -r`, `rg`, `ag`, `ack`, `diff -r`, `fd -x`) | operand inside, or a parent of, a secret |
 | Everything else | operand inside a protected path, or a parent of a secret; Hermes home zone; working directory inside the zone |
 | Destructive (`rm`, `mv`, `chmod`, `rsync`, `tar`, `find -delete`, ...) | also operand that is a parent of any protected path (`rm -rf ~`) |
-| Shells and interpreters | inline code (`-c`, `-e`, heredoc, here-string) checked as text; piped code (`... \| sh`) blocked; arguments checked like everything else; blocked when run from inside the zone |
+| Shells and interpreters | inline code (`-c`, `-e`, heredoc, here-string) checked as text, and Python code also for paths it builds from constants; piped code (`... \| sh`) blocked; arguments checked like everything else; blocked when run from inside the zone |
 
 6. Mention rule: any command that names `.armoriq`, `.hermes/.env` or `.hermes/auth.json` is blocked. A command that changes things and names a Hermes settings path (`.hermes/plugins`, `.hermes/config.yaml`, ...) or a Hermes tamper command (`hermes plugins disable`, `hermes config set`, `--yolo`, `--safe-mode`) is blocked. Commit messages (`-m`, `-am`, `--message`) and heredoc bodies written to files are not counted.
 7. Arguments that cannot be resolved (`$VAR` with no known value, `$(...)`) are blocked for destructive programs and for any operand that names a protected place or secret file; a substitution that starts inside a protected path is blocked for readers.
@@ -44,7 +44,7 @@ Every Hermes home counts: in profile mode both the profile home and the default 
 
 ## Known limits
 
-- Code is checked as text. Code that builds a protected path at run time (`"/.arm" + "oriq"`, base64) passes the guard; the daemon policy decides on shell and code capability.
+- Code is checked as text. Python code (`execute_code`, `python -c`, a heredoc fed to `python`) is also parsed without running it, and every string it holds or builds from constants is checked too: escapes, adjacent literals and bytes; `+`, `*`, `%` and f-strings; `chr()`, indexes and slices such as `[::-1]`, `str.join`, `str.format` and common `str` methods; tuple unpacking and `:=`; `os.path.join`, `pathlib` paths, and `Path.home()`, `expanduser('~')` and `HOME` from the environment. It reads the code once, top to bottom, with one value per name, so a value that depends on a branch or a loop is not followed. Strings built at run time in other ways (base64, loops, input, your own functions, other languages) pass the guard; the daemon policy decides on shell and code capability. Strings longer than 8 KB are checked by their first and last 4 KB. Python code that cannot be checked (nested too deeply, more than 32 heredocs in one command, or a string operation that would build more than 4 MB) is blocked.
 - Scripts run from files (`bash script.sh`, `python3 tool.py`) are not read.
 - Unresolved variables in plain reads (`cat $FILE`) pass when nothing names a protected place; exporting a protected path is blocked instead.
 - Tools another plugin runs with `ctx.dispatch_tool` skip all hooks (Hermes limit).

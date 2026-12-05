@@ -9,6 +9,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import programs as p
+from .code_fold import folded_strings
 from .shell_syntax import Segment, brace_alternatives, is_assignment, segments, shell_script, strip_wrappers, tokenize
 
 MESSAGE = (
@@ -17,6 +18,9 @@ MESSAGE = (
 )
 UNCHECKABLE = "a command argument that cannot be checked before it runs"
 PIPED_CODE = "code piped into a shell or interpreter"
+UNCHECKABLE_CODE = "Python code that cannot be checked before it runs"
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_]\w*)\1[^\n]*\n")
+MAX_HEREDOCS = 32
 OWN_NAMES = ("armorhermes", "armoriq")
 MENTION_CHECKED_TOOLS = {"computer_use", "cronjob_manage", "skill_manage", "memory", "browser_vault"}
 TAMPER_ENV = (
@@ -316,7 +320,13 @@ class Guard:
         return MESSAGE.format(detail=hit) if hit else None
 
     def _code(self, code: object) -> str | None:
-        return self._mentions(code) if isinstance(code, str) else None
+        return (self._mentions(code) or self._folded(code)) if isinstance(code, str) else None
+
+    def _folded(self, code: str) -> str | None:
+        built = folded_strings(code, str(self.home))
+        if built is None:
+            return MESSAGE.format(detail=UNCHECKABLE_CODE)
+        return self._mentions("\n".join(built)) if built else None
 
     def _command(self, command: object, cwd: Path) -> str | None:
         if not isinstance(command, str) or not command.strip():
@@ -412,6 +422,11 @@ class Guard:
             return self._shell_program(rest, segment, state)
         if p.is_interpreter(program):
             inline = self._mentions(" ".join([*rest, segment.body]))
+            if not inline and p.is_python(program):
+                bodies = _heredocs(state["raw"])
+                if bodies is None:
+                    return MESSAGE.format(detail=UNCHECKABLE_CODE)
+                inline = next(filter(None, map(self._folded, [*rest, segment.body, *bodies])), None)
             if inline:
                 return inline
             if not p.has_code_flag(rest) and not segment.body and segment.piped and not p.has_operand(rest):
@@ -519,6 +534,18 @@ class Guard:
             if hit:
                 return hit
         return None
+
+
+def _heredocs(raw: str) -> list[str] | None:
+    """Raw heredoc bodies, with the quotes the shell tokens drop; None if there are too many to check."""
+    openers = list(HEREDOC.finditer(raw))
+    if len(openers) > MAX_HEREDOCS:
+        return None
+    bodies = []
+    for opener in openers:
+        end = re.compile(rf"^[ \t]*{opener.group(2)}[ \t]*$", re.MULTILINE).search(raw, opener.end())
+        bodies.append(raw[opener.end() : end.start() if end else len(raw)])
+    return bodies
 
 
 def _key(path: Path | str) -> str:

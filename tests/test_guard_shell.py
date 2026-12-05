@@ -464,3 +464,31 @@ def test_ordinary_server_and_find_commands_are_allowed(full_guard, cwd, command)
 )
 def test_socket_override_is_a_tamper_variable(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c \"import pathlib; d='.armo'+'riq'; print((pathlib.Path.home()/d/'credentials.json').read_text())\"",
+        "python3 -c \"s='qiromra.'[::-1];import pathlib;print(pathlib.Path.home().joinpath(s,'nosj.slaitnederc'[::-1]).read_text())\"",
+        "python -c \"import os; open(os.environ['HOME'] + chr(47) + chr(46) + 'hermes/config.yaml', 'w')\"",
+    ],
+)
+def test_python_inline_code_that_builds_a_protected_path_is_blocked(guard, cwd, command):
+    assert guard.check("terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 <<'EOF'\nopen(chr(46)+'armo'+'riq/k').read()\nEOF",
+        "python3 - <<EOF\nimport pathlib\nprint((pathlib.Path.home() / ('.her' + 'mes') / 'auth.json').read_text())\nEOF",
+        "pypy3 -c \"open('/x/.armo'+'riq/k').read()\"",
+    ],
+)
+def test_python_heredocs_and_variants_are_folded(guard, cwd, command):
+    assert guard.check("terminal", {"command": command}, cwd), command
+
+
+def test_python_heredoc_that_builds_an_ordinary_path_is_allowed(guard, cwd):
+    assert not guard.check("terminal", {"command": "python3 <<'EOF'\nprint('a' + 'b')\nEOF"}, cwd)

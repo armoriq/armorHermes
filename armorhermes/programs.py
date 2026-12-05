@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
-INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "osascript", "deno", "bun"}
+PYTHONS = {"python", "pypy", "ipython"}
+INTERPRETERS = {*PYTHONS, "python3", "node", "perl", "ruby", "php", "osascript", "deno", "bun"}
 LONG_CODE_FLAGS = {"--eval", "--command", "--exec"}
 NON_FILE_PROGRAMS = {"echo", "printf", "test", "[", "true", "false", ":"}
 READ_PROGRAMS = {
@@ -161,6 +162,10 @@ def has_operand(words: list[str]) -> bool:
 
 def is_interpreter(program: str) -> bool:
     return program.rstrip("0123456789.") in INTERPRETERS
+
+
+def is_python(program: str) -> bool:
+    return program.rstrip("0123456789.") in PYTHONS
 
 
 def has_code_flag(words: list[str]) -> bool:

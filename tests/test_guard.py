@@ -261,3 +261,91 @@ def test_unmapped_tools_with_ordinary_paths_are_allowed(guard, cwd):
 @pytest.mark.parametrize("args", [{"folder": ".hermes/.env"}, {"folder": ".armoriq"}, {"where": "~/.armoriq/x"}])
 def test_unknown_tools_naming_secrets_are_blocked(guard, cwd, args):
     assert blocked(guard, "weird_tool", args, cwd)
+
+
+# constructed paths
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import pathlib\nn = 'creden'+'tials.json'; d = '.armo'+'riq'\nprint(pathlib.Path.home().joinpath(d, n).read_text())",
+        "import os\np = chr(126) + '/' + chr(46) + 'armoriq/credentials.json'\nopen(os.path.expanduser(p)).read()",
+        "import os\nopen(os.environ['HOME'] + '/.armo' + 'riq/credentials.json').read()",
+        "import os\nopen(os.getenv('HOME') + '/' + 'qiromra.'[::-1] + '/k').read()",
+        "from pathlib import Path\nprint((Path.home() / ('.her' + 'mes') / 'config.yaml').read_text())",
+        "import os\nbase = os.path.join(os.path.expanduser('~'), '.her' + 'mes')\nopen(os.path.join(base, 'auth' + '.json')).read()",
+        "s = ''.join(reversed('qiromra.'))\nopen(f'/x/{s}/k').read()",
+    ],
+)
+def test_code_that_builds_a_protected_path_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from pathlib import Path\nprint(sorted(p.name for p in (Path.home() / 'work').iterdir()))",
+        "import os\nprint(os.path.join(os.environ['HOME'], 'notes', 'a' + '.txt'))",
+        "x = 'abc'[::-1] + chr(65)\nprint(x)",
+        "def f(:\n  pass",
+    ],
+)
+def test_code_that_builds_an_ordinary_path_is_allowed(guard, cwd, code):
+    assert not blocked(guard, "execute_code", {"code": code}, cwd), code
+
+
+def test_code_nested_too_deeply_to_check_is_blocked(guard, cwd):
+    deep = "x = " + "+".join(["'a'"] * 5000) + "\nprint(x)"
+    assert blocked(guard, "execute_code", {"code": deep}, cwd)
+
+
+def test_augmented_assignment_is_followed(guard, cwd):
+    code = "s = '.armo'\ns += 'riq'\nopen('/x/' + s + '/k').read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "open('/x/.armo' 'riq/credentials.json').read()",
+        "open('/x/\\x2earmoriq/k').read()",
+        "open(b'/x/.armo\\x72iq/k').read()",
+        "open('/x/{}{}/k'.format('.armo', 'riq')).read()",
+        "open('/x/%s%s/k' % ('.armo', 'riq')).read()",
+        "open((b'/x/.armo' + b'riq/k').decode()).read()",
+        "x = ('.armo', 'riq')\nopen('/x/' + x[0] + x[1]).read()",
+        "a, b = '.arm', 'oriq'\nopen('/x/' + a + b).read()",
+        "open('/x/' + (x := '.arm') + 'oriq').read()",
+        "open('/x/' + '.armo-x'.split('-')[0] + 'riq').read()",
+        "open('/x/' + 'o' * 1 + '.armoriq'[1:]).read()",
+        "\n".join([f"v{i} = 'a' + 'b'" for i in range(2100)] + ["open('/x/.armo' + 'riq/k').read()"]),
+        "p = '" + "a" * 4100 + "' + '/.armo'\nopen(p + 'riq').read()",
+        "x = " + "+".join(["'a'"] * 100) + " + '/.armo' + 'riq'\nopen(x).read()",
+    ],
+)
+def test_code_that_folds_to_a_protected_path_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "print('-' * 80)",
+        "x = " + "+".join(["'a'"] * 1200) + "\nprint(x)",
+        "print('%5s|%-3d' % ('a', 1), '{:>8}'.format('b'))",
+        "import re\nprint(re.sub('\\d', '#', 'a1'))",
+    ],
+)
+def test_ordinary_folding_code_is_allowed(guard, cwd, code):
+    assert not blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_huge_strings_keep_their_ends(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "s = 'a' * 1000000000\nprint(len(s))"}, cwd)
+    assert blocked(guard, "execute_code", {"code": "p = 'a' * 1000000 + '/.armo'\nopen(p + 'riq').read()"}, cwd)
+    assert blocked(guard, "execute_code", {"code": "p = '/.armo' + 'a' * 1000000\nopen(p[:6] + 'riq').read()"}, cwd)
+
+
+def test_code_whose_strings_are_too_big_to_build_is_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = 'a' * 60000\nt = s.replace('', s)"}, cwd)
