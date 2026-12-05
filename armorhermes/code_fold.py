@@ -406,6 +406,8 @@ class _Folder:
             keywords[keyword.arg] = value
         if not all(isinstance(arg, (str, int)) for arg in args):
             return None
+        if not method and name == "str" and not args and set(keywords) == {"object"}:
+            return str(keywords["object"]) if not isinstance(keywords["object"], bool) else None
         if not method or _has_clipped(receiver, *args, *keywords.values()):
             raise _Uncheckable
         if name in ABSOLUTE and not args and set(keywords) <= {"strict"}:
@@ -414,7 +416,10 @@ class _Folder:
             return self._codec(name, receiver, args, keywords)
         if name == "format":
             return self._format(receiver, args, keywords)
-        if name in STR_METHODS and name != "replace":
+        if name in STR_METHODS:
+            if name == "replace":
+                new = args[1] if len(args) > 1 else keywords.get("new", "")
+                self._fit(len(receiver) + (len(receiver) + 1) * len(str(new)))
             try:
                 return getattr(str, name)(receiver, *args, **keywords)
             except (TypeError, ValueError):
