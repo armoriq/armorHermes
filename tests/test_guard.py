@@ -490,9 +490,9 @@ def test_keyword_calls_on_other_objects_are_left_alone(guard, cwd):
     assert not blocked(guard, "execute_code", {"code": code}, cwd)
 
 
-def test_keyword_forms_of_str_and_replace_are_folded(guard, cwd):
-    assert not blocked(guard, "execute_code", {"code": "print(str(object=5), 'aa'.replace('a', 'b', count=1))"}, cwd)
-    bad = "p = '/x/.armoXriq'.replace('X', '', count=1)\nopen(p).read()"
+def test_keyword_forms_of_str_and_split_are_folded(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print(str(object=5), 'a-b'.split(sep='-', maxsplit=1))"}, cwd)
+    bad = "p = ''.join('/x/.armoXriq'.split(sep='X', maxsplit=1))\nopen(p).read()"
     assert blocked(guard, "execute_code", {"code": bad}, cwd)
 
 
