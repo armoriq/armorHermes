@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import pkg from "../../package.json" with { type: "json" };
 import { runCli, type CliDeps } from "../../src/cli/main.ts";
 
 function deps(home = mkdtempSync(path.join(tmpdir(), "armorhermes-cli-"))): { deps: CliDeps; out: string[]; err: string[]; home: string } {
@@ -28,7 +29,7 @@ describe("the service CLI", () => {
     const d = deps();
     try {
       expect(await runCli(["version"], d.deps)).toBe(0);
-      expect(d.out).toEqual(["0.1.0"]);
+      expect(d.out).toEqual([pkg.version]);
     } finally {
       rmSync(d.home, { recursive: true, force: true });
     }

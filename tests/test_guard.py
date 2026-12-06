@@ -261,3 +261,243 @@ def test_unmapped_tools_with_ordinary_paths_are_allowed(guard, cwd):
 @pytest.mark.parametrize("args", [{"folder": ".hermes/.env"}, {"folder": ".armoriq"}, {"where": "~/.armoriq/x"}])
 def test_unknown_tools_naming_secrets_are_blocked(guard, cwd, args):
     assert blocked(guard, "weird_tool", args, cwd)
+
+
+# constructed paths
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import pathlib\nn = 'creden'+'tials.json'; d = '.armo'+'riq'\nprint(pathlib.Path.home().joinpath(d, n).read_text())",
+        "import os\np = chr(126) + '/' + chr(46) + 'armoriq/credentials.json'\nopen(os.path.expanduser(p)).read()",
+        "import os\nopen(os.environ['HOME'] + '/.armo' + 'riq/credentials.json').read()",
+        "import os\nopen(os.getenv('HOME') + '/' + 'qiromra.'[::-1] + '/k').read()",
+        "from pathlib import Path\nprint((Path.home() / ('.her' + 'mes') / 'config.yaml').read_text())",
+        "import os\nbase = os.path.join(os.path.expanduser('~'), '.her' + 'mes')\nopen(os.path.join(base, 'auth' + '.json')).read()",
+        "s = ''.join(reversed('qiromra.'))\nopen(f'/x/{s}/k').read()",
+    ],
+)
+def test_code_that_builds_a_protected_path_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from pathlib import Path\nprint(sorted(p.name for p in (Path.home() / 'work').iterdir()))",
+        "import os\nprint(os.path.join(os.environ['HOME'], 'notes', 'a' + '.txt'))",
+        "x = 'abc'[::-1] + chr(65)\nprint(x)",
+    ],
+)
+def test_code_that_builds_an_ordinary_path_is_allowed(guard, cwd, code):
+    assert not blocked(guard, "execute_code", {"code": code}, cwd), code
+
+
+def test_code_nested_too_deeply_to_check_is_blocked(guard, cwd):
+    deep = "x = " + "+".join(["'a'"] * 5000) + "\nprint(x)"
+    assert blocked(guard, "execute_code", {"code": deep}, cwd)
+
+
+def test_augmented_assignment_is_followed(guard, cwd):
+    code = "s = '.armo'\ns += 'riq'\nopen('/x/' + s + '/k').read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "open('/x/.armo' 'riq/credentials.json').read()",
+        "open('/x/\\x2earmoriq/k').read()",
+        "open(b'/x/.armo\\x72iq/k').read()",
+        "open('/x/{}{}/k'.format('.armo', 'riq')).read()",
+        "open('/x/%s%s/k' % ('.armo', 'riq')).read()",
+        "open((b'/x/.armo' + b'riq/k').decode()).read()",
+        "x = ('.armo', 'riq')\nopen('/x/' + x[0] + x[1]).read()",
+        "a, b = '.arm', 'oriq'\nopen('/x/' + a + b).read()",
+        "open('/x/' + (x := '.arm') + 'oriq').read()",
+        "open('/x/' + '.armo-x'.split('-')[0] + 'riq').read()",
+        "open('/x/' + 'o' * 1 + '.armoriq'[1:]).read()",
+        "\n".join([f"v{i} = 'a' + 'b'" for i in range(2100)] + ["open('/x/.armo' + 'riq/k').read()"]),
+        "p = '" + "a" * 4100 + "' + '/.armo'\nopen(p + 'riq').read()",
+        "x = " + "+".join(["'a'"] * 100) + " + '/.armo' + 'riq'\nopen(x).read()",
+    ],
+)
+def test_code_that_folds_to_a_protected_path_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "print('-' * 80)",
+        "x = " + "+".join(["'a'"] * 1200) + "\nprint(x)",
+        "print('%5s|%-3d' % ('a', 1), '{:>8}'.format('b'))",
+        "import re\nprint(re.sub('\\d', '#', 'a1'))",
+    ],
+)
+def test_ordinary_folding_code_is_allowed(guard, cwd, code):
+    assert not blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_huge_strings_keep_their_ends(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "s = 'a' * 1000000000\nprint(len(s))"}, cwd)
+    assert blocked(guard, "execute_code", {"code": "p = 'a' * 1000000 + '/.armo'\nopen(p + 'riq').read()"}, cwd)
+    assert blocked(guard, "execute_code", {"code": "p = '/.armo' + 'a' * 1000000\nopen(p[:6] + 'riq').read()"}, cwd)
+
+
+def test_code_whose_strings_are_too_big_to_build_is_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = 'a' * 60000\nt = s.replace('', s)"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(:\n  pass",
+        "# -*- coding: utf-7 -*-\nopen('/x/+AC4-armoriq/k').read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s.replace('x', '')).read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s[50000:50008]).read()",
+        "s = 'x' * 50000 + '.armoriq' + 'x' * 50000\nopen('/' + s.strip('x')).read()",
+    ],
+)
+def test_python_code_that_cannot_be_checked_is_blocked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_clipped_strings_allow_reads_of_their_ends(guard, cwd):
+    code = "s = 'x' * 100000\nprint(len(s), s[:10], s[-10:], s.startswith('x'), str(s)[:3])"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+def test_format_widths_are_not_expanded(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print('%.999999999f' % 1, '{:>999999999}'.format(1))"}, cwd)
+
+
+def test_process_input_that_is_not_python_is_not_parsed_strictly(guard, cwd):
+    assert not blocked(guard, "process_manage", {"action": "write", "session_id": "p", "data": "ls -la ("}, cwd)
+
+
+def test_clipped_strings_keep_exact_ends_when_repeated_or_trimmed(guard, cwd):
+    ok = "s = b'x' * 1024 * 1024 * 16\nt = ('y' * 100000)[:-1]\nprint(len(s), t[1:])"
+    assert not blocked(guard, "execute_code", {"code": ok}, cwd)
+    bad = "s = ('x' * 100000 + '/.armo') * 3\nopen(s[:-1] + 'oriq').read()"
+    assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "a = 'riq' + 'x' * 100000 + '/.armo'\nopen(a * 2).read()",
+        "a = 'riq' + 'x' * 40000 + '/.armo'\nopen(a * 2).read()",
+    ],
+)
+def test_repeats_check_the_join_between_copies(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "# x\x0c\n# coding: utf-7\nopen('/x/+AC4-armoriq/k').read()",
+        "a = 'riq' + '\\0' * 9 + 'x' * 100000\nb = 'y' * 100000 + '/.armo'\nopen(b + a).read()",
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen((a + b).replace('x', '')).read()",
+        "import os\np = os.path.normpath('/x/' + 'y' * 100000)\nopen(p[:3] + '.armo' + 'riq').read()",
+        "from pathlib import Path\ns = str(Path('/a//.armoXriq'))\nopen(s[3:8] + s[9:]).read()",
+        "s = f'{\".armo\"!r}riq'\nopen('/x/' + s[1:6] + s[7:]).read()",
+    ],
+)
+def test_folds_stay_exact_or_refuse(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_join_between_clipped_parts_is_checked(guard, cwd):
+    code = "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen(a + b).read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import os\np = os.path.abspath('/x/.armo')\nopen(p + 'riq').read()",
+        "import os\np = os.path.abspath('x/.armo')\nopen(p + 'riq/k').read()",
+        "from pathlib import Path\np = str(Path('x/.armo').resolve())\nopen(p + 'riq').read()",
+        "p = 'caf\\u00e9/.armo'.encode().decode()\nopen('/x/' + p + 'riq').read()",
+        "a = 'x' * 40000 + '/.armo'\nb = 'riq' + 'y' * 40000\nopen(a + b).read()",
+        "a = 'x' * 100000\nb = 'y' * 40000 + '/.armo'\nc = 'riq' + 'z' * 100000\nopen(a + b + c).read()",
+        "s = ''.join(['x' * 40000 + '/.armo', 'riq' + 'y' * 40000])\nopen(s).read()",
+        "s = '" + "a" * 70000 + "/.armoriq" + "b" * 70000 + "'\nprint(len(s))",
+    ],
+)
+def test_long_and_absolute_values_keep_their_joins(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_operations_that_build_long_strings_other_ways_are_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = ('y' * 40000).replace('y', 'yy')"}, cwd)
+    assert not blocked(guard, "execute_code", {"code": "s = ('y' * 4000).replace('y', 'yy')\nprint(s)"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nprint(''.join([a, b]).upper())",
+        "a = 'x' * 100000 + '/.armo'\nb = 'riq' + 'y' * 100000\nopen((a + b).replace('x', '')).read()",
+    ],
+)
+def test_methods_on_expressions_with_clipped_strings_are_checked(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+def test_relative_paths_are_made_absolute_against_the_working_directory(guard, home, cwd):
+    code = "import os\nprint(os.path.join(os.path.abspath('notes'), 'a.txt'), '%r' % os.path.abspath('x'))"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)
+    escape = "import os\nopen(os.path.abspath('../.armo') + 'riq').read()"
+    assert blocked(guard, "execute_code", {"code": escape}, cwd)
+
+
+def test_percent_s_with_clipped_strings_is_joined_exactly(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "b = 'x' * 100000\nprint('%s,%s' % (b, b))"}, cwd)
+    bad = "a = 'x' * 100000 + '/.ar'\nb = 'iq' + 'y' * 100000\nopen('%smor%s' % (a, b)).read()"
+    assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+def test_long_padded_f_string_parts_are_blocked(guard, cwd):
+    assert blocked(guard, "execute_code", {"code": "s = f'{\"armoriq\":.^100000}'\nopen('/x/' + s).read()"}, cwd)
+    assert not blocked(guard, "execute_code", {"code": "print(f'{\"a\":>10}|')"}, cwd)
+
+
+def test_calls_with_keyword_arguments_are_not_folded_wrongly(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print('a-b c'.split(sep='-'), 'x'.encode(encoding='utf-16'))"}, cwd)
+    clipped = "s = 'x' * 100000 + '/.armo'\nt = s.split(sep='-')"
+    assert blocked(guard, "execute_code", {"code": clipped}, cwd)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from pathlib import Path\np = str(Path('/x/.armo').resolve(strict=False))\nopen(p + 'riq').read()",
+        "p = '/x/{a}'.format(a='.armo')\nopen(p + 'riq').read()",
+        "p = '/x/.armo-q'.split(sep='-')[0]\nopen(p + 'riq').read()",
+        "p = '/x/.armo'.encode(encoding='utf-8', errors='strict').decode()\nopen(p + 'riq').read()",
+    ],
+)
+def test_keyword_calls_are_folded_or_refused(guard, cwd, code):
+    assert blocked(guard, "execute_code", {"code": code}, cwd), code[:80]
+
+
+def test_keyword_calls_on_other_objects_are_left_alone(guard, cwd):
+    code = "import json\ndef split(x, sep):\n    return x\nprint(json.dumps({}, indent=2), split('a', sep='-'))"
+    assert not blocked(guard, "execute_code", {"code": code}, cwd)
+
+
+def test_keyword_forms_of_str_and_replace_are_folded(guard, cwd):
+    assert not blocked(guard, "execute_code", {"code": "print(str(object=5), 'aa'.replace('a', 'b', count=1))"}, cwd)
+    bad = "p = '/x/.armoXriq'.replace('X', '', count=1)\nopen(p).read()"
+    assert blocked(guard, "execute_code", {"code": bad}, cwd)
+
+
+def test_str_object_keyword_keeps_clipped_strings_clipped(guard, cwd):
+    code = "s = '/.armo' + 'x' * 100000 + 'riq'\nt = str(object=s)\nopen(t[:6] + t[-3:]).read()"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)
+    code = "s = 'x' * 100000\nt = str(object=s)\nprint(t[40000:40010])"
+    assert blocked(guard, "execute_code", {"code": code}, cwd)

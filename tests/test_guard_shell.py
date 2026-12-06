@@ -464,3 +464,57 @@ def test_ordinary_server_and_find_commands_are_allowed(full_guard, cwd, command)
 )
 def test_socket_override_is_a_tamper_variable(full_guard, cwd, command):
     assert blocked(full_guard, "terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c \"import pathlib; d='.armo'+'riq'; print((pathlib.Path.home()/d/'credentials.json').read_text())\"",
+        "python3 -c \"s='qiromra.'[::-1];import pathlib;print(pathlib.Path.home().joinpath(s,'nosj.slaitnederc'[::-1]).read_text())\"",
+        "python -c \"import os; open(os.environ['HOME'] + chr(47) + chr(46) + 'hermes/config.yaml', 'w')\"",
+    ],
+)
+def test_python_inline_code_that_builds_a_protected_path_is_blocked(guard, cwd, command):
+    assert guard.check("terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 <<'EOF'\nopen(chr(46)+'armo'+'riq/k').read()\nEOF",
+        "python3 - <<EOF\nimport pathlib\nprint((pathlib.Path.home() / ('.her' + 'mes') / 'auth.json').read_text())\nEOF",
+        "pypy3 -c \"open('/x/.armo'+'riq/k').read()\"",
+    ],
+)
+def test_python_heredocs_and_variants_are_folded(guard, cwd, command):
+    assert guard.check("terminal", {"command": command}, cwd), command
+
+
+def test_python_heredoc_that_builds_an_ordinary_path_is_allowed(guard, cwd):
+    assert not guard.check("terminal", {"command": "python3 <<'EOF'\nprint('a' + 'b')\nEOF"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 -c 'def f(:'",
+        "python3 -W ignore -c \"open('/x/.armo'+'riq/k').read()\"",
+        "python3 <<EOF\nopen('$HOME/x')\nEOF",
+        "python3 <<'EOF'\nprint(1)\n  EOF\nopen('/x/.armo'+'riq/k').read()\nEOF",
+        "python3 <<E\"O\"F\nprint(1)\nEOF",
+    ],
+)
+def test_python_command_lines_that_cannot_be_checked_are_blocked(guard, cwd, command):
+    assert guard.check("terminal", {"command": command}, cwd), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat <<'EOF' > notes.md\n# Notes (draft\nEOF\npython3 -c 'print(1)'",
+        "python3 -m json.tool data.json",
+        "python3 <<-EOF\n\tprint('a b')\n\tEOF",
+    ],
+)
+def test_python_command_lines_that_are_checkable_are_allowed(guard, cwd, command):
+    assert not guard.check("terminal", {"command": command}, cwd), command
