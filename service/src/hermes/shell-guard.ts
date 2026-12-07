@@ -1,5 +1,6 @@
+import fs from "node:fs";
 import path from "node:path";
-import { expandHome, parseShell } from "../adapter/shell.ts";
+import { expandHome, parseShell, type ShellSegment } from "../adapter/shell.ts";
 
 const GLOB = /[*?[]/;
 const MAX_BRACE_WORDS = 64;
@@ -109,7 +110,57 @@ function dynamicReaches(word: string, cwd: string | null, dir: string): boolean 
   return dir.toLowerCase().startsWith(absolute.toLowerCase());
 }
 
-function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): boolean {
+// A glob the shell expands in a folder that resolves outside ~/.armoriq, and not above it, reaches
+// the directory only through a symlink there, as a plain path would; its name alone does not count.
+// Proven only for a plain command: read-only programs (no cd, set, shopt, ln, shells, find or
+// wrappers), no comment, expansion, escape, double quote, redirection or bracket, and single quotes
+// only around text with no glob. The glob must sit in the last component and match an entry
+// (an unmatched glob is passed on as text).
+const READ_ONLY = new Set(["ls", "printf", "echo", "cat", "head", "tail", "wc", "du", "file", "stat", "grep", "rg", "sort", "uniq"]);
+const GIT_READ = new Set(["status", "diff", "log", "show", "ls-files"]);
+const PLAIN_TEXT = /^[\w\s./*?,=:+%@&|;-]*$/;
+
+function plainCommand(command: string, segments: readonly ShellSegment[]): boolean {
+  if (/globignore/i.test(command) || !PLAIN_TEXT.test(command.replace(/'[^'*?[]*'/g, "q"))) return false;
+  return segments.every((s) => {
+    if (s.dynamic || s.stdin || s.raw.length !== s.argv.length || s.redirects.length > 0 || s.inputs.length > 0) return false;
+    const [program = "", sub = ""] = s.argv;
+    if (program === "printf" && s.argv.some((word) => word.startsWith("-v"))) return false;
+    return READ_ONLY.has(program) || (program === "git" && GIT_READ.has(sub));
+  });
+}
+
+function anchoredGlob(word: string, ctx: ShellGuardContext): boolean {
+  if (!path.isAbsolute(ctx.cwd) || !GLOB.test(word)) return false;
+  const folder = path.dirname(word);
+  const last = path.basename(word);
+  if (GLOB.test(folder) || last.startsWith(".") || folder.split("/").includes("..")) return false;
+  try {
+    const guarded = realOr(ctx.dir).toLowerCase();
+    const outside = (target: string): boolean => {
+      const real = fs.realpathSync(target).toLowerCase();
+      return guarded !== real && !guarded.startsWith(`${real}/`) && !real.startsWith(`${guarded}/`);
+    };
+    const base = path.resolve(ctx.cwd, folder);
+    if (!outside(base)) return false;
+    const pattern = componentRegex(last);
+    // Every entry the glob could expand to, dot-names included, must resolve outside as well.
+    const matches = fs.readdirSync(base).filter((entry) => pattern.test(entry));
+    return matches.some((entry) => !entry.startsWith(".")) && matches.every((entry) => outside(path.join(base, entry)));
+  } catch {
+    return false;
+  }
+}
+
+function realOr(dir: string): string {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext, plain = false): boolean {
   if (word.includes("{") && (/armoriq/i.test(word) || nestedBraces(word) || unknownSequence(word))) return true;
   const home = expandHome(word, ctx.home);
   if (dynamicReaches(home, cwd, ctx.dir)) return true;
@@ -117,7 +168,8 @@ function wordReaches(word: string, cwd: string | null, ctx: ShellGuardContext): 
   if (expansions.length >= MAX_BRACE_WORDS) return true;
   const name = path.basename(ctx.dir);
   for (const expanded of expansions) {
-    if (namesComponent(expanded, name)) return true;
+    const anchored = plain && expanded === word && anchoredGlob(word, ctx);
+    if (!anchored && namesComponent(expanded, name)) return true;
     const absolute = path.isAbsolute(expanded) ? path.normalize(expanded) : cwd ? path.join(cwd, expanded) : null;
     if (absolute !== null && reaches(absolute, ctx.dir)) return true;
   }
@@ -132,9 +184,10 @@ export function shellNamesDir(command: string, ctx: ShellGuardContext): boolean 
     if (lines.length > 1) return lines.some((line) => shellNamesDir(line, ctx));
     return command.split(/\s+/).some((token) => wordReaches(token.replace(/["'`<>|;&()]/g, ""), ctx.cwd, ctx));
   }
+  const plain = plainCommand(command, parsed.segments);
   for (const segment of parsed.segments) {
     for (const word of [...segment.argv, ...segment.redirects, ...segment.inputs]) {
-      if (wordReaches(word, segment.cwd, ctx)) return true;
+      if (wordReaches(word, segment.cwd, ctx, plain)) return true;
     }
   }
   return false;
