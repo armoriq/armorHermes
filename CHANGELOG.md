@@ -4,6 +4,12 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
+### Fixed
+
+- **A bare `*` was blocked as reaching `~/.armoriq`.** The service's shell check counted any glob that could match the directory's name, wherever it sat, so `ls *` or `printf '%s\n' *` in a project was refused in every mode, Quiet included. A glob no longer counts by name alone in a plain read-only command (`ls`, `printf`, `cat`, `grep`, `git status` and similar; no `cd`, `shopt`, `set`, links, shells, loops, expansions or redirections), when it sits in the last part of a path in a folder that resolves outside `~/.armoriq` and is not above it, and it matches an entry there. Every other command is checked as strictly as before.
+
 ## [0.1.2] - 2026-12-07
 
 ### Fixed
