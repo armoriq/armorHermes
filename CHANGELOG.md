@@ -4,6 +4,12 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
+### Fixed
+
+- **Install was blocked by Hermes' plugin scan.** The plugin README showed the installer as a download piped to a shell. Hermes scores that line as high in a community plugin, so it returned "caution" and refused the install. The README now shows the download-then-run form, and a test keeps that pattern out of the plugin folder.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed
