@@ -22,7 +22,7 @@ from .observe import Events
 from .posture import load_posture, managed_org
 
 LOG = logging.getLogger("armorhermes")
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 DEFAULT_MANAGED_DIR = Path("/etc/hermes")
 OBSERVED_HOOKS = (
     "pre_llm_call",
