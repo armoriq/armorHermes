@@ -12,8 +12,11 @@ Full documentation: [github.com/armoriq/armorHermes](https://github.com/armoriq/
 
 ## Install
 
+Download the installer, then run it:
+
 ```bash
-curl -fsSL https://armoriq.ai/install_armorhermes.sh | bash
+curl -fsSL https://armoriq.ai/install_armorhermes.sh -o install_armorhermes.sh
+bash install_armorhermes.sh
 ```
 
 The installer verifies the release signature and checksum, installs the service and the plugin, and signs you in. If you installed the plugin from the Hermes catalog, run the installer too: it installs the service and keeps the catalog's pinned version of the plugin.
