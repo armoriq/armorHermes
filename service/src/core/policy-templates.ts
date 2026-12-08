@@ -19,9 +19,13 @@ const policy = (name: string, description: string, decision: string, statements:
 
 const READ_TOOLS = ["read_file", "search_files"];
 
-const forbidReadEnv = () => statement("forbid-read-env", "forbid", { type: "tool", eq: "read_file" }, [{ field: "file.path", op: "matches", value: "\\.env" }]);
-const forbidBashEnv = () => statement("forbid-bash-env", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "\\.env" }]);
-const forbidNetworkExfil = () => statement("forbid-network-exfil", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "in", value: ["curl", "wget"] }]);
+const ENV_FILE = "(^|/)\\.[eE][nN][vV]($|[./])";
+const ENV_IN_COMMAND = "(^|[\\s/'\"=<>(:])\\.[eE][nN][vV]($|[\\s/'\".;|&)<>*?])";
+const NETWORK_COMMAND = "(^|[;&|(`'\"]|\\$\\()\\s*((sudo|env|command|exec|nohup|xargs|time|nice)\\s+)*(\\S*/)?(curl|wget)(\\s|$)";
+
+const forbidReadEnv = () => statement("forbid-read-env", "forbid", { type: "tool", in: READ_TOOLS }, [{ field: "file.path", op: "matches", value: ENV_FILE }]);
+const forbidBashEnv = () => statement("forbid-bash-env", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: ENV_IN_COMMAND }]);
+const forbidNetworkExfil = () => statement("forbid-network-exfil", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: NETWORK_COMMAND }]);
 
 // The ArmorIQ policy templates, in Hermes tool names.
 export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {

