@@ -19,9 +19,14 @@ const policy = (name: string, description: string, decision: string, statements:
 
 const READ_TOOLS = ["read_file", "search_files"];
 
-const ENV_FILE = "(^|/)\\.[eE][nN][vV]($|[./])";
-const ENV_IN_COMMAND = "(^|[\\s/'\"=<>(:])\\.[eE][nN][vV]($|[\\s/'\".;|&)<>*?])";
-const NETWORK_COMMAND = "(^|[;&|(`'\"]|\\$\\()\\s*((sudo|env|command|exec|nohup|xargs|time|nice)\\s+)*(\\S*/)?(curl|wget)(\\s|$)";
+const ENV_FILE = "(^|[/\\\\])\\.[eE][nN][vV]($|\\.)";
+const ENV_IN_COMMAND = "(^|[\\s/\\\\'\"=<>(:@,{;|&`])\\.[eE][nN][vV]($|[\\s'\".;|&)<>*?`},])";
+const WRAP = "(sudo|doas|env|exec|nohup|xargs|time|nice|timeout|stdbuf)";
+const ASSIGN = "[A-Za-z_][A-Za-z0-9_]*=\\S*[ \\t]+";
+const NETWORK_COMMAND =
+  "(^|[;&|(`'\"\\n{!]|\\$\\(|\\b(then|do|else|elif)[ \\t])[ \\t]*(" + ASSIGN + ")*" +
+  "((command[ \\t]+|" + WRAP + "[ \\t]+(-\\S*[ \\t]+|" + ASSIGN + "|[0-9.]+[smhd]?[ \\t]+)*))*" +
+  "\\\\?([^\\s;&|()'\"`]*/)?([cC][uU][rR][lL]|[wW][gG][eE][tT])(\\s|$)";
 
 const forbidReadEnv = () => statement("forbid-read-env", "forbid", { type: "tool", in: READ_TOOLS }, [{ field: "file.path", op: "matches", value: ENV_FILE }]);
 const forbidBashEnv = () => statement("forbid-bash-env", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: ENV_IN_COMMAND }]);
