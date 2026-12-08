@@ -5,7 +5,7 @@ import time
 import pytest
 
 from armorhermes.client import DaemonUnavailable
-from armorhermes.observe import Events
+from armorhermes.observe import MAX_VALUE_CHARS, Events
 
 
 class FakeClient:
@@ -160,6 +160,7 @@ def test_existing_spool_is_tightened(tmp_path):
         "hf_" + "abcdefghijklmnopqrstuvwxyz012345",
         "glpat-" + "abcdefghijklmnopqrst",
         "postgres://bob:" + "s3cr3t@db.example/x",
+        "1postgres://bob:" + "s3cr3t@db.example/x",
     ],
 )
 def test_more_secret_shapes_are_redacted(tmp_path, secret):
@@ -302,3 +303,41 @@ def test_auxiliary_calls_keep_the_call_count(tmp_path):
     events.hook("post_auxiliary_call")(session_id="s", aux_task="title", model="m", api_call_count=3, ended_at=1.5)
     data = events.queue.get_nowait()["data"]
     assert data["api_call_count"] == 3 and data["ended_at"] == 1.5
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["a1" * 100_000, "-----BEGIN RSA " + "PRIVATE KEY-----" * 20_000, "x://" * 50_000, "password" + " " * 200_000],
+)
+def test_redaction_is_fast_on_long_values(tmp_path, value):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    started = time.perf_counter()
+    events.hook("post_tool_call")(tool_name="t", result=value, args={})
+    assert time.perf_counter() - started < 1
+    assert len(events.queue.get_nowait()["data"]["result"]) < MAX_VALUE_CHARS + 32
+
+
+@pytest.mark.parametrize("at", [MAX_VALUE_CHARS - 40, MAX_VALUE_CHARS * 2 - 40])
+def test_secrets_near_the_cut_are_not_left_in_view(tmp_path, at):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    key = "-----BEGIN " + "PRIVATE KEY-----\n" + "MIIEvQIB" * 2000 + "\n-----END " + "PRIVATE KEY-----"
+    for secret in ("sk-" + "A" * 400, key):
+        events.hook("post_tool_call")(tool_name="t", result="x" * at + secret + "y" * 100, args={})
+        text = events.queue.get_nowait()["data"]["result"]
+        assert "AAAAAAAAAAAA" not in text and "MIIEvQIB" not in text
+
+
+def test_an_unterminated_private_key_is_redacted(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("post_tool_call")(tool_name="t", result="-----BEGIN " + "PRIVATE KEY-----\nMIIEvQIB", args={})
+    assert "MIIEvQIB" not in events.queue.get_nowait()["data"]["result"]
+
+
+def test_a_secret_cut_at_the_window_stays_hidden_when_redaction_shrinks_the_text(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    keys = ("sk-" + "B" * 47 + "\n") * 300
+    url = "postgres://bob:" + "Hunter2pass@db/x"
+    value = keys + "x" * (16000 - len(keys) - 26) + url + "z" * 3000
+    events.hook("post_tool_call")(tool_name="t", result=value, args={})
+    text = events.queue.get_nowait()["data"]["result"]
+    assert "Hunter2" not in text and "BBBBBBBBBBBB" not in text
