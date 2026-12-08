@@ -1,9 +1,12 @@
+import itertools
 import os
+import re
+import time
 
 import pytest
 from helpers import blocked
 
-from armorhermes.guard import Guard
+from armorhermes.guard import Guard, _v4a_move
 
 # file tools
 
@@ -228,6 +231,32 @@ def test_v4a_move_of_ordinary_files_is_allowed(guard, cwd):
     text = "*** Begin Patch\n*** Move File: a.py -> b.py\n*** End Patch"
     assert not blocked(guard, "patch", {"mode": "patch", "patch": text}, cwd)
 
+
+
+HERMES_V4A_MOVE = re.compile(r"^\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)$")
+
+
+def test_v4a_move_reads_like_hermes():
+    for size in range(7):
+        for chars in itertools.product(" ->a\t", repeat=size):
+            line = "*** Move File:" + "".join(chars)
+            hermes = HERMES_V4A_MOVE.match(line)
+            ours = _v4a_move(line)
+            assert (ours and [t.strip() for t in ours]) == (hermes and [t.strip() for t in hermes.groups()]), line
+
+
+def test_v4a_move_checks_the_target_after_an_arrow_in_the_source(guard, cwd):
+    assert blocked(guard, "patch", {"mode": "patch", "patch": "*** Move File:  ->a.py->~/.hermes/config.yaml"}, cwd)
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["*** Move File:" + " " * 2000 + "a" + " " * 2000 + "b", "*** Move File: a" + " " * 50_000 + "-> b.py"],
+)
+def test_long_v4a_headers_are_fast_and_cannot_be_checked(guard, cwd, header):
+    started = time.perf_counter()
+    assert blocked(guard, "patch", {"mode": "patch", "patch": header}, cwd)
+    assert time.perf_counter() - started < 1
 
 def test_default_hermes_home_stays_protected_in_profile_mode(home, tmp_path, cwd):
     profile = Guard(

@@ -59,12 +59,27 @@ UNRESOLVED = re.compile(r"\$|`")
 SUBSTITUTION = re.compile(r"\$$|\$\(|`")
 GLOB_CHARS = re.compile(r"[*?\[]")
 V4A_FILE = re.compile(r"^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*(.+)$")
-V4A_MOVE = re.compile(r"^\*\*\*\s*Move\s+File:\s*(.+?)\s*->\s*(.+)$")
+V4A_MOVE_HEAD = re.compile(r"^\*\*\*\s*Move\s+File:")
+MAX_V4A_HEADER = 4096
 V4A_MARKER = re.compile(r"^\*\*\*\s*(?:Begin Patch|End Patch|End of File)\s*$")
 STDIN_RUNNERS = {"xargs", "parallel"}
 MAX_ARG_DEPTH = 4
 FILE_URL = "file://"
 
+
+
+def _v4a_move(line: str) -> tuple[str, str] | None:
+    head = V4A_MOVE_HEAD.match(line)
+    if not head:
+        return None
+    rest = line[head.end() :]
+    body = rest.lstrip()
+    arrow = body.find("->", 1)
+    if (arrow < 0 or arrow + 2 >= len(body)) and body.startswith("->") and len(body) < len(rest):
+        arrow = 0
+    if arrow < 0 or arrow + 2 >= len(body):
+        return None
+    return body[:arrow], body[arrow + 2 :]
 
 @dataclass(frozen=True)
 class Guard:
@@ -273,11 +288,11 @@ class Guard:
             stripped = line.strip()
             if not stripped.startswith("***") or V4A_MARKER.match(stripped):
                 continue
-            move = V4A_MOVE.match(stripped)
-            single = V4A_FILE.match(stripped)
+            move = _v4a_move(stripped) if len(stripped) <= MAX_V4A_HEADER else None
+            single = V4A_FILE.match(stripped) if len(stripped) <= MAX_V4A_HEADER and not move else None
             if not move and not single:
                 return MESSAGE.format(detail="a patch header that cannot be checked")
-            for target in move.groups() if move else single.groups():
+            for target in move or single.groups():
                 hit = self._file(target.strip(), cwd, p.WRITE)
                 if hit:
                     return hit

@@ -1,5 +1,9 @@
+import time
+
 import pytest
 from helpers import blocked
+
+from armorhermes.shell_syntax import brace_alternatives
 
 # terminal
 
@@ -518,3 +522,11 @@ def test_python_command_lines_that_cannot_be_checked_are_blocked(guard, cwd, com
 )
 def test_python_command_lines_that_are_checkable_are_allowed(guard, cwd, command):
     assert not guard.check("terminal", {"command": command}, cwd), command
+
+
+def test_brace_lists_with_many_commas_are_fast():
+    started = time.perf_counter()
+    text = "{" + "," * 100_000
+    assert brace_alternatives(text) == [text]
+    assert time.perf_counter() - started < 1
+    assert brace_alternatives("~/{a,.armoriq}/k") == ["~/a/k", "~/.armoriq/k"]

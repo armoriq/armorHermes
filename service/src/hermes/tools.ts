@@ -228,9 +228,13 @@ function v4aLine(line: string): string[] | null {
   const move = V4A_MOVE_HEAD.exec(line);
   if (move) {
     const rest = line.slice(move[0].length);
-    const arrow = rest.indexOf("->", 1);
-    if (arrow < 1 || arrow + 2 >= rest.length) return null;
-    return [pyStrip(rest.slice(0, arrow)), pyStrip(rest.slice(arrow + 2))];
+    let lead = 0;
+    while (lead < rest.length && PY_SPACE.test(rest[lead]!)) lead++;
+    const body = rest.slice(lead);
+    let arrow = body.indexOf("->", 1);
+    if ((arrow < 0 || arrow + 2 >= body.length) && lead > 0 && body.startsWith("->")) arrow = 0;
+    if (arrow < 0 || arrow + 2 >= body.length) return null;
+    return [pyStrip(body.slice(0, arrow)), pyStrip(body.slice(arrow + 2))];
   }
   const single = V4A_FILE_HEAD.exec(line);
   if (single && single[0].length < line.length) return [pyStrip(line.slice(single[0].length))];

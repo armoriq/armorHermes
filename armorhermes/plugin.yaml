@@ -1,5 +1,5 @@
 name: armorhermes
-version: "0.1.3"
+version: "0.1.4"
 description: "ArmorIQ intent-based security for Hermes: checks every tool call against your ArmorIQ policy before it runs, protects its own settings, and audits each decision."
 author: "ArmorIQ"
 license: "MIT"

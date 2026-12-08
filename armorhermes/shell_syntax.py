@@ -13,7 +13,7 @@ PIPES = {"|", "|&"}
 REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>", ">&"}
 INPUTS = {"<"}
 HEREDOCS = {"<<", "<<<"}
-BRACE = re.compile(r"\{([^{}]*,[^{}]*)\}")
+BRACE = re.compile(r"\{([^{},]*,[^{}]*)\}")
 MAX_BRACE_ALTERNATIVES = 256
 WRAPPERS = {
     "sudo", "env", "nohup", "time", "command", "exec", "nice", "xargs", "timeout", "stdbuf", "doas", "builtin",

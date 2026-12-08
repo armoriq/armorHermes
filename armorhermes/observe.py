@@ -16,6 +16,8 @@ from typing import Any
 
 LOG = logging.getLogger("armorhermes")
 MAX_VALUE_CHARS = 8000
+REDACT_WINDOW = MAX_VALUE_CHARS * 2
+CUT_MARGIN = 1024
 MAX_DEPTH = 12
 MAX_ITEMS = 200
 DEFAULT_MAX_QUEUE = 1000
@@ -44,7 +46,7 @@ FIELDS = {
     "on_session_finalize": ("reason",),
 }  # fmt: skip
 SECRET = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"
     r"|sk-[A-Za-z0-9_\-]{12,}"
     r"|ak_(?:live|test|claw)_[A-Za-z0-9]{6,}"
     r"|github_pat_[A-Za-z0-9_]{20,}"
@@ -58,7 +60,7 @@ SECRET = re.compile(
     r"|glpat-[A-Za-z0-9_\-]{20,}"
     r"|npm_[A-Za-z0-9]{20,}"
     r"|xai-[A-Za-z0-9]{20,}"
-    r"|[a-z][a-z0-9+.\-]*://[^\s/:@]+:[^\s/@]+@"
+    r"|(?<![a-z0-9+.\-])[a-z0-9+.\-]+://[^\s/:@]+:[^\s/@]+@"
     r"|(?i:\"?(?:password|passwd|secret|aws_secret_access_key|api[_-]?key|token|authorization)\"?)"
     r"\s*[=:]\s*\"?(?i:bearer\s+)?[^\s\"',;]{4,}\"?",
     re.DOTALL,
@@ -179,8 +181,11 @@ def _private_dirs(directory: Path) -> None:
 
 def _clean(value: Any, depth: int, seen: set[int]) -> Any:
     if isinstance(value, str):
-        text = SECRET.sub(REDACTED, value)
-        return text if len(text) <= MAX_VALUE_CHARS else text[:MAX_VALUE_CHARS] + f"...<{len(text)} chars>"
+        if len(value) <= REDACT_WINDOW:
+            text = SECRET.sub(REDACTED, value)
+            return text if len(text) <= MAX_VALUE_CHARS else text[:MAX_VALUE_CHARS] + f"...<{len(value)} chars>"
+        text = SECRET.sub(REDACTED, value[:REDACT_WINDOW])[:-CUT_MARGIN]
+        return text[:MAX_VALUE_CHARS] + f"...<{len(value)} chars>"
     if isinstance(value, float) and not math.isfinite(value):
         return f"<{value}>"
     if value is None or isinstance(value, (bool, int, float)):
