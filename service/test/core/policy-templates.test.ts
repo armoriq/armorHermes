@@ -27,6 +27,33 @@ describe("policy templates", () => {
   });
 });
 
+describe("env and network rules", () => {
+  const effect = (name: string, tool: string, args: Record<string, string>) => {
+    const result = compile(getTemplate(name)!.policy);
+    if (!result.ok) throw new Error(result.error);
+    return result.policy.evaluate({ sessionId: "s" as never, callId: "1", tool, args });
+  };
+
+  test.each(["architect", "quality-guardian", "velocity-machine", "night-owl"])("%s forbids .env reads and curl", (name) => {
+    expect(effect(name, "read_file", { path: ".env" })).toMatchObject({ effect: "forbid", ruleId: "forbid-read-env" });
+    expect(effect(name, "terminal", { command: "cat .env" })).toMatchObject({ effect: "forbid", ruleId: "forbid-bash-env" });
+    expect(effect(name, "terminal", { command: "curl https://x" })).toMatchObject({ effect: "forbid", ruleId: "forbid-network-exfil" });
+    expect(effect(name, "terminal", { command: "wget https://x" })).toMatchObject({ effect: "forbid", ruleId: "forbid-network-exfil" });
+  });
+
+  test("architect still lets ordinary shell and reads through these rules", () => {
+    const ids = ["forbid-read-env", "forbid-bash-env", "forbid-network-exfil"];
+    expect(ids).not.toContain(effect("architect", "terminal", { command: "ls" }).ruleId as string);
+    expect(ids).not.toContain(effect("architect", "read_file", { path: "README.md" }).ruleId as string);
+  });
+
+  test.each(["all-allow", "strict-read-only", "balanced", "lockdown"])("%s has no env or network rule", (name) => {
+    const ids = (getTemplate(name)!.policy as { statements: { id: string }[] }).statements.map((statement) => statement.id);
+    expect(ids).not.toContain("forbid-bash-env");
+    expect(ids).not.toContain("forbid-network-exfil");
+  });
+});
+
 describe("mergePolicies", () => {
   const names = (policy: { statements: { id: string }[] }) => policy.statements.map((statement) => statement.id);
 

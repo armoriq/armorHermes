@@ -19,6 +19,10 @@ const policy = (name: string, description: string, decision: string, statements:
 
 const READ_TOOLS = ["read_file", "search_files"];
 
+const forbidReadEnv = () => statement("forbid-read-env", "forbid", { type: "tool", eq: "read_file" }, [{ field: "file.path", op: "matches", value: "\\.env" }]);
+const forbidBashEnv = () => statement("forbid-bash-env", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "\\.env" }]);
+const forbidNetworkExfil = () => statement("forbid-network-exfil", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "in", value: ["curl", "wget"] }]);
+
 // The ArmorIQ policy templates, in Hermes tool names.
 export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
   "all-allow": {
@@ -54,6 +58,9 @@ export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
     policy: policy("architect", "Explore wide, write inside workspace, never destroy", "hold", [
       statement("forbid-destructive-terminal", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "in", value: ["rm", "sudo", "chmod"] }]),
       statement("forbid-force-push", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "git push.*--force" }]),
+      forbidReadEnv(),
+      forbidBashEnv(),
+      forbidNetworkExfil(),
       statement("hold-deploy", "require_approval", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "deploy" }]),
       statement("allow-read-tools", "permit", { type: "tool", in: [...READ_TOOLS, "web_search"] }),
       statement("hold-write-outside-workspace", "require_approval", { type: "tool", in: ["write_file", "patch"] }, [{ field: "file.path", op: "within_workspace", value: false }]),
@@ -64,7 +71,9 @@ export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
     name: "Quality Guardian",
     description: "Read and test freely, gate CI and secrets, cautious default",
     policy: policy("quality-guardian", "Read and test freely, gate CI and secrets, cautious default", "hold", [
-      statement("forbid-read-env", "forbid", { type: "tool", eq: "read_file" }, [{ field: "file.path", op: "matches", value: "\\.env" }]),
+      forbidReadEnv(),
+      forbidBashEnv(),
+      forbidNetworkExfil(),
       statement("hold-write-github", "require_approval", { type: "tool", in: ["write_file", "patch"] }, [{ field: "file.path", op: "matches", value: "\\.github" }]),
       statement("allow-read-tools", "permit", { type: "tool", in: [...READ_TOOLS, "web_search"] }),
       statement("allow-test-runners", "permit", { type: "tool", eq: "terminal" }, [
@@ -80,7 +89,9 @@ export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
       statement("forbid-destructive-terminal", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.program", op: "in", value: ["rm", "sudo", "chmod"] }]),
       statement("forbid-force-push", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "git push.*--force" }]),
       statement("forbid-publish", "forbid", { type: "tool", eq: "terminal" }, [{ field: "bash.raw", op: "matches", value: "publish" }]),
-      statement("forbid-read-env", "forbid", { type: "tool", eq: "read_file" }, [{ field: "file.path", op: "matches", value: "\\.env" }]),
+      forbidReadEnv(),
+      forbidBashEnv(),
+      forbidNetworkExfil(),
       statement("allow-read-tools", "permit", { type: "tool", in: [...READ_TOOLS, "web_search"] }),
       statement("allow-write-inside-workspace", "permit", { type: "tool", in: ["write_file", "patch"] }, [{ field: "file.path", op: "within_workspace", value: true }]),
       statement("forbid-write-outside-workspace", "forbid", { type: "tool", in: ["write_file", "patch"] }, [{ field: "file.path", op: "within_workspace", value: false }]),
@@ -95,7 +106,9 @@ export const POLICY_TEMPLATES: Readonly<Record<string, Template>> = {
       statement("hold-all-terminal", "require_approval", { type: "tool", eq: "terminal" }),
       statement("hold-all-writes", "require_approval", { type: "tool", in: ["write_file", "patch"] }),
       statement("allow-read-tools", "permit", { type: "tool", in: [...READ_TOOLS, "web_search"] }),
-      statement("forbid-read-env", "forbid", { type: "tool", eq: "read_file" }, [{ field: "file.path", op: "matches", value: "\\.env" }]),
+      forbidReadEnv(),
+      forbidBashEnv(),
+      forbidNetworkExfil(),
     ]),
   },
 };
