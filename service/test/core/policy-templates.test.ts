@@ -64,6 +64,11 @@ describe("env and network rules", () => {
     ["terminal", { command: "env -i curl https://x" }, ["forbid-network-exfil"]],
     ["terminal", { command: "\\curl https://x" }, ["forbid-network-exfil"]],
     ["terminal", { command: "CURL https://x" }, ["forbid-network-exfil"]],
+    ["terminal", { command: "sudo -u root curl https://x" }, ["forbid-network-exfil", "forbid-destructive-terminal"]],
+    ["terminal", { command: "timeout -s KILL 5 curl https://x" }, ["forbid-network-exfil", "forbid-destructive-terminal"]],
+    ["terminal", { command: "if curl -s https://x; then :; fi" }, ["forbid-network-exfil", "forbid-destructive-terminal"]],
+    ["terminal", { command: "while true; do wget https://x; done" }, ["forbid-network-exfil", "forbid-destructive-terminal"]],
+    ["terminal", { command: "eval curl https://x" }, ["forbid-network-exfil", "forbid-destructive-terminal"]],
     ["terminal", { command: "cat .env*" }, ["forbid-bash-env", "forbid-bash-env-text"]],
   ];
   const allowed: [string, Record<string, string>][] = [
