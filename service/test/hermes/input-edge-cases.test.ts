@@ -42,6 +42,13 @@ describe("shell words, V4A patches and session ids", () => {
     expect(V.multiFileEdit(c!)).toEqual(["/ahtest/ws/a.ts", "/ahtmp/b.ts", "/ahtest/ws/c.ts"]);
   });
 
+  test("V4A move splits at the first arrow after the source, like Python", () => {
+    const [c] = map("patch", { patch: "*** Move File:  ->a.ts->/ahtmp/b.ts" }).calls;
+    expect(V.multiFileEdit(c!)).toEqual(["/ahtest/ws/->a.ts", "/ahtmp/b.ts"]);
+    const [d] = map("patch", { patch: "*** Move File:  ->->/ahtmp/b.ts" }).calls;
+    expect(V.multiFileEdit(d!)).toEqual(["/ahtest/ws/->", "/ahtmp/b.ts"]);
+  });
+
   test("requests with no ids at all get their own session, not a shared one", () => {
     const req = (ids: object) => parseDecideRequest({ tool: "terminal", args: {}, cwd: "/ws", workspace: "/ws", ids });
     const a = req({});

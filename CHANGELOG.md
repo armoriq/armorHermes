@@ -4,6 +4,16 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-08
+
+### Fixed
+
+- **Slow regular expressions on long input.** Three patterns in the plugin could take seconds or longer on crafted text, because the regex engine retried many ways to split it. Found in the Hermes plugin catalog review.
+  - The guard's `*** Move File:` patch header is now split at its arrow without a regex. A header of 4,000 spaces took 12 seconds before. A patch header over 4 KB is now blocked as one that cannot be checked.
+  - Telemetry redaction now cuts each value to twice its size limit before it removes secrets, and drops the last 1,024 characters of a cut value, so a secret split at the cut never shows. A URL with a password is matched only from the start of its scheme. A private key with no end marker is now removed to the end of the value.
+  - The shell brace-list pattern can no longer match the same comma two ways.
+- **Patch moves with an arrow in the source.** For `*** Move File:  ->a.py->b.py`, Hermes moves `->a.py` to `b.py`, but the service checked `a.py->b.py`, so a folder rule on the target could be missed. The service now splits the header the way Hermes does.
+
 ## [0.1.3] - 2026-12-07
 
 ### Fixed
