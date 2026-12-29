@@ -19,6 +19,8 @@ armorhermes plugin ── self-protection guard (every mode)
 ArmorIQ local service ── policy, intent plans, holds, audit
   │  HTTPS
   ▼
+ArmorIQ proxy and token service (CSRG), through @armoriq/sdk
+  ▼
 ArmorIQ backend ── workspace policy, intent tokens, approvals, traces
 ```
 
@@ -31,7 +33,7 @@ The plan and policy-read tools are always allowed, and the trust tools are allow
 - **Self-protection** ([GUARD.md](GUARD.md)): reads of ArmorIQ credentials, changes to the policy layer, the plugin, Hermes settings and the service, and tamper commands are blocked in every mode.
 - **The active policy**: a confirmed organisation policy, or the local policy file when the organisation has none. Shell commands are checked per segment.
 - **The intent plan**: a call whose tool is not in the plan registered for this conversation is blocked as drift. Read-only tools need no plan.
-- **MCP server approval**: once the policy allows an MCP tool, its server must be approved by the workspace; an unknown server is registered for review the first time it is seen.
+- **MCP server approval**: once the policy allows an MCP tool, its server must be approved by the workspace; an unknown server is blocked as pending until then.
 - **The workspace policy bundle**: the organisation floor plus the policy for the Hermes agent. Shadow policies are evaluated and logged but never enforced.
 
 A hold or a "require approval" rule blocks the call and files an approval request in the ArmorIQ console; once it is approved, the same call goes through when it is tried again. ArmorHermes never answers with Hermes' own approval prompt, because YOLO and unattended modes approve it without asking.
@@ -50,12 +52,12 @@ The service is also in monitor mode while signed out, or when `forceMonitor` is 
 
 ## Intent plans and tokens
 
-Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised twice per user message. A token expires; after that, changes are blocked until the model registers the plan again, and the model can drop its plan with `armoriq_trust_revoke`. Sub-agents share their parent's conversation and plan.
+Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised twice per user message. A token expires; after that, changes are blocked until the model registers the plan again, and the model can drop its plan with `armoriq_trust_revoke`. Signing in with another key drops every plan, and the tokens it leaves behind are revoked with the key that minted them. Sub-agents share their parent's conversation and plan.
 
 ## Failure behaviour
 
 - If the service is not running, Block mode blocks every call that is not a read. If it times out or sends a malformed or unsigned reply, Block mode blocks reads too. Monitor mode lets calls run in both cases.
-- If the backend cannot be reached (no answer in 2 seconds, a network error or a 5xx), Block mode lets only read calls run until it answers; the service checks again after at most 30 seconds. Only read calls also run while the subscription is inactive, while the workspace's Tools mode is not yet confirmed, and while no workspace policy has loaded. A failed policy pull keeps the last policy and never loosens it.
+- If the backend cannot be reached (no answer in 2.5 seconds, a network error or a 5xx), Block mode lets only read calls run until it answers; the service checks again after at most 30 seconds. Only read calls also run while the subscription is inactive, while the workspace's Tools mode is not yet confirmed, and while no workspace policy has loaded. A failed policy pull keeps the last policy and never loosens it.
 - If the backend rejects the device's key, only read calls run until the user signs in again.
 
 ## The local service
@@ -67,7 +69,7 @@ The service keeps its state in `~/.armoriq/armorhermes/`, owner-only:
 | Path | Contents |
 |---|---|
 | `bin/` | The service wrapper, its bundle and `release.json` (version and the plugin commit it pins) |
-| `config.json` | Channel, backend and `forceMonitor` |
+| `config.json` | Channel, backend, `forceMonitor`, and the proxy and CSRG origins of a custom backend |
 | `install.json` | Written on the service's first start; its presence tells the plugin the service is set up, so a missing service then blocks changes |
 | `daemon.key`, `daemon.sock`, `daemon.lock` | The socket signing key, the socket and the single-instance lock |
 | `policy.json`, `profiles.json`, `policy-drafts.json` | The active local policy, saved profiles and drafts |

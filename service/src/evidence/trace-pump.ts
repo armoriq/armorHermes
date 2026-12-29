@@ -126,6 +126,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
   let applying: Promise<Shipper | null> | null = null;
   let shipping: Promise<ShipRound> | null = null;
   let again = false;
+  let noProxyLogged = false;
   let started = false;
   let stopping = false;
   let stopped = false;
@@ -152,10 +153,18 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
     return sdk;
   }
 
-  async function shipperFor(login: Login): Promise<Shipper> {
+  async function shipperFor(login: Login): Promise<Shipper | null> {
     const key = loginKey(login);
     if (shipper?.key === key) return shipper;
     if (shipper) await closeAll();
+    // The lease request and the spans go to this origin, never to the login origin: the runtime sends
+    // both to `backendEndpoint` unless it is given a proxy. With no proxy paired to this login, ship nothing.
+    const proxy = uploads.edge(login).endpoints.proxy;
+    if (!proxy) {
+      if (!noProxyLogged) log.warn("traces: no ArmorIQ proxy is paired with this login, so no traces are sent", { backend: login.backend });
+      noProxyLogged = true;
+      return null;
+    }
     const s = await loadSdk();
     // Turns share the lease the shipper fetched instead of each asking the backend.
     let stored: unknown = null;
@@ -172,7 +181,9 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
     });
     const make = () =>
       new s.ArmorIQTelemetryRuntime({
+        // The login origin keys the lease and the span spool, so batches already on disk keep their binding.
         backendEndpoint: login.backend,
+        proxyEndpoint: proxy,
         apiKey: login.apiKey,
         client: uploads.client,
         sdkVersion: typeof s.VERSION === "string" ? s.VERSION : "unknown",
@@ -316,6 +327,10 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
       return null;
     }
     const sh = await shipperFor(login);
+    if (!sh) {
+      buffer = [];
+      return null;
+    }
     const events = buffer;
     buffer = [];
     if (dropped) {

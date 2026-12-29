@@ -17,7 +17,7 @@ export interface CliDeps {
   readonly err: (line: string) => void;
   readonly uid?: number;
   // Test seam: the real logout edits ~/.armoriq/credentials.json through the SDK.
-  readonly logout?: (backend: string) => void;
+  readonly logout?: (backend: string) => void | Promise<void>;
 }
 
 export const HELP = `armorhermes-service ${pkg.version}: the ArmorHermes background service
@@ -58,7 +58,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps): Promise<nu
       case "install":
         return await installCommand(rest, deps);
       case "uninstall":
-        return uninstallCommand(rest, deps);
+        return await uninstallCommand(rest, deps);
       case "check": {
         const result = await check(pathsOf(deps).socket);
         deps.out(result.detail);
@@ -117,14 +117,14 @@ async function installCommand(argv: readonly string[], deps: CliDeps): Promise<n
   }
 }
 
-function uninstallCommand(argv: readonly string[], deps: CliDeps): number {
+async function uninstallCommand(argv: readonly string[], deps: CliDeps): Promise<number> {
   const { values } = parseArgs({
     args: [...argv],
     options: { purge: { type: "boolean" }, logout: { type: "boolean" } },
     strict: true,
   });
   try {
-    uninstallFromHome(
+    await uninstallFromHome(
       { env: deps.env, purge: Boolean(values.purge), logout: Boolean(values.logout) },
       { platform: deps.platform, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }), ...(deps.logout ? { logout: deps.logout } : {}) },
     );

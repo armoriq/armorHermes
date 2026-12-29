@@ -1,6 +1,7 @@
 import { readFileSync, statSync, type Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { backendRequest, type BackendAccess, type Fetch } from "./backend-http.ts";
+import { ROUTES } from "@armoriq/sdk/plugin";
+import { backendRequest, type BackendAccess } from "./backend-http.ts";
 import type { CompileResult } from "../core/policy.ts";
 import type { CompiledPolicy, Log } from "../core/types.ts";
 import { isRecord } from "./json.ts";
@@ -10,7 +11,7 @@ export type PolicyOrigin = "backend" | "file" | "default" | "fail_closed";
 export type ActivePolicy = {
   readonly policy: CompiledPolicy;
   readonly origin: PolicyOrigin;
-  // activeVersion from GET /policies/profiles/active; null unless origin is "backend".
+  // activeVersion from the profilesActive route; null unless origin is "backend".
   readonly backendVersion: number | null;
 };
 
@@ -42,7 +43,6 @@ export type PolicySourceOptions = {
   // Null while logged out, which drops the org policy (monitor mode).
   readonly access: () => BackendAccess | null;
   readonly log: Log;
-  readonly fetch?: Fetch;
   readonly pollMs?: number;
   readonly refreshMs?: number;
   readonly onOrgMode?: (mode: OrgMode) => void;
@@ -169,11 +169,7 @@ export function createPolicySource(options: PolicySourceOptions): PolicySource {
       remoteRaw = null;
       return { kind: "skipped", reason: "not logged in" };
     }
-    const res = await backendRequest(access, {
-      method: "GET",
-      path: "/policies/profiles/active",
-      ...(options.fetch ? { fetch: options.fetch } : {}),
-    });
+    const res = await backendRequest(access, { route: ROUTES.profilesActive });
     // A pull that finishes after logout or a key change must not install the old org's policy.
     if (stopped || options.access()?.login.apiKey !== access.login.apiKey) return { kind: "skipped", reason: "login changed" };
     if (!res.ok) {

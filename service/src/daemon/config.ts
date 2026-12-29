@@ -6,9 +6,12 @@ export interface Config {
   readonly backendUrl: string | null;
   readonly channel: "stable" | "dev";
   readonly forceMonitor: boolean;
+  // The proxy and CSRG origins of a backend that has no built-in pair; they apply to backendUrl only.
+  readonly proxyUrl: string | null;
+  readonly csrgUrl: string | null;
 }
 
-export const DEFAULT_CONFIG: Config = { backendUrl: null, channel: "stable", forceMonitor: false };
+export const DEFAULT_CONFIG: Config = { backendUrl: null, channel: "stable", forceMonitor: false, proxyUrl: null, csrgUrl: null };
 
 // For the CLI, which reads the config without a service log.
 export const QUIET_LOG: Log = { info: () => {}, warn: () => {}, error: () => {} };
@@ -22,8 +25,11 @@ export function readConfig(file: string, log: Log): Config {
     return DEFAULT_CONFIG;
   }
   if (typeof raw !== "object" || raw === null) return DEFAULT_CONFIG;
-  const backendUrl = "backendUrl" in raw && typeof raw.backendUrl === "string" && raw.backendUrl.trim() ? raw.backendUrl.trim() : null;
   const channel = "channel" in raw && raw.channel === "dev" ? "dev" : "stable";
   const forceMonitor = "forceMonitor" in raw && raw.forceMonitor === true;
-  return { backendUrl, channel, forceMonitor };
+  const field = (key: "backendUrl" | "proxyUrl" | "csrgUrl") => {
+    const value = (raw as Record<string, unknown>)[key];
+    return typeof value === "string" && value.trim() ? value.trim() : null;
+  };
+  return { backendUrl: field("backendUrl"), channel, forceMonitor, proxyUrl: field("proxyUrl"), csrgUrl: field("csrgUrl") };
 }

@@ -26,7 +26,7 @@ const isPermanent = (error: string) => error.startsWith("invalid row:");
 const isDeferred = (error: string) => /deferred for retry/i.test(error);
 const tooLarge = (f: Failure) => f.status === PAYLOAD_TOO_LARGE;
 
-// Every 5 s and on kick(): outbox -> /iap/audit/batch, up to 200 rows. Rows the backend marks
+// Every 5 s and on kick(): outbox -> /v1/audit, up to 100 rows. Rows the backend marks
 // "invalid row:" are dead-lettered; other rejected rows are retried up to 10 times first.
 export function createAuditPump(deps: EvidenceDeps & { timing?: Partial<PumpTiming>; post?: typeof postAuditBatch }): AuditPump {
   const { uploads, log } = deps;

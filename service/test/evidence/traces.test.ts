@@ -7,7 +7,8 @@ import { createTraceSpool, SPOOL_MAX_BYTES, SPOOL_MAX_AGE_MS } from "../../src/e
 import { createTracePump, spanArgs } from "../../src/evidence/trace-pump.ts";
 import { toTraceEvents } from "../../src/hermes/trace-events.ts";
 import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
-import { login, quietLog, stubBackend, tempDir, until, uploads } from "./support.ts";
+import { createHash } from "node:crypto";
+import { edgeFor, login, quietLog, stubBackend, tempDir, until, uploads } from "./support.ts";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -381,7 +382,7 @@ describe("consent and runtime hygiene", () => {
     };
     let sink: { write(batch: unknown): Promise<void> } | null = null;
     const sdk = {
-      VERSION: "0.8.24",
+      VERSION: "1.1.1",
       ArmorIQTelemetryRuntime: class {
         constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
           sink = options.spanSink;
@@ -432,7 +433,7 @@ describe("consent and runtime hygiene", () => {
     let sink: { write(batch: unknown): Promise<void> } | null = null;
     const spool = { sink: { write: async () => void writes++ }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
     const sdk = {
-      VERSION: "0.8.24",
+      VERSION: "1.1.1",
       ArmorIQTelemetryRuntime: class {
         constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
           sink = options.spanSink;
@@ -482,7 +483,7 @@ describe("consent and runtime hygiene", () => {
     const sinks: Array<{ write(batch: unknown): Promise<void> }> = [];
     const spool = { sink: { write: async () => void writes++ }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
     const sdk = {
-      VERSION: "0.8.24",
+      VERSION: "1.1.1",
       ArmorIQTelemetryRuntime: class {
         private readonly sink: { write(batch: unknown): Promise<void> };
         constructor(options: { spanSink: { write(batch: unknown): Promise<void> } }) {
@@ -541,7 +542,7 @@ describe("consent and runtime hygiene", () => {
       },
       pending: async () => 0,
     };
-    const sdk = { VERSION: "0.8.24", ArmorIQTelemetryRuntime: class { close() { return Promise.resolve(); } }, OtelSession: class {} };
+    const sdk = { VERSION: "1.1.1", ArmorIQTelemetryRuntime: class { close() { return Promise.resolve(); } }, OtelSession: class {} };
     const pump = createTracePump(
       { dataDir: tmp.dir, uploads: uploads(() => current), log: quietLog },
       { intervalMs: 60_000, telemetry: () => telemetry, spool: spool as never, loadSdk: async () => sdk as never },
@@ -559,7 +560,7 @@ describe("consent and runtime hygiene", () => {
     let closes = 0;
     const spool = { sink: { write: async () => undefined }, ship: async () => ({ shipped: 0, settled: 0, failed: 0, more: false, reasons: [] }), pending: async () => 0 };
     const sdk = {
-      VERSION: "0.8.24",
+      VERSION: "1.1.1",
       ArmorIQTelemetryRuntime: class {
         close() {
           return Promise.resolve();
@@ -607,7 +608,7 @@ describe("consent and runtime hygiene", () => {
       pending: async () => 0,
     };
     const sdk = {
-      VERSION: "0.8.24",
+      VERSION: "1.1.1",
       ArmorIQTelemetryRuntime: class {
         close() {
           return Promise.resolve();
@@ -640,6 +641,69 @@ describe("consent and runtime hygiene", () => {
     await until(() => opens >= 2, 3_000);
     await pump.stop();
     expect(opens).toBe(closes);
+  });
+});
+
+describe("trace pump endpoints", () => {
+  const turn = (pump: ReturnType<typeof createTracePump>) => {
+    const t0 = Date.now();
+    pump.record({ kind: "turn_start", sessionId: "conv-1", at: t0 });
+    pump.record({ kind: "tool", call: { sessionId: "conv-1", callId: "c1", tool: "read_file", args: { path: "/tmp/a" }, mcpServer: null }, ok: true, outputBytes: 2, durationMs: 5, at: t0 + 5 });
+    pump.record({ kind: "turn_end", sessionId: "conv-1", at: t0 + 10 });
+    pump.kick();
+  };
+
+  test("the lease and the spans go to the proxy, and nothing goes to the login origin", async () => {
+    const tmp = tempDir();
+    const origin = stubBackend({});
+    const proxy = stubBackend({
+      "GET /v1/telemetry/lease": () => ({ body: { captureMode: "metadata", revision: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString() } }),
+      "POST /v1/traces": () => ({ body: {} }),
+    });
+    cleanups.push(tmp.cleanup, origin.stop, proxy.stop);
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login(origin.url), edgeFor(() => proxy.url)), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => true },
+    );
+    pump.start();
+    turn(pump);
+    await until(() => proxy.hits("POST", "/v1/traces").length > 0, 8_000);
+    await pump.stop();
+    expect(proxy.hits("GET", "/v1/telemetry/lease").length).toBeGreaterThan(0);
+    expect(proxy.hits("POST", "/v1/traces")[0]?.headers.get("x-api-key")).toBe("ak_test_key_for_stub_backend");
+    expect(origin.requests).toHaveLength(0);
+  });
+
+  test("a login with no proxy ships nothing, sends nothing to the login origin and says so once", async () => {
+    const tmp = tempDir();
+    const origin = stubBackend({});
+    cleanups.push(tmp.cleanup, origin.stop);
+    quietLog.lines.length = 0;
+    const pump = createTracePump(
+      { dataDir: tmp.dir, uploads: uploads(() => login(origin.url), edgeFor(() => null)), log: quietLog },
+      { intervalMs: 60_000, telemetry: () => true },
+    );
+    pump.start();
+    for (let i = 0; i < 3; i++) {
+      turn(pump);
+      await Bun.sleep(50);
+    }
+    await pump.stop();
+    expect(origin.requests).toHaveLength(0);
+    expect(spooled(tmp.dir)).toHaveLength(0);
+    expect(quietLog.lines.filter((l) => l.message.includes("no ArmorIQ proxy"))).toHaveLength(1);
+  });
+
+  test("the spool binding stays the hash of the login origin and key, as in SDK 0.8", async () => {
+    const { ArmorIQTelemetryRuntime } = await import("@armoriq/sdk");
+    const make = (proxyEndpoint?: string) =>
+      new ArmorIQTelemetryRuntime({ backendEndpoint: "https://login.example/", apiKey: "ak_binding", sdkVersion: "test", ...(proxyEndpoint ? { proxyEndpoint } : {}) });
+    const withProxy = make("https://proxy.example");
+    const without = make();
+    const expected = createHash("sha256").update("https://login.example\nak_binding").digest("hex");
+    expect(withProxy.spoolBinding).toBe(expected);
+    expect(without.spoolBinding).toBe(expected);
+    await Promise.all([withProxy.close(), without.close()]);
   });
 });
 

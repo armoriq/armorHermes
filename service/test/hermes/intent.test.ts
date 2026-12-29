@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "../../src/core/policy.ts";
 import type { AuditRow, CompiledPolicy, SessionID } from "../../src/core/types.ts";
 import { createHermesDecider } from "../../src/hermes/decide.ts";
+import { createHermesAudit } from "../../src/hermes/audit.ts";
+import { toTraceEvents } from "../../src/hermes/trace-events.ts";
 import { createIntentHandlers, type IntentDeps } from "../../src/hermes/intent.ts";
 import { createSessionStore } from "../../src/hermes/sessions.ts";
 import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
@@ -10,6 +12,7 @@ import { memoryLog } from "../adapter/support/log.ts";
 
 const LOGIN: Login = { backend: "http://backend.test", apiKey: "ak_test_x", userId: "user-1" };
 const NOW = 1_800_000_000_000;
+const CHILD_TOKEN = "eyJhbGciOiJFZERTQSJ9.child-token-claims.child-token-signature";
 
 function compiled(raw: unknown): CompiledPolicy {
   const c = compilePolicy(raw, HERMES_VOCABULARY);
@@ -37,8 +40,9 @@ function backend(mint?: (plan: Draft) => CallResult<Minted>) {
     },
     async delegate(_l, planId, request) {
       seen.delegates.push({ planId, ...request });
-      return { ok: true, value: { trustId: "t", subtreeRoot: "root", inclusionProofLength: 3 } };
+      return { ok: true, value: { trustId: "t", delegatedToken: CHILD_TOKEN } };
     },
+    async revokeOtherLogins() {},
   };
   return { b, seen };
 }
@@ -163,14 +167,59 @@ describe("revoke and delegate", () => {
     expect((await setup().handlers.trust_revoke({ args: { reason: "x" }, ids: ids() })).ok).toBe(false);
   });
 
-  test("delegate needs a minted plan and a public key", async () => {
+  test("delegate needs a minted plan and a subtree path", async () => {
     const s = setup();
-    expect((await s.handlers.trust_delegate({ args: { delegatePublicKey: "pk", subtreePath: "/0" }, ids: ids() })).ok).toBe(false);
-    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
     expect((await s.handlers.trust_delegate({ args: { subtreePath: "/0" }, ids: ids() })).ok).toBe(false);
-    const reply = await s.handlers.trust_delegate({ args: { delegatePublicKey: "pk", subtreePath: "/0", validitySeconds: 300 }, ids: ids() });
-    expect(reply).toEqual({ ok: true, text: expect.stringContaining("root") });
-    expect(s.seen.delegates).toEqual([{ planId: "plan-1", delegatePublicKey: "pk", subtreePath: "/0", validitySeconds: 300 }]);
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    expect((await s.handlers.trust_delegate({ args: {}, ids: ids() })).ok).toBe(false);
+    const reply = await s.handlers.trust_delegate({ args: { subtreePath: "/0", validitySeconds: 300, delegateAgentId: "child", delegateApiKeyId: "key-2" }, ids: ids() });
+    expect(reply).toEqual({ ok: true, text: expect.stringContaining(`Child token: ${CHILD_TOKEN}`) });
+    expect(reply.text).toContain("trust id t");
+    expect(s.seen.delegates).toEqual([{ planId: "plan-1", subtreePath: "/0", validitySeconds: 300, delegateAgentId: "child", delegateApiKeyId: "key-2" }]);
+  });
+
+  test("delegate sends only the fields that were passed", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    await s.handlers.trust_delegate({ args: { subtreePath: " /steps/[0] " }, ids: ids() });
+    expect(s.seen.delegates).toEqual([{ planId: "plan-1", subtreePath: "/steps/[0]" }]);
+  });
+
+  test("the old delegatePublicKey is refused with the names that replace it", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    const reply = await s.handlers.trust_delegate({ args: { delegatePublicKey: "pk", subtreePath: "/0" }, ids: ids() });
+    expect(reply.ok).toBe(false);
+    expect(reply.text).toContain("delegateAgentId");
+    expect(reply.text).toContain("delegateApiKeyId");
+    expect(s.seen.delegates).toEqual([]);
+  });
+
+  test("a delegation that fails says why and returns no token", async () => {
+    const s = setup({ backend: { ...backend().b, delegate: async () => ({ ok: false, retryable: false, reason: "Delegation failed: subtree_not_found" }) } });
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    const reply = await s.handlers.trust_delegate({ args: { subtreePath: "/9" }, ids: ids() });
+    expect(reply).toEqual({ ok: false, text: "Delegate failed: Delegation failed: subtree_not_found" });
+  });
+
+  // The reply holds a child token, and Hermes reports a tool's reply in post_tool_call. Neither the audit
+  // row nor the trace event may carry it.
+  test("the child token reaches neither the audit row nor the trace event", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    const reply = await s.handlers.trust_delegate({ args: { subtreePath: "/0" }, ids: ids() });
+    expect(reply.text).toContain(CHILD_TOKEN);
+    const rows: AuditRow[] = [];
+    const audit = createHermesAudit({ enqueue: (row) => rows.push(row), sessions: s.sessions, identity: () => ({ userId: "user-1", email: "a@b.test" }), log: memoryLog(), now: () => NOW });
+    const event = { event: "post_tool_call", data: { tool_name: "armoriq_trust_delegate", tool_call_id: "call_9", session_id: "s1", conversation_id: "c1", args: { subtreePath: "/0" }, status: "ok", result: reply.text, duration_ms: 5 } };
+    audit.onEvent(event);
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("child-token-claims");
+    // The whole reply stays out, so this does not depend on redaction knowing the token's shape.
+    audit.onEvent({ ...event, data: { ...event.data, tool_call_id: "call_10", result: "Delegated /0 to opaque-child-secret" } });
+    expect(rows).toHaveLength(2);
+    expect(JSON.stringify(rows)).not.toContain("opaque-child-secret");
+    expect(JSON.stringify(toTraceEvents(event, (id) => id))).not.toContain("child-token-claims");
   });
 });
 

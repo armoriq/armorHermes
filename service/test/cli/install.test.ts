@@ -367,3 +367,108 @@ describe("normalizeBackend", () => {
     expect(normalizeBackend("https://api.example.com")).toBe("https://api.example.com");
   });
 });
+
+describe("the proxy and CSRG of a backend", () => {
+  const opts = (env: Record<string, string>, src: string, home: string) => ({ env: { HOME: home, ...env }, sourceDir: src, channel: "stable" as const, skipLogin: true, forceLogin: false });
+  const configOf = (h: ReturnType<typeof harness>) => JSON.parse(readFileSync(path.join(h.paths.stateDir, "config.json"), "utf8"));
+  // The SDK reads these two from the process too, so a developer's shell must not decide the result.
+  const saved = { proxy: process.env.ARMORIQ_PROXY_URL, csrg: process.env.ARMORIQ_CSRG_URL };
+  const clearProcessEnv = () => {
+    delete process.env.ARMORIQ_PROXY_URL;
+    delete process.env.ARMORIQ_CSRG_URL;
+  };
+  const restoreProcessEnv = () => {
+    if (saved.proxy !== undefined) process.env.ARMORIQ_PROXY_URL = saved.proxy;
+    if (saved.csrg !== undefined) process.env.ARMORIQ_CSRG_URL = saved.csrg;
+  };
+
+  test("a backend the SDK pairs needs neither variable, and the config names neither", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      await installFromDir(opts({}, src, h.home), h.deps);
+      expect(configOf(h)).toEqual({ backendUrl: "https://api.armoriq.ai", channel: "stable", forceMonitor: false });
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL are written into the config, as origins", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      await installFromDir(opts({ ARMORIQ_BACKEND_URL: "https://custom.acme.test", ARMORIQ_PROXY_URL: " https://proxy.acme.test/ ", ARMORIQ_CSRG_URL: "https://csrg.acme.test" }, src, h.home), h.deps);
+      expect(configOf(h)).toEqual({ backendUrl: "https://custom.acme.test", channel: "stable", forceMonitor: false, proxyUrl: "https://proxy.acme.test", csrgUrl: "https://csrg.acme.test" });
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("a backend with no built-in pair and neither variable is refused, naming both, before anything is written", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      const refused = installFromDir(opts({ ARMORIQ_BACKEND_URL: "https://custom.acme.test" }, src, h.home), h.deps);
+      await expect(refused).rejects.toThrow(/ARMORIQ_PROXY_URL.*ARMORIQ_CSRG_URL.*Nothing was changed|ARMORIQ_CSRG_URL.*ARMORIQ_PROXY_URL.*Nothing was changed/s);
+      expect(existsSync(h.paths.binDir)).toBe(false);
+      expect(h.calls).toEqual([]);
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("a backend with no built-in pair and only one of the variables is refused", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      for (const one of [{ ARMORIQ_PROXY_URL: "https://proxy.acme.test" }, { ARMORIQ_CSRG_URL: "https://csrg.acme.test" }]) {
+        await expect(installFromDir(opts({ ARMORIQ_BACKEND_URL: "https://custom.acme.test", ...one }, src, h.home), h.deps)).rejects.toThrow(/set ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL/);
+      }
+      expect(existsSync(h.paths.binDir)).toBe(false);
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("a variable that is not an https origin is refused, and the error names the variable", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      await expect(installFromDir(opts({ ARMORIQ_PROXY_URL: "http://proxy.acme.test" }, src, h.home), h.deps)).rejects.toThrow(/ARMORIQ_PROXY_URL is not usable: .*https/);
+      await expect(installFromDir(opts({ ARMORIQ_CSRG_URL: "not a url" }, src, h.home), h.deps)).rejects.toThrow(/ARMORIQ_CSRG_URL is not usable/);
+      await expect(installFromDir(opts({ ARMORIQ_CSRG_URL: "https://csrg.acme.test/path" }, src, h.home), h.deps)).rejects.toThrow(/ARMORIQ_CSRG_URL is not usable/);
+      expect(existsSync(h.paths.binDir)).toBe(false);
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+
+  test("a local backend with both variables is accepted over http", async () => {
+    clearProcessEnv();
+    const src = source();
+    const h = harness();
+    try {
+      await installFromDir(opts({ ARMORIQ_BACKEND_URL: "http://127.0.0.1:4000", ARMORIQ_PROXY_URL: "http://127.0.0.1:4001", ARMORIQ_CSRG_URL: "http://127.0.0.1:4002" }, src, h.home), h.deps);
+      expect(configOf(h)).toMatchObject({ backendUrl: "http://127.0.0.1:4000", proxyUrl: "http://127.0.0.1:4001", csrgUrl: "http://127.0.0.1:4002" });
+    } finally {
+      restoreProcessEnv();
+      clean(h.home);
+      clean(src);
+    }
+  });
+});

@@ -42,6 +42,13 @@ def test_plan_schema_accepts_goal_steps_or_plan():
     assert step["required"] == ["action"]
 
 
+def test_delegate_schema_takes_a_subtree_and_names_the_child_not_its_public_key():
+    schema = SPECS[-1].schema["parameters"]
+    assert set(schema["properties"]) == {"subtreePath", "validitySeconds", "delegateAgentId", "delegateApiKeyId"}
+    assert schema["required"] == ["subtreePath"]
+    assert "token" in SPECS[-1].schema["description"]
+
+
 def test_handler_forwards_args_and_ids():
     client = FakeClient({"ok": True, "text": "Plan registered."})
     handler = make_handler(client, "register_plan")

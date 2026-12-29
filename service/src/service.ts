@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import type { BackendAccess, Fetch } from "./adapter/backend-http.ts";
+import { stripTrailingSlashes, type BackendAccess, type Fetch } from "./adapter/backend-http.ts";
+import { createEdges } from "./adapter/edge.ts";
 import { createMcpGate, type McpGate } from "./adapter/mcp-gate.ts";
 import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
@@ -42,7 +43,7 @@ import { pullProfileFromBackend, pushProfileToBackend } from "./hermes/profile-s
 import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
-import { AGENT_ID } from "./intent/types.ts";
+import { AGENT_ID, type IntentBackend } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
 import { runPing } from "./reach/ping.ts";
 
@@ -104,11 +105,17 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     ...(options.onRestart ? { onRestart: options.onRestart } : {}),
   });
   const auth = createAuth(log, { env, config, dataDir: paths.stateDir });
+  // A proxy or CSRG origin from the config belongs to the backend the installer wrote beside it; the
+  // environment's backend may be another one.
+  const configured = config.backendUrl !== null && stripTrailingSlashes(config.backendUrl) === resolveBackend(env, config.backendUrl);
+  const edgeFor = createEdges(auth.client, {
+    proxyUrl: env.ARMORIQ_PROXY_URL?.trim() || (configured ? config.proxyUrl : null),
+    csrgUrl: env.ARMORIQ_CSRG_URL?.trim() || (configured ? config.csrgUrl : null),
+  });
   const access = (): BackendAccess | null => {
     const login = auth.uploadLogin();
-    return login ? { login, client: `${auth.client.product}/${auth.client.version}` } : null;
+    return login ? { login, edge: edgeFor(login) } : null;
   };
-  const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
   const policyFile = path.join(paths.stateDir, "policy.json");
   const backfillFile = path.join(paths.stateDir, "backfill.json");
   const policy = createPolicySource({
@@ -117,16 +124,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     defaultSource: DEFAULT_POLICY_SOURCE,
     access,
     log,
-    ...fetchOpt,
     onOrgMode: (mode) => auth.orgMode.set(mode),
   });
-  const bundle = createPolicyBundle({ access, log, ...fetchOpt });
+  const bundle = createPolicyBundle({ access, log });
   let mcpGate: McpGate;
   mcpGate = createMcpGate({
     access,
     log,
     ownServer: OWN_MCP_SERVER,
-    ...fetchOpt,
     initial: loadMcpStatus(paths.mcpStatus),
     onChange: (decisions) => {
       try {
@@ -138,15 +143,14 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
   const reachability = createReachability({
     log,
-    headers: auth.headers,
-    ...(options.fetch ? { fetch: options.fetch } : {}),
+    edge: edgeFor,
     onResponse: (probed, status, body) => {
       const state = auth.state();
       if ("login" in state && loginBinding(state.login) === loginBinding(probed)) auth.reportStatus(status, body, "probe");
     },
   });
   const sessions = createSessionStore();
-  const uploads = { client: auth.client, headers: auth.headers, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
+  const uploads = { client: auth.client, edge: edgeFor, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
   const auditPump = createAuditPump({ dataDir: paths.stateDir, uploads, log });
   const identity = () => {
     const login = auth.uploadLogin();
@@ -226,8 +230,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const signedPlan = (conversationId: string) => {
     const { root } = sessions.pair(conversationId as SessionID);
     const token = root.token;
-    if (!root.plan?.id || token?.status !== "active" || !token.jwt) return null;
-    return { planId: root.plan.id, jwt: token.jwt };
+    if (!root.plan?.id || token?.status !== "active" || !token.jwt || token.expiresAt <= Date.now()) return null;
+    return { planId: root.plan.id, jwt: token.jwt, expiresAt: token.expiresAt };
   };
   const decide = createHermesDecider({
     policy,
@@ -263,7 +267,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       });
     },
     onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
-    resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
+    resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log }),
   });
 
   const view = (conversation: string): StatusView => {
@@ -293,9 +297,27 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
   };
 
+  // The login of the auth state, whatever its state: a refused or expired login is still that login,
+  // and only a different key or backend changes it.
+  const stateBinding = () => {
+    const state = auth.state();
+    return "login" in state ? loginBinding(state.login) : null;
+  };
+  const sdkBackend = createSdkBackend({ edge: edgeFor, mintPolicy: () => undefined });
+  const intentBackend: IntentBackend = {
+    ...sdkBackend,
+    // A mint that finishes after the login changed must not install its plan, and the token it got is
+    // revoked with the key that minted it.
+    async mint(login, draft, contextId) {
+      const minted = await sdkBackend.mint(login, draft, contextId);
+      if (!minted.ok || stateBinding() === loginBinding(login)) return minted;
+      void sdkBackend.revoke(login, minted.value.planId, "the login changed while the plan was issued");
+      return { ok: false, retryable: true, reason: "the ArmorIQ login changed while the plan was being issued" };
+    },
+  };
   const intent = createIntentHandlers({
     sessions,
-    backend: createSdkBackend({ client: auth.client, mintPolicy: () => undefined }),
+    backend: intentBackend,
     login: () => auth.uploadLogin(),
     policy: () => policy.current().policy,
     describePolicy: () => statusText(view("")).split("\n").filter((l) => /^(Mode|Policy|Workspace v2|MCP servers):/.test(l)).join("\n"),
@@ -322,11 +344,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       if (!access()) return { text: "Profile push needs a sign-in. Run `armoriq login --product armorhermes`." };
       const profile = loadProfile(profileFile(policyFile), profilePush[1] ?? "", new Date());
       if (!profile) return { text: `Profile not found: ${profilePush[1] ?? ""}` };
-      return { text: (await pushProfileToBackend(access(), profile, options.fetch)).text };
+      return { text: (await pushProfileToBackend(access(), profile)).text };
     }
     if (/^profile\s+push$/i.test(text)) return { text: "Use /armor profile push <name>." };
     if (/^profile\s+pull$/i.test(text)) {
-      const pulled = await pullProfileFromBackend(access(), options.fetch);
+      const pulled = await pullProfileFromBackend(access());
       if (pulled.policy !== undefined) saveProfile(profileFile(policyFile), "active", "Active org policy", pulled.policy, new Date());
       return { text: pulled.text };
     }
@@ -421,7 +443,15 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     throw error;
   }
   publish();
+  // Plans and tokens belong to the login that signed them; another key never inherits them.
+  let lastBinding = stateBinding();
   const unsubscribe = auth.onChange(() => {
+    const now = stateBinding();
+    if (now !== lastBinding) {
+      lastBinding = now;
+      sessions.clearSigned();
+      void intentBackend.revokeOtherLogins(auth.uploadLogin());
+    }
     publish();
     syncOrg();
     auditPump.kick();

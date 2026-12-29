@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Login, StepUsage } from "../../src/core/types.ts";
 import { enqueueBatches, queuedBatches, scopeDir, type UsageBatch, type UsageClient, type UsageResult } from "../../src/evidence/backend-usage.ts";
 import { createUsagePump } from "../../src/evidence/usage-pump.ts";
+import { edgeFor } from "./support.ts";
 
 const quiet = { info() {}, warn() {}, error() {} };
 
@@ -32,7 +33,7 @@ function setup(options: { telemetry?: () => boolean; fail?: () => UsageResult<un
   let sends = 0;
   const uploads = {
     client: { product: "armorhermes", version: "0.1.0" },
-    headers: {},
+    edge: edgeFor(),
     login: () => current,
     report: (status: number) => void reports.push(status),
   };
@@ -172,7 +173,7 @@ describe("usage pump", () => {
       recordLatency: async () => ({ ok: true, value: null }),
     };
     const second = createUsagePump(
-      { dataDir: failing.dir, uploads: { client: { product: "armorhermes", version: "0.1.0" }, headers: {}, login: () => login(), report: (s: number) => void reports.push(s) }, log: quiet },
+      { dataDir: failing.dir, uploads: { client: { product: "armorhermes", version: "0.1.0" }, edge: edgeFor(), login: () => login(), report: (s: number) => void reports.push(s) }, log: quiet },
       { intervalMs: 60_000, persistDelayMs: 1, telemetry: () => true, client: async () => client },
     );
     second.start();

@@ -1,27 +1,34 @@
 import type { IntentToken } from "@armoriq/sdk";
+import { delegate, postureFrom, reanchor, revoke, ROUTES } from "@armoriq/sdk/plugin";
+import { randomBytes } from "node:crypto";
+import { backendRequest, type BackendFailure } from "../adapter/backend-http.ts";
+import type { EdgeFor, ReadyEdge } from "../adapter/edge.ts";
 import { AGENT_ID, type CallResult, type DelegateRequest, type Delegation, type Draft, type IntentBackend, type Login, type Minted } from "./types.ts";
+
+type TrustContext = Parameters<typeof revoke>[0];
+// The SDK gives a trust call 10 s, as long as the plugin waits for the reply; the edge's "command" budget
+// cuts it to 8 s, so the plugin hears the outcome.
+function trustContext(edge: ReadyEdge): TrustContext {
+  const transport: Pick<TrustContext["transport"], "request"> = { request: (route, opts) => edge.request(route, "command", opts) };
+  return { transport: transport as TrustContext["transport"] };
+}
+
+type Kept = { readonly login: Login; readonly token: IntentToken };
 
 export const TOKEN_VALIDITY_SECONDS = 3600;
 export const PLAN_SOURCE = "hermes-registered";
 const TIMEOUT_MS = 4000;
 const ATTEMPTS = 2;
 const KEPT_TOKENS = 512;
-
-type Sdk = typeof import("@armoriq/sdk");
-type Client = InstanceType<Sdk["ArmorIQClient"]>;
-type Seen = { status?: number; body?: unknown };
-type StatusMap<T> = (status: number) => CallResult<T> | null;
-
-export interface ClientIdentity {
-  readonly product: string;
-  readonly version: string;
-}
+// What the SDK sends as the user when a login carries none.
+const MULTIUSER_ID = "__sdk_multiuser__";
+const LOGIN_CHANGED = "armorhermes:login-changed";
+const RE_REGISTER = "the token for this plan is no longer held (the service restarted or dropped it); register the plan again";
 
 export interface SdkBackendOptions {
-  readonly client: ClientIdentity;
+  readonly edge: EdgeFor;
   // The compiled local policy sent as `policy` on the mint ; undefined when there is none.
   mintPolicy(): Record<string, unknown> | undefined;
-  readonly loadSdk?: () => Promise<Sdk>;
 }
 
 export function toSdkPlan(plan: Draft): { goal: string; steps: Record<string, unknown>[]; metadata: Record<string, unknown> } {
@@ -38,187 +45,173 @@ export function toSdkPlan(plan: Draft): { goal: string; steps: Record<string, un
   };
 }
 
-// The SDK reads only planId and rawToken.token on revoke and reanchor; the backend resolves the rest from
-// planId. `token: undefined` drops the field from the body.
-function minimalToken(planId: string): IntentToken {
+const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+function bodyMessage(body: unknown): string {
+  if (typeof body === "string") return body.slice(0, 200);
+  if (isRecord(body)) {
+    const m = body.message;
+    if (typeof m === "string") return m.slice(0, 200);
+    if (Array.isArray(m)) return m.join("; ").slice(0, 200);
+  }
+  return "";
+}
+
+const refused = (code: "account_revoked" | "billing_blocked"): CallResult<Minted> => ({ ok: true, value: { planId: "", token: { status: "refused", code } } });
+
+// The outcome of one failed mint attempt. A 401 that is not the key check says nothing about the key, so
+// it is retried like an outage; only the backend's own key_rejected refuses the plan.
+function mintFailure(failure: BackendFailure): CallResult<Minted> {
+  if (failure.keyRejected) return refused("account_revoked");
+  if (failure.status === 402) return refused("billing_blocked");
+  if (postureFrom({ status: failure.status ?? 0, data: failure.body }, Date.now())?.kind === "relogin_required") {
+    return { ok: false, retryable: false, relogin: true, reason: "relogin_required" };
+  }
+  if (failure.status === 413) return { ok: false, retryable: false, reason: "HTTP 413: the plan is too large for ArmorIQ to sign; register a shorter plan" };
+  if (failure.status === null) return { ok: false, retryable: true, reason: failure.reason || "network error" };
+  const detail = bodyMessage(failure.body);
+  const inProgress = isRecord(failure.body) && failure.body.error === "request_in_progress";
+  const retryable = failure.status >= 500 || failure.status === 429 || failure.status === 401 || (failure.status === 409 && inProgress);
+  return { ok: false, retryable, reason: detail && !failure.reason.includes(detail) ? `${failure.reason}: ${detail}` : failure.reason };
+}
+
+// What a 2xx mint answer must carry. expires_at is an ISO time; one that cannot be read is an error, so
+// a token is never kept with a made-up expiry.
+function readMint(data: unknown, sdkPlan: Record<string, unknown>): CallResult<{ minted: Minted; token: IntentToken }> {
+  const bad = (reason: string): CallResult<never> => ({ ok: false, retryable: false, reason });
+  if (!isRecord(data) || data.success !== true || typeof data.jwt_token !== "string" || !data.jwt_token) return bad(`token response is not a success: ${bodyMessage(data) || "no jwt_token"}`);
+  if (typeof data.plan_id !== "string" || !data.plan_id) return bad("token response has no plan_id");
+  const expiresAtSec = typeof data.expires_at === "string" ? Date.parse(data.expires_at) / 1000 : Number.NaN;
+  if (!Number.isFinite(expiresAtSec)) return bad(`token response has an invalid expires_at: ${String(data.expires_at)}`);
+  const validation = isRecord(data.policy_validation) ? data.policy_validation : {};
+  // validated:false means the org has no agent or active policy, and the backend then lists every
+  // requested tool as denied. That is "no opinion", not a deny.
+  const backendChecked = validation.validated !== false;
+  const token: IntentToken = {
+    jwtToken: data.jwt_token,
+    planId: data.plan_id,
+    planHash: typeof data.plan_hash === "string" ? data.plan_hash : "",
+    expiresAt: expiresAtSec,
+    plan: sdkPlan,
+  };
   return {
-    tokenId: planId,
-    planHash: "",
-    planId,
-    signature: planId,
-    issuedAt: 0,
-    expiresAt: 0,
-    policy: {},
-    compositeIdentity: "",
-    stepProofs: [],
-    totalSteps: 0,
-    rawToken: { token: undefined },
+    ok: true,
+    value: {
+      token,
+      minted: {
+        planId: data.plan_id,
+        token: {
+          status: "active",
+          jwt: data.jwt_token,
+          expiresAt: Math.round(expiresAtSec * 1000),
+          deniedTools: new Set(backendChecked ? stringList(validation.denied_tools) : []),
+          heldTools: new Set(backendChecked ? stringList(validation.held_tools) : []),
+        },
+      },
+    },
   };
 }
 
-const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const sameLogin = (a: Login, b: Login | null): boolean => b !== null && a.backend === b.backend && a.apiKey === b.apiKey;
 
 export function createSdkBackend(options: SdkBackendOptions): IntentBackend {
-  let sdkPromise: Promise<Sdk> | null = null;
-  const loadSdk = () => (sdkPromise ??= (options.loadSdk ?? (() => import("@armoriq/sdk")))());
-  // trust_delegate needs the parent's full token, which only the mint response carries.
-  const tokens = new Map<string, IntentToken>();
+  // Revoke, reanchor and delegate present the parent's token, which only the mint response carries. Each
+  // is kept with the login that minted it and is only ever presented with that login's key.
+  const tokens = new Map<string, Kept>();
 
-  const keep = (planId: string, token: IntentToken) => {
-    tokens.set(planId, token);
+  const keep = (planId: string, login: Login, token: IntentToken) => {
+    tokens.set(planId, { login, token });
     if (tokens.size > KEPT_TOKENS) tokens.delete(tokens.keys().next().value ?? planId);
   };
 
-  async function withRetry<T>(login: Login, run: (client: Client) => Promise<T>, mapStatus?: StatusMap<T>): Promise<CallResult<T>> {
-    let sdk: Sdk;
+  // One attempt, never retried: CSRG takes no idempotency key on a trust write, so a resend after a lost
+  // answer could apply twice.
+  async function trust<T>(login: Login, planId: string, run: (ctx: TrustContext, token: IntentToken) => Promise<T>): Promise<CallResult<T>> {
+    const kept = tokens.get(planId);
+    if (!kept || !sameLogin(kept.login, login)) return { ok: false, retryable: false, reason: RE_REGISTER };
     try {
-      sdk = await loadSdk();
+      return { ok: true, value: await run(trustContext(options.edge(login)), kept.token) };
     } catch (error) {
-      return { ok: false, retryable: false, reason: `sdk unavailable: ${String(error)}` };
+      const message = messageOf(error);
+      if (postureFrom(error, Date.now())?.kind === "key_rejected") return { ok: false, retryable: false, reason: "the ArmorIQ API key was rejected" };
+      return { ok: false, retryable: false, ...(message.includes("relogin_required") ? { relogin: true as const } : {}), reason: message };
     }
-    let last: CallResult<T> = { ok: false, retryable: true, reason: "no attempt" };
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      last = await attemptOnce(sdk, login, run, mapStatus);
-      if (last.ok || !last.retryable) return last;
-    }
-    return last;
-  }
-
-  async function attemptOnce<T>(sdk: Sdk, login: Login, run: (client: Client) => Promise<T>, mapStatus?: StatusMap<T>): Promise<CallResult<T>> {
-    const controller = new AbortController();
-    const seen: Seen = {};
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        resolve("timeout");
-      }, TIMEOUT_MS);
-    });
-    try {
-      const running = run(createClient(sdk, login, controller.signal, seen)).then((value) => ({ value }));
-      running.catch(() => {});
-      const outcome = await Promise.race([running, timedOut]);
-      if (outcome === "timeout") return { ok: false, retryable: true, reason: `timed out after ${TIMEOUT_MS} ms` };
-      if (seen.status !== undefined && seen.status >= 400) return classify(sdk, seen, mapStatus, "");
-      return { ok: true, value: outcome.value };
-    } catch (error) {
-      if (controller.signal.aborted) return { ok: false, retryable: true, reason: `timed out after ${TIMEOUT_MS} ms` };
-      return classify(sdk, seen, mapStatus, error instanceof Error ? error.message : String(error));
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  function createClient(sdk: Sdk, login: Login, signal: AbortSignal, seen: Seen): Client {
-    // maxRetries is read by the SDK constructor but missing from its declared options; retries are ours.
-    const clientOptions = {
-      apiKey: login.apiKey,
-      backendEndpoint: login.backend,
-      userId: login.userId,
-      agentId: AGENT_ID,
-      timeout: TIMEOUT_MS,
-      maxRetries: 0,
-      client: options.client,
-    };
-    const client = new sdk.ArmorIQClient(clientOptions);
-    const http = client._sessionInternals().httpClient;
-    http.defaults.signal = signal;
-    http.interceptors.response.use((response: { status: number; data: unknown }) => {
-      seen.status = response.status;
-      seen.body = response.data;
-      return response;
-    });
-    return client;
   }
 
   return {
-    mint(login, plan, contextId) {
-      return withRetry<Minted>(
-        login,
-        async (client) => {
-          const capture = client.capturePlan(AGENT_ID, plan.goal, toSdkPlan(plan), {
-            source: AGENT_ID,
-            session_id: contextId,
-            plan_hash: plan.hash,
-            revision: plan.revision,
-          });
-          const token = await client.getIntentToken(capture, options.mintPolicy(), TOKEN_VALIDITY_SECONDS, { contextId });
-          const validation: Record<string, unknown> = token.policyValidation ?? {};
-          // validated:false means the org has no agent or active policy, and the backend then lists every
-          // requested tool as denied. That is "no opinion", not a deny.
-          const backendChecked = validation.validated !== false;
-          const expiresAtSec = Number(token.expiresAt);
-          if (!token.planId) throw new Error("token response has no plan_id");
-          if (!Number.isFinite(expiresAtSec)) throw new Error(`token response has an invalid expires_at: ${String(token.expiresAt)}`);
-          keep(token.planId, token);
-          return {
-            planId: token.planId,
-            token: {
-              status: "active",
-              jwt: token.jwtToken || token.signature,
-              expiresAt: Math.round(expiresAtSec * 1000),
-              deniedTools: new Set(backendChecked ? stringList(validation.denied_tools) : []),
-              heldTools: new Set(backendChecked ? stringList(validation.held_tools) : []),
-            },
-          };
-        },
-        (status) => {
-          if (status === 401) return { ok: true, value: { planId: "", token: { status: "refused", code: "account_revoked" } } };
-          if (status === 402) return { ok: true, value: { planId: "", token: { status: "refused", code: "billing_blocked" } } };
-          return null;
-        },
-      );
+    async mint(login, plan, contextId) {
+      const edge = options.edge(login);
+      const sdkPlan = toSdkPlan(plan);
+      const policy = options.mintPolicy();
+      const body = {
+        user_id: login.userId || MULTIUSER_ID,
+        agent_id: AGENT_ID,
+        context_id: contextId,
+        plan: sdkPlan,
+        ...(policy ? { policy } : {}),
+        expires_in: TOKEN_VALIDITY_SECONDS,
+      };
+      // Both attempts carry this key, so a mint the backend already committed is replayed, not repeated.
+      const idempotencyKey = randomBytes(16).toString("hex");
+      let last: CallResult<Minted> = { ok: false, retryable: true, reason: "no attempt" };
+      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const res = await backendRequest({ edge }, { route: ROUTES.mint, body, idempotencyKey, timeoutMs: TIMEOUT_MS });
+        if (res.ok) {
+          const read = readMint(res.data, sdkPlan);
+          if (!read.ok) return read;
+          keep(read.value.minted.planId, login, read.value.token);
+          return { ok: true, value: read.value.minted };
+        }
+        last = mintFailure(res);
+        if (last.ok || !last.retryable) return last;
+      }
+      return last;
     },
 
     reanchor(login, planId, plan, reason) {
-      return withRetry(login, async (client) => {
-        const result: unknown = await client.reanchor(tokens.get(planId) ?? minimalToken(planId), toSdkPlan(plan), reason, { planId });
-        const trustId = typeof result === "object" && result !== null && "trustId" in result ? result.trustId : null;
-        return { trustId: typeof trustId === "string" ? trustId : null };
+      return trust(login, planId, async (ctx, token) => {
+        const result = await reanchor(ctx, token, toSdkPlan(plan), reason);
+        return { trustId: typeof result.trustId === "string" ? result.trustId : null };
       });
     },
 
     async revoke(login, planId, reason) {
-      const r = await withRetry(login, async (client) => {
-        await client.revoke(tokens.get(planId) ?? minimalToken(planId), reason, { planId, cascade: true });
+      const r = await trust(login, planId, async (ctx, token) => {
+        await revoke(ctx, token, reason, { cascade: true });
       });
       if (r.ok) tokens.delete(planId);
       return r;
     },
 
     delegate(login, planId, request: DelegateRequest) {
-      const parent = tokens.get(planId);
-      if (!parent) {
-        return Promise.resolve<CallResult<Delegation>>({
-          ok: false,
-          retryable: false,
-          reason: "the service restarted since this plan was minted; register the plan again to delegate",
+      return trust<Delegation>(login, planId, async (ctx, token) => {
+        const result = await delegate(ctx, token, {
+          subtreePath: request.subtreePath,
+          ...(request.validitySeconds === undefined ? {} : { validitySeconds: request.validitySeconds }),
+          ...(request.delegateAgentId ? { delegateAgentId: request.delegateAgentId } : {}),
+          ...(request.delegateApiKeyId ? { delegateApiKeyId: request.delegateApiKeyId } : {}),
         });
-      }
-      return withRetry(login, async (client) => {
-        const result = await client.delegateSubtree(parent, { ...request, planId });
-        return { trustId: result.trustId ?? null, subtreeRoot: result.subtreeRoot, inclusionProofLength: result.inclusionProof.length };
+        return { trustId: typeof result.trustId === "string" ? result.trustId : null, delegatedToken: result.delegatedToken?.jwtToken ?? null };
       });
     },
+
+    // A token must not outlive the login that minted it: the new login cannot revoke it, and the old
+    // key may be gone soon. Each is taken off the map before it is sent, so it goes out once. Best
+    // effort: a failure is dropped, since an unrevoked token expires on its own.
+    async revokeOtherLogins(current) {
+      const now = Date.now() / 1000;
+      const other = [...tokens].filter(([, kept]) => !sameLogin(kept.login, current));
+      for (const [planId] of other) tokens.delete(planId);
+      for (const [, kept] of other) {
+        if (kept.token.expiresAt <= now) continue;
+        try {
+          await revoke(trustContext(options.edge(kept.login)), kept.token, LOGIN_CHANGED, { cascade: true });
+        } catch {
+          // Dropped on purpose; nothing here may carry the key or the token into a log.
+        }
+      }
+    },
   };
-}
-
-function classify<T>(sdk: Sdk, seen: Seen, mapStatus: StatusMap<T> | undefined, message: string): CallResult<T> {
-  const status = seen.status;
-  if (status === undefined) return { ok: false, retryable: true, reason: message || "network error" };
-  const mapped = mapStatus?.(status);
-  if (mapped) return mapped;
-  if (sdk.isReloginRequired(status, seen.body)) return { ok: false, retryable: false, relogin: true, reason: "relogin_required" };
-  const detail = bodyMessage(seen.body) || message || `HTTP ${status}`;
-  return { ok: false, retryable: status >= 500 || status === 429, reason: `HTTP ${status}: ${detail}` };
-}
-
-function bodyMessage(body: unknown): string {
-  if (typeof body === "string") return body.slice(0, 200);
-  if (typeof body === "object" && body !== null && "message" in body) {
-    const m = body.message;
-    if (typeof m === "string") return m.slice(0, 200);
-    if (Array.isArray(m)) return m.join("; ").slice(0, 200);
-  }
-  return "";
 }

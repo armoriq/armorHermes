@@ -29,3 +29,9 @@ test("a missing or malformed file gives the defaults", () => {
 test("only a true forceMonitor counts", () => {
   expect(config(JSON.stringify({ forceMonitor: "yes" })).forceMonitor).toBe(false);
 });
+
+test("proxyUrl and csrgUrl, as the installer writes them, are read; anything else is null", () => {
+  expect(config(JSON.stringify({ backendUrl: "https://custom.acme.test", proxyUrl: " https://proxy.acme.test ", csrgUrl: "https://csrg.acme.test" }))).toMatchObject({ proxyUrl: "https://proxy.acme.test", csrgUrl: "https://csrg.acme.test" });
+  expect(config(JSON.stringify({ backendUrl: "https://api.armoriq.ai" }))).toMatchObject({ proxyUrl: null, csrgUrl: null });
+  expect(config(JSON.stringify({ proxyUrl: 3, csrgUrl: "  " }))).toMatchObject({ proxyUrl: null, csrgUrl: null });
+});

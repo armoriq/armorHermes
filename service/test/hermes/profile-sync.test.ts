@@ -2,9 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BackendAccess } from "../../src/adapter/backend-http.ts";
 import { pullProfileFromBackend, pushProfileToBackend } from "../../src/hermes/profile-sync.ts";
-import { stubBackend } from "../adapter/support/backend.ts";
+import { accessOver } from "../support/access.ts";
+import type { EdgeCall, EdgeReply } from "../support/edge.ts";
+
+const stubBackend = (answer: (call: EdgeCall) => EdgeReply) => accessOver(answer);
 
 let dir = "";
 afterEach(() => {
@@ -20,25 +22,22 @@ const profile = {
 
 describe("pushProfileToBackend", () => {
   test("writes the draft and proposes it, then tells the user to confirm", async () => {
-    const backend = stubBackend({
-      "PUT /policies/profiles/draft": () => Response.json({ ok: true }),
-      "POST /policies/profiles/propose": () => Response.json({ ok: true }),
-    });
-    const result = await pushProfileToBackend({ login: backend.login, client: "c" }, profile);
+    const backend = stubBackend(() => ({ body: { ok: true } }));
+    const result = await pushProfileToBackend(backend.access(), profile);
     backend.stop();
     expect(result.ok).toBe(true);
     expect(result.text).toContain("Confirm it in the dashboard");
-    expect(backend.seen.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["PUT /policies/profiles/draft", "POST /policies/profiles/propose"]);
-    expect(backend.seen[0]?.body).toEqual({ policy: profile.policy });
+    expect(backend.calls.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["PUT /v1/policy/profiles/draft", "POST /v1/policy/profiles/propose"]);
+    expect(backend.calls[0]?.body).toEqual({ policy: profile.policy });
   });
 
   test("a refused draft is reported and nothing is proposed", async () => {
-    const backend = stubBackend({ "PUT /policies/profiles/draft": () => Response.json({ message: "no" }, { status: 403 }) });
-    const result = await pushProfileToBackend({ login: backend.login, client: "c" }, profile);
+    const backend = stubBackend(() => ({ status: 403, body: { message: "no" } }));
+    const result = await pushProfileToBackend(backend.access(), profile);
     backend.stop();
     expect(result.ok).toBe(false);
     expect(result.text).toContain("draft failed");
-    expect(backend.seen).toHaveLength(1);
+    expect(backend.calls).toHaveLength(1);
   });
 
   test("signed out says how to sign in", async () => {
@@ -47,18 +46,26 @@ describe("pushProfileToBackend", () => {
 });
 
 describe("pullProfileFromBackend", () => {
-  const access = (backend: ReturnType<typeof stubBackend>): BackendAccess => ({ login: backend.login, client: "c" });
+  const access = (backend: ReturnType<typeof stubBackend>) => backend.access();
 
   test("returns the active org policy", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => Response.json({ version: 2, policy: profile.policy }) });
+    const backend = stubBackend(() => ({ body: { version: 2, policy: profile.policy } }));
     const result = await pullProfileFromBackend(access(backend));
     backend.stop();
     expect(result.ok).toBe(true);
     expect(result.policy).toEqual(profile.policy);
+    expect(backend.calls.map((entry) => `${entry.method} ${entry.path}`)).toEqual(["GET /v1/policy/profiles/active"]);
+  });
+
+  test("a refused pull says why and returns no policy", async () => {
+    const backend = stubBackend(() => ({ status: 403, body: { message: "no" } }));
+    const result = await pullProfileFromBackend(access(backend));
+    backend.stop();
+    expect(result).toEqual({ ok: false, text: "Failed to pull profiles: HTTP 403." });
   });
 
   test("a workspace policy that does not compile is not returned", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => Response.json({ version: 2, policy: { defaults: { decision: "allow" }, statements: [] } }) });
+    const backend = stubBackend(() => ({ body: { version: 2, policy: { defaults: { decision: "allow" }, statements: [] } } }));
     const result = await pullProfileFromBackend(access(backend));
     backend.stop();
     expect(result.ok).toBe(false);
@@ -67,7 +74,7 @@ describe("pullProfileFromBackend", () => {
   });
 
   test("an org with no policy says so", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => Response.json({ version: 0, policy: null }) });
+    const backend = stubBackend(() => ({ body: { version: 0, policy: null } }));
     const result = await pullProfileFromBackend(access(backend));
     backend.stop();
     expect(result.text).toBe("No org profiles found on backend.");

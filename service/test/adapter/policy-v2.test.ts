@@ -3,7 +3,9 @@ import { createPolicyBundle, decideV2, parseBundleAgent } from "../../src/adapte
 import type { SessionID } from "../../src/core/types.ts";
 import { capabilityOf, toCoreCalls } from "../../src/hermes/tools.ts";
 import { v2CallOf } from "../../src/hermes/v2-call.ts";
-import { stubBackend } from "./support/backend.ts";
+import { createEdges } from "../../src/adapter/edge.ts";
+import { accessOver } from "../support/access.ts";
+import { TEST_CLIENT, type EdgeCall, type EdgeReply } from "../support/edge.ts";
 import { memoryLog } from "./support/log.ts";
 import { AGENT, APPROVAL, agentOf, bundleOf, doc, entry, ORG } from "./support/v2.ts";
 
@@ -132,6 +134,12 @@ describe("decideV2", () => {
   });
 });
 
+// The SDK's real edge answering the bundle route.
+function stubBackend(answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>) {
+  const backend = accessOver(answer);
+  return { ...backend, seen: backend.calls };
+}
+
 describe("createPolicyBundle", () => {
   const cleanups: (() => void)[] = [];
   afterEach(() => cleanups.splice(0).forEach((c) => c()));
@@ -139,20 +147,17 @@ describe("createPolicyBundle", () => {
   test("revalidates with the ETag and keeps the bundle on a 304", async () => {
     let body = bundleOf([entry("No shell", "agent", "active", doc("no-shell", AGENT, "      terminal: block\n"))]);
     let etag = '"v1"';
-    const backend = stubBackend({
-      "GET /policy/bundles/current": (req) =>
-        req.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers: { ETag: etag } }) : Response.json(body, { headers: { ETag: etag } }),
-    });
+    const backend = stubBackend((call) => (call.headers.get("if-none-match") === etag ? { status: 304, headers: { ETag: etag } } : { body, headers: { ETag: etag } }));
     cleanups.push(backend.stop);
-    const bundle = createPolicyBundle({ access: () => ({ login: backend.login, client: "armorhermes/test" }), log: memoryLog(), revalidateMs: 60_000 });
+    const bundle = createPolicyBundle({ access: backend.access, log: memoryLog(), revalidateMs: 60_000 });
     cleanups.push(() => bundle.stop());
 
     expect(await bundle.refresh()).toEqual({ kind: "applied", etag: '"v1"', policies: 1 });
     expect(await bundle.refresh()).toEqual({ kind: "unchanged" });
     expect(bundle.current()?.policies[0]?.name).toBe("No shell");
-    expect(backend.seen.map((s) => [s.path, s.headers.get("if-none-match")])).toEqual([
-      ["/policy/bundles/current?agent=armorhermes", null],
-      ["/policy/bundles/current?agent=armorhermes", '"v1"'],
+    expect(backend.seen.map((s) => [`${s.path}?${new URLSearchParams(s.query)}`, s.headers.get("if-none-match")])).toEqual([
+      ["/v1/policy/bundle?agent=armorhermes", null],
+      ["/v1/policy/bundle?agent=armorhermes", '"v1"'],
     ]);
 
     body = bundleOf([]);
@@ -163,11 +168,9 @@ describe("createPolicyBundle", () => {
 
   test("a failed pull keeps the last bundle", async () => {
     let up = true;
-    const backend = stubBackend({
-      "GET /policy/bundles/current": () => (up ? Response.json(bundleOf([entry("No shell", "agent", "active", doc("no-shell", AGENT, "      terminal: block\n"))]), { headers: { ETag: '"a"' } }) : new Response("down", { status: 503 })),
-    });
+    const backend = stubBackend(() => (up ? { body: bundleOf([entry("No shell", "agent", "active", doc("no-shell", AGENT, "      terminal: block\n"))]), headers: { ETag: '"a"' } } : { status: 503, body: { message: "down" } }));
     cleanups.push(backend.stop);
-    const bundle = createPolicyBundle({ access: () => ({ login: backend.login, client: "t" }), log: memoryLog() });
+    const bundle = createPolicyBundle({ access: backend.access, log: memoryLog() });
     cleanups.push(() => bundle.stop());
     await bundle.refresh();
     up = false;
@@ -176,10 +179,10 @@ describe("createPolicyBundle", () => {
   });
 
   test("logging out drops the bundle", async () => {
-    const backend = stubBackend({ "GET /policy/bundles/current": () => Response.json(bundleOf([])) });
+    const backend = stubBackend(() => ({ body: bundleOf([]) }));
     cleanups.push(backend.stop);
     let loggedIn = true;
-    const bundle = createPolicyBundle({ access: () => (loggedIn ? { login: backend.login, client: "t" } : null), log: memoryLog() });
+    const bundle = createPolicyBundle({ access: () => (loggedIn ? backend.access() : null), log: memoryLog() });
     cleanups.push(() => bundle.stop());
     await bundle.refresh();
     expect(bundle.current()).not.toBeNull();
@@ -188,16 +191,18 @@ describe("createPolicyBundle", () => {
   });
 
   test("a pull overtaken by a login change fetches again for the new key", async () => {
-    const backend = stubBackend({
-      "GET /policy/bundles/current": async (req) => {
-        await Bun.sleep(30);
-        const forNewKey = req.headers.get("x-api-key") === "ak_new";
-        return Response.json(bundleOf(forNewKey ? [entry("New org", "org", "active", doc("new", ORG, "      terminal: block\n"))] : []));
-      },
+    const backend = stubBackend(async (call) => {
+      await Bun.sleep(30);
+      const forNewKey = call.headers.get("x-api-key") === "ak_new";
+      return { body: bundleOf(forNewKey ? [entry("New org", "org", "active", doc("new", ORG, "      terminal: block\n"))] : []) };
     });
+    const edges = createEdges(TEST_CLIENT, { proxyUrl: backend.url, csrgUrl: backend.url });
     cleanups.push(backend.stop);
     let key = backend.login.apiKey;
-    const bundle = createPolicyBundle({ access: () => ({ login: { ...backend.login, apiKey: key }, client: "t" }), log: memoryLog() });
+    const bundle = createPolicyBundle({ access: () => {
+      const login = { ...backend.login, apiKey: key };
+      return { login, edge: edges(login) };
+    }, log: memoryLog() });
     cleanups.push(() => bundle.stop());
     const first = bundle.refresh();
     await Bun.sleep(10);
@@ -207,9 +212,9 @@ describe("createPolicyBundle", () => {
   });
 
   test("polls on its own timer", async () => {
-    const backend = stubBackend({ "GET /policy/bundles/current": () => Response.json(bundleOf([])) });
+    const backend = stubBackend(() => ({ body: bundleOf([]) }));
     cleanups.push(backend.stop);
-    const bundle = createPolicyBundle({ access: () => ({ login: backend.login, client: "t" }), log: memoryLog(), revalidateMs: 20 });
+    const bundle = createPolicyBundle({ access: backend.access, log: memoryLog(), revalidateMs: 20 });
     cleanups.push(() => bundle.stop());
     await Bun.sleep(120);
     expect(backend.seen.length).toBeGreaterThanOrEqual(2);

@@ -4,6 +4,19 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- **ArmorIQ SDK 1.1.** The service now depends on `@armoriq/sdk` 1.1.1 (from 0.8.24), and its calls to ArmorIQ go through the SDK to the ArmorIQ proxy and token service instead of the backend directly. Only the anonymous ping still goes straight to the backend.
+- **Custom backends need two more settings.** With an `ARMORIQ_BACKEND_URL` that is not an ArmorIQ production or staging backend, the installer now requires `ARMORIQ_PROXY_URL` and `ARMORIQ_CSRG_URL`. An existing install on such a backend must be reinstalled with both; until then Block mode allows only read calls.
+- **A held call is one check.** ArmorIQ files the approval request itself, and a retry names that request, even after the plan is registered again.
+- **`armoriq_trust_delegate`** takes `delegateAgentId` and `delegateApiKeyId`; `delegatePublicKey` is gone. It returns the sub-agent's token, which is kept out of audit rows and traces.
+- An MCP server seen for the first time is no longer sent to ArmorIQ for registration; the backend has no such route. It is still blocked until it is approved.
+
+### Fixed
+
+- Signing in with another key drops the plans signed under the old one, and revokes their tokens with the key that minted them.
+- A 401 that does not reject the key itself no longer signs the user out; it counts as an unreachable backend.
+
 ## [0.1.4] - 2026-12-08
 
 ### Fixed

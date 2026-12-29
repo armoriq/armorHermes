@@ -1,4 +1,4 @@
-import type { RecordTokenLatencyPayload, TokenUsageBatch, UsageCallResult } from "@armoriq/sdk";
+import { usageClient, type RecordTokenLatencyPayload, type TokenUsageBatch, type UsageCallResult } from "@armoriq/sdk/plugin";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -22,7 +22,7 @@ export type UsageBatch = {
   deviceName?: string;
   snapshots: UsageSnapshot[];
   calls: UsageCallSession[];
-  // Hermes sessions carry no title (SDK 0.8.24 has no Hermes titleSource), so this is always empty.
+  // Hermes sessions carry no title (SDK 1.1 has no Hermes titleSource), so this is always empty.
   sessions: readonly [];
 };
 
@@ -36,27 +36,15 @@ export interface UsageClient {
   recordLatency(payload: RecordTokenLatencyPayload): Promise<UsageResult<unknown>>;
 }
 
-export type UsageSdk = {
-  readonly ArmorIQClient: new (options: Record<string, unknown>) => {
-    initializeUsageStream(): Promise<UsageCallResult<{ generation: string }>>;
-    recordTokenUsageBatch(batch: TokenUsageBatch): Promise<UsageCallResult<unknown>>;
-    recordTokenLatency(payload: RecordTokenLatencyPayload): Promise<UsageCallResult<unknown>>;
-  };
-};
-
 const AUTH_STATUSES = new Set([401, 402, 403]);
 
 // A stream the backend no longer has fences like a new generation: initializing again recreates it.
 export const isFenced = (r: UsageResult<unknown>) => !r.ok && r.status === 409 && /generation|initialize the usage stream/i.test(r.reason);
 
-// The SDK client is loaded only from a pump, never on the hook path.
-export async function createUsageClient(
-  login: Login,
-  uploads: Uploads,
-  loadSdk: () => Promise<unknown> = () => import("@armoriq/sdk"),
-): Promise<UsageClient> {
-  const sdk = (await loadSdk()) as UsageSdk;
-  const client = new sdk.ArmorIQClient({ apiKey: login.apiKey, backendEndpoint: login.backend, product: PRODUCT, client: uploads.client });
+// The usage calls go through the SDK's edge for this login, each as one attempt; the pump decides when
+// to try again.
+export async function createUsageClient(login: Login, uploads: Uploads): Promise<UsageClient> {
+  const client = usageClient(uploads.edge(login), login.apiKey);
   const result = <T>(r: UsageCallResult<T>): UsageResult<T> => {
     if (r.ok) return { ok: true, value: r.value };
     if (r.status !== undefined) uploads.report(r.status, r.reloginRequired ? { error: "relogin_required" } : { message: r.reason });

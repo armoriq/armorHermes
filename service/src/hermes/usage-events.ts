@@ -1,4 +1,3 @@
-import { computeCostUsd, MODEL_PRICES } from "@armoriq/sdk/dist/observability/model-prices.js";
 import type { SessionID, StepUsage, TokenUsageEntry } from "../core/types.ts";
 import { boundedId, validAt, wholeCount } from "../core/usage.ts";
 
@@ -15,7 +14,16 @@ const seconds = (value: unknown): number | null =>
 // Absent cache and reasoning buckets are 0; a present but malformed one invalidates the event.
 const optionalCount = (value: unknown): number | null => (value === undefined || value === null ? 0 : count(value));
 
+type Prices = Pick<typeof import("@armoriq/sdk"), "computeCostUsd" | "MODEL_PRICES">;
+let prices: Prices | undefined;
+
+// The price table is exported only from the SDK root, which takes about 64 ms to load and pulls in
+// OpenTelemetry. It is read on the first priced event, not at service start. A synchronous require keeps
+// toStepUsage synchronous; the bundler wraps it so the root is not run until this line.
+const loadPrices = (): Prices => (prices ??= require("@armoriq/sdk") as Prices);
+
 export function costOf(entry: TokenUsageEntry): number | null {
+  const { computeCostUsd, MODEL_PRICES } = loadPrices();
   if (!Object.hasOwn(MODEL_PRICES, entry.model)) return null;
   return computeCostUsd(entry.model, entry.inputTokens, entry.outputTokens, entry.cacheReadTokens, entry.cacheWriteTokens);
 }

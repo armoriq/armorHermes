@@ -21,25 +21,25 @@ afterEach(async () => {
 
 async function rig(consent: "on" | "off" | "other-login", pingDelayMs = 0, consentEveryMs?: number): Promise<Rig> {
   const seen: string[] = [];
-  const server = Bun.serve({
+  const server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
       seen.push(url.pathname);
       const body = request.method === "POST" ? await request.json().catch(() => null) : null;
-      if (url.pathname === "/dashboard/token-usage/stream") return Response.json({ generation });
-      if (url.pathname === "/dashboard/token-usage/batch") {
+      if (url.pathname === "/v1/usage/stream") return Response.json({ generation });
+      if (url.pathname === "/v1/usage/batch") {
         const b = body as { snapshots: Array<{ sessionId: string; usageDate: string; usageHour: number }> };
         return Response.json({ results: b.snapshots.map((s) => ({ ...s, status: "applied" })) });
       }
-      if (url.pathname === "/dashboard/token-usage/latency") return Response.json({ recorded: true });
+      if (url.pathname === "/v1/usage/latency") return Response.json({ recorded: true });
       return new Response("not found", { status: 404 });
     },
   });
   const dir = mkdtempSync(path.join(tmpdir(), "ah-consent-e2e-"));
   const state = path.join(dir, ".armoriq", "armorhermes");
   mkdirSync(state, { recursive: true, mode: 0o700 });
-  const env = { HOME: dir, ARMORIQ_BACKEND_URL: `http://127.0.0.1:${server.port}`, ARMORIQ_API_KEY: KEY };
+  const env = { HOME: dir, ARMORIQ_BACKEND_URL: `http://127.0.0.1:${server.port}`, ARMORIQ_PROXY_URL: `http://127.0.0.1:${server.port}`, ARMORIQ_CSRG_URL: `http://127.0.0.1:${server.port}`, ARMORIQ_API_KEY: KEY };
   const login = readLogin(env, null);
   if (!login) throw new Error("the stub login was not read");
   const binding = consent === "other-login" ? "someone-else" : loginBinding(login);
@@ -198,7 +198,7 @@ describe("telemetry consent, end to end", () => {
     const reply = await ask(r, "command", { text: "settings telemetry on", ids });
     expect(String(reply.text)).toContain("Telemetry is on");
     await ask(r, "event", usageEvent(1));
-    await until(() => r.seen.includes("/dashboard/token-usage/batch"));
+    await until(() => r.seen.includes("/v1/usage/batch"));
   });
 
   test("org telemetry turns consent on for a signed-in login", async () => {
@@ -208,7 +208,7 @@ describe("telemetry consent, end to end", () => {
     expect(String(status.text)).toContain("Telemetry: on (org)");
     expect(String(status.text)).toContain("Org lock: on");
     await everything(r, 1);
-    await until(() => r.seen.includes("/dashboard/token-usage/batch"));
+    await until(() => r.seen.includes("/v1/usage/batch"));
   });
 
   test("settings telemetry off under org consent is refused", async () => {
