@@ -11,11 +11,15 @@ UNAVAILABLE = "ArmorIQ: the local ArmorIQ service is not answering. Ask the user
 STEP = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "description": "Tool name, e.g. terminal, write_file, mcp__server__tool"},
+        "action": {"type": "string", "description": "Tool name exactly as you call it, e.g. terminal, mcp__server__tool"},
         "description": {"type": "string", "description": "Why this step is needed"},
-        "arguments": {"type": "object", "description": "The tool arguments you expect to pass"},
+        "arguments": {
+            "type": "object",
+            "description": "Every argument the call will pass, by name: its exact value, "
+            '{"free": null} or {"deferred": "step 1"}. {} only for a tool that takes none',
+        },
     },
-    "required": ["action"],
+    "required": ["action", "arguments"],
 }
 PLAN = {
     "type": "object",
@@ -25,6 +29,17 @@ PLAN = {
     },
     "required": ["goal", "steps"],
 }
+
+PLAN_FORMAT = (
+    'Example: {"goal": "Rename the retry option", "steps": ['
+    '{"action": "search_files", "arguments": {"pattern": "retry", "path": "/repo"}}, '
+    '{"action": "patch", "arguments": {"path": "/repo/README.md", "old_string": {"deferred": "step 1"}, '
+    '"new_string": {"free": null}}}]}. '
+    "Name every argument each call will pass: its exact value when you know it, "
+    '{"free": null} for text you will write later, or {"deferred": "step 1"} for a value an earlier step returns. '
+    "A file path is always the exact value: leave out a step whose file you do not know yet, and register the plan "
+    "again, with a reason, once you do."
+)
 
 
 @dataclass(frozen=True)
@@ -48,7 +63,7 @@ SPECS = (
         _schema(
             "armoriq_register_intent_plan",
             "Declare the tools you intend to use for this task before calling them. ArmorIQ checks every later "
-            "tool call against this plan; calls outside it are blocked.",
+            "tool call against this plan; calls outside it are blocked. " + PLAN_FORMAT,
             {
                 "goal": {"type": "string", "description": "One-line summary of what the plan accomplishes"},
                 "steps": {
@@ -77,7 +92,8 @@ SPECS = (
         "trust_reanchor",
         _schema(
             "armoriq_trust_reanchor",
-            "Replace the registered plan with a revised one and record the change in the ArmorIQ audit log.",
+            "Replace the registered plan with a revised one and record the change in the ArmorIQ audit log. The "
+            "plan has the format of armoriq_register_intent_plan.",
             {
                 "updatedPlan": PLAN,
                 "reason": {"type": "string", "description": "Why the plan changed"},

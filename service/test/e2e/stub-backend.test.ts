@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { saveLoginProfile } from "@armoriq/sdk";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
@@ -165,7 +165,7 @@ const readPosture = (r: Rig): { mode?: string; signed_in?: boolean } => {
 const ids = { session_id: "ses_e2e", conversation_id: "ses_e2e", task_id: "", turn_id: "t1" };
 const decide = (r: Rig, tool: string, args: Record<string, unknown>, callId: string) =>
   ask(r, "decide", { tool, toolset: tool === "terminal" ? "terminal" : "file", capability: "", args, ids: { ...ids, tool_call_id: callId }, cwd: r.home, workspace: r.home });
-const plan = (r: Rig) => ask(r, "register_plan", { args: { goal: "list the files", steps: [{ action: "terminal", description: "list" }] }, ids });
+const plan = (r: Rig, planIds: Record<string, unknown> = ids) => ask(r, "register_plan", { args: { goal: "list the files", steps: [{ action: "terminal", description: "list", arguments: { command: "ls" } }] }, ids: planIds });
 const status = async (r: Rig) => String((await ask(r, "command", { text: "status", ids })).text ?? "");
 
 describe("monitor mode against a stub backend (workspace in shadow)", () => {
@@ -242,6 +242,22 @@ describe("enforce mode against a stub backend", () => {
     const forbidden = await decide(r, "terminal", { command: "rm notes.txt" }, "c8");
     expect(forbidden.verdict).toBe("deny");
     expect(String(forbidden.message)).toContain("policy_forbid");
+  });
+
+  test("a plan is a version 2 plan with the trigger of the user turn the plugin reported, consent or not", async () => {
+    const r = await rig({ enforcementMode: "enforce" });
+    await until(() => readPosture(r).mode === "enforce");
+    const hash = createHash("sha256").update("list the files please").digest("hex");
+    await ask(r, "event", { event: "pre_llm_call", at: Date.now() / 1000, data: { session_id: ids.session_id, conversation_id: ids.conversation_id, turn_id: "turn-A", request_sha256: hash } });
+    expect((await plan(r, { ...ids, turn_id: "" })).ok).toBe(true);
+    const mint = r.seen.find((s) => s.method === "POST" && s.path === "/v1/tokens")?.body as Record<string, unknown>;
+    expect(mint).toMatchObject({
+      plan: { version: "2", goal: "list the files", steps: [{ mcp: "hermes", tool: "terminal", arguments: { command: { lit: "ls" } } }] },
+      trigger: { turn: 1, request_sha256: hash },
+      agent_id: "hermes",
+    });
+    expect(mint).not.toHaveProperty("policy");
+    expect((mint.plan as Record<string, unknown>).metadata).toBeUndefined();
   });
 
   test("a signed-in decision in Block mode stays within the gate's budget", async () => {

@@ -1,35 +1,45 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { createEdges } from "../../src/adapter/edge.ts";
 import { createSdkBackend, toSdkPlan } from "../../src/intent/backend.ts";
-import { compileMintPolicy } from "../../src/intent/mint-policy.ts";
 import type { Draft, IntentBackend, Login } from "../../src/intent/types.ts";
 import { edgeOver, TEST_CLIENT, type EdgeCall, type EdgeReply } from "../support/edge.ts";
 
-describe("mint payload pieces", () => {
-  test("plan steps carry mcp hermes and the registered source", () => {
-    expect(
-      toSdkPlan({ hash: "abc", goal: "g", revision: 1, registeredInMessage: "turn-1", steps: [{ action: "Bash", tool: "terminal", params: { command: "ls" } }] }),
-    ).toEqual({
-      goal: "g",
-      steps: [{ action: "terminal", tool: "terminal", mcp: "hermes", description: "Bash", metadata: { inputs: { command: "ls" } } }],
-      metadata: { goal: "g", source: "hermes-registered", plan_hash: "abc" },
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+const jwtOf = (claims: unknown) => ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+
+describe("the version 2 plan", () => {
+  const draft = (steps: Draft["steps"]): Draft => ({ hash: "abc", goal: "g", revision: 1, registeredInMessage: "turn-1", steps });
+
+  test("a built-in tool is named under hermes and an MCP tool under its pair; arguments are bound as stated", () => {
+    const r = toSdkPlan(
+      draft([
+        { action: "Bash", tool: "terminal", params: { command: "ls", note: { free: null }, n: { deferred: "step 1" } } },
+        { action: "mcp__my_svc__do_it", tool: "mcp__my_svc__do_it", pair: { mcp: "my.svc", tool: "do_it" }, params: { id: { lit: 7 } } },
+      ]),
+    );
+    expect(json(r)).toEqual({
+      ok: true,
+      plan: {
+        version: "2",
+        goal: "g",
+        steps: [
+          { mcp: "hermes", tool: "terminal", arguments: { command: { lit: "ls" }, note: { free: null }, n: { deferred: "step 1" } } },
+          { mcp: "my.svc", tool: "do_it", arguments: { id: { lit: 7 } } },
+        ],
+      },
     });
   });
 
-  test("the local policy compiles as the other ArmorIQ plugins send it", () => {
-    const statements = [
-      { id: "a", effect: "forbid" as const, action: { eq: "terminal" } },
-      { id: "b", effect: "permit" as const, action: { in: ["read_file", "write_file"] } },
-      { id: "c", effect: "require_approval" as const, action: {} },
-    ];
-    expect(compileMintPolicy({ schemaVersion: "armor.policy.v1", statements }, "ph")).toEqual({
-      allow: ["*"],
-      deny: [],
-      allowed_tools: ["read_file", "write_file", "*"],
-      denied_tools: ["terminal"],
-      statements,
-      metadata: { source: "armorhermes", schemaVersion: "armor.policy.v1", policyHash: "ph" },
-    });
+  test("the plan carries no metadata and no source, which the server refuses as unknown keys", () => {
+    const r = toSdkPlan(draft([{ action: "Bash", tool: "terminal", params: { command: "ls" } }]));
+    expect(r.ok && Object.keys(r.plan).sort()).toEqual(["goal", "steps", "version"]);
+  });
+
+  test("a step with no arguments is refused with the SDK's problem text", () => {
+    const r = toSdkPlan(draft([{ action: "Bash", tool: "terminal" }]));
+    expect(r).toEqual({ ok: false, problems: [expect.stringContaining("Step 1 (terminal) states no arguments.")] });
   });
 });
 
@@ -52,11 +62,11 @@ afterEach(() => stops.splice(0).forEach((stop) => stop()));
 const keyOf = (call: EdgeCall) => call.headers.get("x-api-key");
 
 // The intent backend over the SDK's real edge, with a local server standing for CSRG.
-function over(answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>, mintPolicy: () => Record<string, unknown> | undefined = () => undefined) {
+function over(answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>) {
   const server = edgeOver(answer);
   stops.push(server.stop);
   const edge = createEdges(TEST_CLIENT, { proxyUrl: server.url, csrgUrl: server.url });
-  const backend: IntentBackend = createSdkBackend({ edge, mintPolicy });
+  const backend: IntentBackend = createSdkBackend({ edge });
   const login = (apiKey = "ak_test", userId = "user-1"): Login => ({ backend: server.url, apiKey, userId });
   const to = (path: string) => server.calls.filter((c) => c.path === path);
   return { backend, login, calls: server.calls, to, stop: server.stop };
@@ -64,8 +74,7 @@ function over(answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>, mintPo
 
 describe("mint over the edge", () => {
   test("posts the plan the way the SDK does and reads the token, with held tools", async () => {
-    const policy = { allow: ["*"] };
-    const t = over(() => ({ body: mintBody() }), () => policy);
+    const t = over(() => ({ body: mintBody() }));
     const r = await t.backend.mint(t.login(), DRAFT, "conv-1");
     expect(r).toEqual({
       ok: true,
@@ -73,17 +82,47 @@ describe("mint over the edge", () => {
     });
     const [call] = t.to("/v1/tokens");
     expect(call?.method).toBe("POST");
-    expect(call?.body).toEqual({ user_id: "user-1", agent_id: "hermes", context_id: "conv-1", plan: toSdkPlan(DRAFT), policy, expires_in: 3600 });
+    expect(call?.body).toEqual({
+      user_id: "user-1",
+      agent_id: "hermes",
+      context_id: "conv-1",
+      plan: { version: "2", goal: "g", steps: [{ mcp: "hermes", tool: "terminal", arguments: { command: { lit: "ls" } } }] },
+      trigger: { turn: 0, request_sha256: sha256("g") },
+      expires_in: 3600,
+    });
     expect(keyOf(call!)).toBe("ak_test");
     expect(call?.headers.get("idempotency-key")).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  test("a login with no user id mints as the SDK's multi-user id, and no policy leaves the field out", async () => {
+  test("a login with no user id mints as the SDK's multi-user id, and no policy is sent", async () => {
     const t = over(() => ({ body: mintBody() }));
     await t.backend.mint(t.login("ak_test", ""), DRAFT, "conv-1");
     const body = t.to("/v1/tokens")[0]?.body as Record<string, unknown>;
     expect(body.user_id).toBe("__sdk_multiuser__");
     expect("policy" in body).toBe(false);
+  });
+
+  test("the draft's own trigger is sent, not the goal's", async () => {
+    const trigger = { turn: 3, request_sha256: sha256("fix the bug") };
+    const t = over(() => ({ body: mintBody() }));
+    await t.backend.mint(t.login(), { ...DRAFT, trigger }, "conv-1");
+    expect((t.to("/v1/tokens")[0]?.body as Record<string, unknown>).trigger).toEqual(trigger);
+  });
+
+  test("a plan the SDK refuses fails without a retry and sends nothing", async () => {
+    const t = over(() => ({ body: mintBody() }));
+    const r = await t.backend.mint(t.login(), { ...DRAFT, steps: [{ action: "Bash", tool: "terminal" }] }, "conv-1");
+    expect(r).toEqual({ ok: false, retryable: false, reason: expect.stringContaining("Step 1 (terminal) states no arguments.") });
+    expect(t.calls).toHaveLength(0);
+  });
+
+  test.each<[string, Record<string, unknown>, string]>([
+    ["with a path", { error: "plan_format", path: "/steps/0/arguments/path", message: "must be lit" }, "ArmorIQ refused the plan at /steps/0/arguments/path: must be lit"],
+    ["without a path", { error: "plan_format", path: "", message: "plan is empty" }, "ArmorIQ refused the plan: plan is empty"],
+  ])("a 400 plan_format refusal %s is not retried and says where", async (_label, body, reason) => {
+    const t = over(() => ({ status: 400, body }));
+    expect(await t.backend.mint(t.login(), DRAFT, "c")).toEqual({ ok: false, retryable: false, reason });
+    expect(t.to("/v1/tokens")).toHaveLength(1);
   });
 
   test("expires_at becomes milliseconds", async () => {
@@ -152,7 +191,15 @@ describe("mint over the edge", () => {
 
 describe("trust calls over the edge", () => {
   const trustServer = (extra: (call: EdgeCall) => EdgeReply | undefined = () => undefined) =>
-    over((call) => extra(call) ?? (call.path === "/v1/tokens" ? { body: mintBody() } : { body: { trustId: "trust-1", delta: "d" } }));
+    over((call) => {
+      const given = extra(call);
+      if (given) return given;
+      if (call.path === "/v1/tokens") return { body: mintBody() };
+      // A re-anchor answers with an unsigned delta that holds the change and the trigger it was sent.
+      const sent = (call.body as { trigger?: { turn: number; request_sha256: string } }).trigger;
+      const delta = call.path === "/v1/trust/reanchor" && sent ? jwtOf({ change: { class: ["scope_grew"] }, trigger: { turn: sent.turn, req: sent.request_sha256 } }) : "d";
+      return { body: { trustId: "trust-1", delta } };
+    });
 
   test("revoke sends the minted token, the plan id, the reason and cascade, in one attempt", async () => {
     const t = trustServer();
@@ -175,12 +222,33 @@ describe("trust calls over the edge", () => {
     expect(r).toEqual({ ok: false, retryable: false, reason: expect.stringContaining("plan_not_found") });
   });
 
-  test("reanchor sends the token, the new plan and the reason", async () => {
+  test("reanchor sends the token, the new plan, the trigger and the reason", async () => {
     const t = trustServer();
     await t.backend.mint(t.login(), DRAFT, "c");
-    const next: Draft = { ...DRAFT, hash: "def", revision: 2, steps: [{ action: "Write", tool: "write_file" }] };
+    const trigger = { turn: 2, request_sha256: sha256("next") };
+    const next: Draft = { ...DRAFT, hash: "def", revision: 2, trigger, steps: [{ action: "Write", tool: "write_file", params: { path: "a.ts" } }] };
     expect(await t.backend.reanchor(t.login(), "plan-A", next, "scope grew")).toEqual({ ok: true, value: { trustId: "trust-1" } });
-    expect(t.to("/v1/trust/reanchor").map((c) => c.body)).toEqual([{ token: "jwt-1", planId: "plan-A", newPlan: toSdkPlan(next), reason: "scope grew" }]);
+    expect(t.to("/v1/trust/reanchor").map((c) => c.body)).toEqual([
+      { token: "jwt-1", planId: "plan-A", newPlan: { version: "2", goal: "g", steps: [{ mcp: "hermes", tool: "write_file", arguments: { path: { lit: "a.ts" } } }] }, trigger, reason: "scope grew" },
+    ]);
+  });
+
+  test("a reanchor with no trigger in the draft sends the goal's, and a delta without the trigger sent is a failure", async () => {
+    const t = trustServer();
+    await t.backend.mint(t.login(), DRAFT, "c");
+    await t.backend.reanchor(t.login(), "plan-A", DRAFT, "again");
+    expect((t.to("/v1/trust/reanchor")[0]?.body as Record<string, unknown>).trigger).toEqual({ turn: 0, request_sha256: sha256("g") });
+    const wrong = trustServer((c) => (c.path === "/v1/trust/reanchor" ? { body: { trustId: "t", delta: jwtOf({ change: { class: ["x"] }, trigger: { turn: 9, req: "other" } }) } } : undefined));
+    await wrong.backend.mint(wrong.login(), DRAFT, "c");
+    expect(await wrong.backend.reanchor(wrong.login(), "plan-A", DRAFT, "again")).toMatchObject({ ok: false, reason: expect.stringContaining("trigger that was sent") });
+  });
+
+  test("a reanchor of a plan the SDK refuses sends nothing", async () => {
+    const t = trustServer();
+    await t.backend.mint(t.login(), DRAFT, "c");
+    const r = await t.backend.reanchor(t.login(), "plan-A", { ...DRAFT, steps: [{ action: "Bash", tool: "terminal" }] }, "x");
+    expect(r).toMatchObject({ ok: false, retryable: false, reason: expect.stringContaining("states no arguments") });
+    expect(t.to("/v1/trust/reanchor")).toHaveLength(0);
   });
 
   test("delegate sends the token and the subtree, and returns the child token", async () => {

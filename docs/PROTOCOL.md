@@ -24,7 +24,7 @@ A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 wi
 | `kind` | Sent when | Body | Reply |
 |---|---|---|---|
 | `decide` | Every tool call that is not exempt (see below) | `tool`, `toolset`, `capability`, `args`, `ids`, `cwd` (live working directory), session context (`surface`, `in_child`, `fork_origin`, `workspace`, `hermes_home`, `process_cwd`); `combined_input` for `process_manage` input | `verdict` (`allow`/`deny`), `message` (deny), `notice` (allow, optional) |
-| `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
+| `register_plan` | Model calls `armoriq_register_intent_plan` | `args` (`goal`, `steps` or `plan`; each step has `action` and `arguments`), `ids` (`task_id`, `session_id`, `conversation_id`) | `ok`, `text` |
 | `policy_read` | Model calls `armoriq_policy_read` | `args` (`id` optional), `ids` | `ok`, `text` |
 | `trust_reanchor` | Model calls `armoriq_trust_reanchor` (also gated by `decide` first) | `args` (`updatedPlan`, `reason`), `ids` | `ok`, `text` |
 | `trust_revoke` | Model calls `armoriq_trust_revoke` (also gated by `decide` first) | `args` (`reason`, `cascade`), `ids` | `ok`, `text` |
@@ -32,7 +32,7 @@ A `command` request changes policy, so it must also carry `auth`: HMAC-SHA256 wi
 | `command` | The user runs `/armor <text>` (not `help`), or picks a template in the first-run picker (`template <name>`) | `text` (as typed, spacing kept), `ids` (`session_id`), `auth` | `text` (shown to the user only; empty is allowed and shown as "done") |
 | `banner` | First `on_session_open` / `on_session_start` of a session | `ids` (`session_id`), `platform`, `org` (optional: `locked`, `telemetry`, read from the root-owned managed config) | `text` (shown to the user only; empty means no banner), `backfill` (optional `true`), `backfillToken` (required with `backfill`) |
 | `backfill` | The plugin answers a banner that carried `backfill: true` | `sessions` (at most 500 rows: `id`, `started_at` and `last_active` in epoch seconds, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `cost_usd`), `ids` (sent empty), `token` (the `backfillToken` from the banner), `final` (`false` on every batch but the last; missing counts as `true`) | `accepted` (number of valid rows taken) |
-| `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted), `at` (epoch seconds when the hook fired) | ignored |
+| `event` | Observed hooks, sent in the background | `event` (hook name), `data` (allow-listed fields, secrets redacted; `pre_llm_call` adds `request_sha256`, the hash of the user message), `at` (epoch seconds when the hook fired) | ignored |
 
 `ok: false` makes the tool return `{"error": text}` to the model. A reply with no `text` counts as the daemon being unavailable for tools.
 

@@ -1,3 +1,4 @@
+import { checkPlannedCall, planFromStated } from "@armoriq/sdk/plugin";
 import { createHash } from "node:crypto";
 import type { ToolVocabulary } from "./product.ts";
 import type { Plan, PlanStep, ToolCall } from "./types.ts";
@@ -43,7 +44,7 @@ export function parsePlan(raw: unknown, revision: number, messageId: string, too
   if (!isPlainObject(args)) return { ok: false, error: "plan must be an object with goal and steps" };
   if (typeof args.goal !== "string" || !args.goal.trim()) return { ok: false, error: "goal: a one-line summary is required" };
   if (!Array.isArray(args.steps) || args.steps.length === 0) {
-    return { ok: false, error: "steps: a non-empty array of {action, description?, metadata?: {inputs?}} is required" };
+    return { ok: false, error: "steps: a non-empty array of {action, arguments} is required" };
   }
   const steps: PlanStep[] = [];
   for (const [idx, entry] of args.steps.entries()) {
@@ -66,25 +67,47 @@ export function parsePlan(raw: unknown, revision: number, messageId: string, too
   return { ok: true, plan: { hash, goal: args.goal, steps, revision, registeredInMessage: messageId } };
 }
 
-// True when every key and value of `expected` is present in `actual`.
-function isSubsetValue(candidate: unknown, target: unknown): boolean {
-  if (candidate === undefined) return true;
-  if (candidate === null || target === null) return candidate === target;
-  if (Array.isArray(candidate)) {
-    return Array.isArray(target) && candidate.every((value) => target.some((item) => isSubsetValue(value, item)));
+const BINDING_KINDS = new Set(["lit", "deferred", "free"]);
+// Server name for steps with no MCP pair; both sides of the check use it, so only the arguments decide.
+const LOCAL_SERVER = "local";
+
+export type Binding = { lit: unknown } | { deferred: unknown } | { free: unknown };
+
+// A one-key object named lit, deferred or free states itself; anything else is a literal.
+export function bindingOf(value: unknown): Binding {
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && BINDING_KINDS.has(keys[0]!)) return value as Binding;
   }
-  if (isPlainObject(candidate)) {
-    if (!isPlainObject(target)) return false;
-    for (const [key, value] of Object.entries(candidate)) if (!isSubsetValue(value, target[key])) return false;
-    return true;
+  return { lit: value };
+}
+
+// Only the arguments the agent stated as exact values, unwrapped.
+export function literalArguments(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(params)) {
+    const binding = bindingOf(value);
+    if ("lit" in binding) out[name] = binding.lit;
   }
-  return candidate === target;
+  return out;
+}
+
+// The SDK's own check on a one-step plan, so our answer is the server's. A step stating no arguments accepts anything.
+function admits(step: PlanStep, args: ToolCall["args"]): boolean {
+  if (step.params === undefined) return true;
+  const mcp = step.pair?.mcp ?? LOCAL_SERVER;
+  const tool = step.pair?.tool ?? step.tool;
+  try {
+    const stated = planFromStated("check", [{ mcp, tool, arguments: step.params }]);
+    return stated.ok && checkPlannedCall(stated.plan, { mcp, tool, arguments: { ...args } }).admitted;
+  } catch {
+    return false;
+  }
 }
 
 export type PlanCheck = { inPlan: boolean; stepIndex: number | null; paramMismatch: boolean };
 
-// Tool membership decides; params are advisory
-// (strictParamCheck: false). The step chosen is the first match at or after
+// Tool membership decides; arguments are advisory (paramMismatch). The step chosen is the first match at or after
 // the cursor, preferring one whose declared inputs the call satisfies.
 export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: ToolVocabulary): PlanCheck {
   const tool = tools.canonical(call.tool);
@@ -101,7 +124,7 @@ export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: Too
       unconstrained = true;
       return;
     }
-    if (isSubsetValue(step.params, call.args)) {
+    if (admits(step, call.args)) {
       anyParamMatch = true;
       if (idx >= cursor && firstAheadParams < 0) firstAheadParams = idx;
     }

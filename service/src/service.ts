@@ -310,7 +310,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
   };
 
-  const sdkBackend = createSdkBackend({ edge: edgeFor, mintPolicy: () => undefined });
+  const sdkBackend = createSdkBackend({ edge: edgeFor });
   const intentBackend: IntentBackend = {
     ...sdkBackend,
     // A mint that finishes after the login changed must not install its plan or expire the new login, and
@@ -331,6 +331,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     audit: (row) => auditPump.enqueue(row),
     log,
     now: Date.now,
+    servers: () => mcpGate.statuses().keys(),
     onRelogin: () => auth.reportStatus(403, { error: "relogin_required" }, "mint"),
   });
 
@@ -415,6 +416,11 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       }
     },
     event: async (body) => {
+      // The user turn the plan answers; nothing leaves the machine here, so it does not depend on consent.
+      const data = isRecord(body.data) ? body.data : {};
+      if (body.event === "pre_llm_call" && typeof data.session_id === "string" && typeof data.turn_id === "string") {
+        sessions.noteTurn(data.session_id, data.turn_id, typeof data.request_sha256 === "string" ? data.request_sha256 : null);
+      }
       observer.onEvent(body);
       return {};
     },

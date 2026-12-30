@@ -260,3 +260,29 @@ test("a request filed under one login is never sent with another login's key", a
   expect(onB[0]).toMatchObject({ token: "b.b.b" });
   expect(onB[0]).not.toHaveProperty("delegation_id");
 });
+
+// The plan check at /v1/check is not a policy: a held call it blocks for the plan is drift the model can fix.
+test.each([
+  ["tool_not_in_plan", "terminal is not in the plan"],
+  ["argument_mismatch", "command differs from the plan"],
+  ["argument_missing", "command is not in the call"],
+  ["argument_not_in_plan", "workdir is not in the plan"],
+])("a block for %s is intent drift, with the server's message and the way to fix it", async (reason, message) => {
+  let blocked = true;
+  const desk = filing();
+  const { resolve } = setup((body, call) => (blocked ? { body: { allowed: false, enforcementAction: "block", reason, message } } : desk.answer(body, call)));
+  expect(await resolve(held())).toEqual({
+    kind: "deny",
+    code: "intent_drift",
+    ruleId: "v2:p1:write_file#0",
+    reason: `the held call write_file does not match the registered plan (${message}). Call armoriq_register_intent_plan with this call's exact arguments and a reason, then retry.`,
+  });
+  // The answer is final: a later hold of the same call files a new request, not the old one.
+  blocked = false;
+  expect(await resolve(held())).toMatchObject({ kind: "hold", reason: expect.stringContaining("req-1") });
+});
+
+test("a block with a reason that is not about the plan stays a policy block", async () => {
+  const { resolve } = setup(() => ({ body: { allowed: false, enforcementAction: "block", reason: "policy_blocked", message: "no" } }));
+  expect(await resolve(held())).toMatchObject({ kind: "deny", code: "policy_forbid" });
+});

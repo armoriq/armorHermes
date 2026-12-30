@@ -1,4 +1,4 @@
-import { delegate, postureFrom, reanchor, revoke, ROUTES } from "@armoriq/sdk/plugin";
+import { delegate, messageTrigger, planFromStated, postureFrom, reanchor, revoke, ROUTES, type BuiltPlan, type StatedPlan, type Trigger } from "@armoriq/sdk/plugin";
 import { randomBytes } from "node:crypto";
 import { backendRequest, type BackendFailure } from "../adapter/backend-http.ts";
 import type { EdgeFor, ReadyEdge } from "../adapter/edge.ts";
@@ -16,7 +16,6 @@ function trustContext(edge: ReadyEdge): TrustContext {
 type Kept = { readonly login: Login; readonly token: IntentToken };
 
 export const TOKEN_VALIDITY_SECONDS = 3600;
-export const PLAN_SOURCE = "hermes-registered";
 const TIMEOUT_MS = 4000;
 const ATTEMPTS = 2;
 const KEPT_TOKENS = 512;
@@ -27,23 +26,19 @@ const RE_REGISTER = "the token for this plan is no longer held (the service rest
 
 export interface SdkBackendOptions {
   readonly edge: EdgeFor;
-  // The compiled local policy sent as `policy` on the mint ; undefined when there is none.
-  mintPolicy(): Record<string, unknown> | undefined;
 }
 
-export function toSdkPlan(plan: Draft): { goal: string; steps: Record<string, unknown>[]; metadata: Record<string, unknown> } {
-  return {
-    goal: plan.goal,
-    steps: plan.steps.map((s) => ({
-      action: s.tool,
-      tool: s.tool,
-      mcp: AGENT_ID,
-      description: s.action,
-      metadata: s.params ? { inputs: s.params } : {},
-    })),
-    metadata: { goal: plan.goal, source: PLAN_SOURCE, plan_hash: plan.hash },
-  };
+// The version 2 plan the SDK signs, or the problems the agent must fix. The server refuses unknown keys, so
+// nothing but the goal and the steps goes in.
+export function toSdkPlan(plan: Draft): StatedPlan {
+  return planFromStated(
+    plan.goal,
+    plan.steps.map((s) => ({ ...(s.pair ?? { mcp: AGENT_ID, tool: s.tool }), ...(s.params === undefined ? {} : { arguments: { ...s.params } }) })),
+  );
 }
+
+// What prompted the plan; with no turn noted, the SDK's own fallback: turn 0, the hash of the goal.
+const triggerOf = (plan: Draft): Trigger => plan.trigger ?? messageTrigger({ userMessage: plan.goal })!;
 
 const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -59,6 +54,10 @@ function mintFailure(failure: BackendFailure): CallResult<Minted> {
   if (postureFrom({ status: failure.status ?? 0, data: failure.body }, Date.now())?.kind === "relogin_required") {
     return { ok: false, retryable: false, relogin: true, reason: "relogin_required" };
   }
+  if (failure.status === 400 && isRecord(failure.body) && failure.body.error === "plan_format") {
+    const at = typeof failure.body.path === "string" && failure.body.path ? ` at ${failure.body.path}` : "";
+    return { ok: false, retryable: false, reason: `ArmorIQ refused the plan${at}: ${bodyMessage(failure.body) || "plan_format"}` };
+  }
   if (failure.status === 413) return { ok: false, retryable: false, reason: "HTTP 413: the plan is too large for ArmorIQ to sign; register a shorter plan" };
   if (failure.status === null) return { ok: false, retryable: true, reason: failure.reason || "network error" };
   const detail = bodyMessage(failure.body);
@@ -69,7 +68,7 @@ function mintFailure(failure: BackendFailure): CallResult<Minted> {
 
 // What a 2xx mint answer must carry. expires_at is an ISO time; one that cannot be read is an error, so
 // a token is never kept with a made-up expiry.
-function readMint(data: unknown, sdkPlan: Record<string, unknown>): CallResult<{ minted: Minted; token: IntentToken }> {
+function readMint(data: unknown, sdkPlan: BuiltPlan, trigger: Trigger): CallResult<{ minted: Minted; token: IntentToken }> {
   const bad = (reason: string): CallResult<never> => ({ ok: false, retryable: false, reason });
   if (!isRecord(data) || data.success !== true || typeof data.jwt_token !== "string" || !data.jwt_token) return bad(`token response is not a success: ${bodyMessage(data) || "no jwt_token"}`);
   if (typeof data.plan_id !== "string" || !data.plan_id) return bad("token response has no plan_id");
@@ -85,6 +84,7 @@ function readMint(data: unknown, sdkPlan: Record<string, unknown>): CallResult<{
     planHash: typeof data.plan_hash === "string" ? data.plan_hash : "",
     expiresAt: expiresAtSec,
     plan: sdkPlan,
+    trigger,
   };
   return {
     ok: true,
@@ -133,14 +133,16 @@ export function createSdkBackend(options: SdkBackendOptions): IntentBackend {
   return {
     async mint(login, plan, contextId) {
       const edge = options.edge(login);
-      const sdkPlan = toSdkPlan(plan);
-      const policy = options.mintPolicy();
+      const stated = toSdkPlan(plan);
+      if (!stated.ok) return { ok: false, retryable: false, reason: stated.problems.join(" ") };
+      const sdkPlan = stated.plan;
+      const trigger = triggerOf(plan);
       const body = {
         user_id: login.userId || MULTIUSER_ID,
         agent_id: AGENT_ID,
         context_id: contextId,
         plan: sdkPlan,
-        ...(policy ? { policy } : {}),
+        trigger,
         expires_in: TOKEN_VALIDITY_SECONDS,
       };
       // Both attempts carry this key, so a mint the backend already committed is replayed, not repeated.
@@ -149,7 +151,7 @@ export function createSdkBackend(options: SdkBackendOptions): IntentBackend {
       for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         const res = await backendRequest({ edge }, { route: ROUTES.mint, body, idempotencyKey, timeoutMs: TIMEOUT_MS });
         if (res.ok) {
-          const read = readMint(res.data, sdkPlan);
+          const read = readMint(res.data, sdkPlan, trigger);
           if (!read.ok) return read;
           keep(read.value.minted.planId, login, read.value.token);
           return { ok: true, value: read.value.minted };
@@ -160,9 +162,11 @@ export function createSdkBackend(options: SdkBackendOptions): IntentBackend {
       return last;
     },
 
-    reanchor(login, planId, plan, reason) {
+    async reanchor(login, planId, plan, reason) {
+      const stated = toSdkPlan(plan);
+      if (!stated.ok) return { ok: false, retryable: false, reason: stated.problems.join(" ") };
       return trust(login, planId, async (ctx, token) => {
-        const result = await reanchor(ctx, token, toSdkPlan(plan), reason);
+        const result = await reanchor(ctx, token, { ...stated.plan }, reason, triggerOf(plan));
         return { trustId: typeof result.trustId === "string" ? result.trustId : null };
       });
     },

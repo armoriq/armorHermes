@@ -175,7 +175,7 @@ Command output goes to you, never to the model.
 
 | Tool | Purpose |
 |---|---|
-| `armoriq_register_intent_plan` | Declare the goal and the tool calls the agent intends to make |
+| `armoriq_register_intent_plan` | Declare the goal and the tool calls the agent intends to make, with their arguments |
 | `armoriq_policy_read` | Read the active policy |
 | `armoriq_trust_reanchor` | Replace the plan with a revised one (checked by policy) |
 | `armoriq_trust_revoke` | Revoke the active intent token |

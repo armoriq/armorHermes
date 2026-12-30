@@ -38,6 +38,8 @@ function scopeOf(held: HeldCall, builtinServer: string): Scope {
 const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 const ACTIONS: ReadonlySet<unknown> = new Set(["allow", "block", "hold"]);
+// A block for one of these says the call is not what the plan states, which is drift and not a policy block.
+const PLAN_MISMATCH: ReadonlySet<unknown> = new Set(["tool_not_in_plan", "argument_mismatch", "argument_missing", "argument_not_in_plan"]);
 
 // One /v1/check per held call. The backend files the approval request itself and spends an approved
 // one for this exact call; a call still held keeps the request it was filed under, so a retry files no second.
@@ -127,6 +129,11 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
       return { kind: "allow", stepIndex: null, paramMismatch: false };
     }
     if (!ACTIONS.has(verdict.enforcementAction)) return hold(held, reason, "The backend answer was not recognised; retry later");
+    if (verdict.enforcementAction === "block" && PLAN_MISMATCH.has(verdict.reason)) {
+      filed.delete(shape);
+      const said = text(verdict.message) ?? reason;
+      return { kind: "deny", code: "intent_drift", ruleId: held.ruleId, reason: `the held call ${held.tool} does not match the registered plan (${said}). Call armoriq_register_intent_plan with this call's exact arguments and a reason, then retry.` };
+    }
     if (verdict.enforcementAction !== "hold") {
       filed.delete(shape);
       return { kind: "deny", code: "policy_forbid", ruleId: held.ruleId, reason: `ArmorIQ policy "${held.policyName}" blocks ${held.tool}: ${text(verdict.message) ?? reason}` };

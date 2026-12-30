@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import logging
 import math
@@ -96,7 +97,12 @@ class Events:
         keep = (*IDS, *FIELDS.get(name, ()))
 
         def callback(**kwargs: Any) -> None:
-            self.emit(name, {key: kwargs[key] for key in keep if key in kwargs})
+            data = {key: kwargs[key] for key in keep if key in kwargs}
+            if name == "pre_llm_call" and isinstance(kwargs.get("user_message"), str):
+                # The plan names the message that prompted it by this hash; the message itself stays here.
+                message = kwargs["user_message"].encode("utf-8", "replace")
+                data["request_sha256"] = hashlib.sha256(message).hexdigest()
+            self.emit(name, data)
 
         callback.__name__ = f"armoriq_{name}"
         return callback

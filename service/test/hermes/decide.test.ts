@@ -331,3 +331,33 @@ describe("time budget", () => {
     expect(v.verdict === "deny" && v.message).toContain("[approval_required]");
   });
 });
+
+describe("the plan check reads the arguments as the host sent them", () => {
+  const stated = (params: Record<string, unknown>): Session => ({
+    ...session("c1", "enforce"),
+    plan: { id: "p1", hash: "h", goal: "g", revision: 1, registeredInMessage: "u1", steps: [{ action: "write_file", tool: "write_file", params }] },
+    token: { status: "active", jwt: "j", expiresAt: 1_800_000_000_000 + 60_000, deniedTools: new Set(), heldTools: new Set() },
+  });
+  const verdict = async (params: Record<string, unknown>, args: Record<string, unknown>) => {
+    const root = stated(params);
+    const { decide, records } = decider({ sessions: () => ({ session: root, root }) });
+    await decide(request("write_file", args));
+    return records[0]?.decision;
+  };
+
+  test("a relative path the model stated matches, though the call carries it resolved", async () => {
+    expect(await verdict({ path: "a.txt", content: "x" }, { path: "a.txt", content: "x" })).toEqual({ kind: "allow", stepIndex: 0, paramMismatch: false });
+  });
+
+  test("a different path is a mismatch", async () => {
+    expect(await verdict({ path: "a.txt", content: "x" }, { path: "b.txt", content: "x" })).toMatchObject({ kind: "allow", paramMismatch: true });
+  });
+
+  test("an MCP tool is held under the same pair the plan names, for a server whose name has a dot", async () => {
+    const seen: HeldCall[] = [];
+    const bundle = bundleOf("      shout: hold\n", "  approvalDefaults: {approvers: 1, roles: [admin]}\n");
+    const d = decider({ mode: "monitor", orgMonitor: { monitor: false, notices: false }, mcpGate: gate({ "my.svc": "approved" }), bundle, resolveHold: async (held) => (seen.push(held), { kind: "hold", ruleId: null, reason: "x" }) });
+    await d.decide(request("mcp__my_svc__shout", { text: "hi" }, { toolset: "mcp-my.svc" }));
+    expect(seen[0]?.mcp).toEqual({ server: "my.svc", tool: "shout" });
+  });
+});

@@ -87,7 +87,7 @@ describe("the service, signed out", () => {
   });
 
   test("records a plan locally", async () => {
-    expect(await ask("register_plan", { args: { goal: "g", steps: [{ action: "Bash" }] }, ids })).toMatchObject({ ok: true, text: expect.stringContaining("recorded locally") });
+    expect(await ask("register_plan", { args: { goal: "g", steps: [{ action: "Bash", arguments: { command: "ls" } }] }, ids })).toMatchObject({ ok: true, text: expect.stringContaining("recorded locally") });
   });
 
   test("takes events", async () => {

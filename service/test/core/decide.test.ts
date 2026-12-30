@@ -65,7 +65,7 @@ function session(over: Partial<Session> = {}): Session {
   };
 }
 
-function run(tool: string, args: Record<string, unknown>, opts: { policy?: CompiledPolicy; session?: Session; root?: Session } = {}) {
+function run(tool: string, args: Record<string, unknown>, opts: { policy?: CompiledPolicy; session?: Session; root?: Session; sentArgs?: Record<string, unknown> } = {}) {
   const root = opts.root ?? opts.session ?? session();
   return decide({
     policy: opts.policy ?? allowAll,
@@ -75,6 +75,7 @@ function run(tool: string, args: Record<string, unknown>, opts: { policy?: Compi
     now: NOW,
     builtin,
     tools: OPENCODE.tools,
+    ...(opts.sentArgs ? { sentArgs: opts.sentArgs } : {}),
   });
 }
 
@@ -227,5 +228,32 @@ describe("decide", () => {
       tools: OPENCODE.tools,
     });
     expect(d).toMatchObject({ kind: "deny", code: "own_tool_shadowed" });
+  });
+});
+
+describe("decide with the arguments as sent and MCP pairs", () => {
+  test("the plan is checked against the arguments as the host sent them; policy still reads the call's", () => {
+    expect(run("bash", { command: "/work/bun test" }, { sentArgs: { command: "bun test" } })).toEqual({ kind: "allow", stepIndex: 2, paramMismatch: false });
+    expect(run("bash", { command: "/work/bun test" })).toEqual({ kind: "allow", stepIndex: 2, paramMismatch: true });
+    const s = session({ plan: makePlan([{ action: "bash" }]) });
+    expect(run("bash", { command: "rm -rf /" }, { policy: strict, session: s, sentArgs: { command: "ls" } })).toMatchObject({ code: "policy_forbid" });
+  });
+
+  // ArmorIQ lists an MCP tool without its server, so the lists name `create_issue`, not `mcp__github__create_issue`.
+  const paired = (token: Token): Session => {
+    const p = makePlan([{ action: "mcp__github__create_issue" }]);
+    return session({ plan: { ...p, steps: p.steps.map((st) => ({ ...st, pair: { mcp: "github", tool: "create_issue" } })) }, token });
+  };
+
+  test("the backend's denied list names the tool without its server", () => {
+    expect(run("mcp__github__create_issue", {}, { session: paired(active({ deniedTools: new Set(["create_issue"]) })) })).toMatchObject({ kind: "deny", code: "backend_denied_tool" });
+  });
+
+  test("the backend's held list names the tool without its server", () => {
+    expect(run("mcp__github__create_issue", {}, { session: paired(active({ heldTools: new Set(["create_issue"]) })) })).toMatchObject({ kind: "hold" });
+  });
+
+  test("a tool of another name is not caught by the bare name", () => {
+    expect(run("mcp__github__create_issue", {}, { session: paired(active({ deniedTools: new Set(["other"]) })) })).toMatchObject({ kind: "allow" });
   });
 });
