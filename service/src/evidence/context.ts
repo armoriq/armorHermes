@@ -8,8 +8,9 @@ export interface Uploads {
   readonly edge: EdgeFor;
   // Null while logged out or after relogin_required; every pump stays idle then.
   login(): Login | null;
-  // Every backend response goes here so one set of 401/403/402 rules applies.
-  report(status: number, body: unknown): void;
+  // Every backend response goes here so one set of 401/403/402 rules applies. `sender` is the login
+  // that made the request: a late answer must not apply to a newer one.
+  report(status: number, body: unknown, sender: Login): void;
 }
 
 export interface EvidenceDeps {

@@ -9,7 +9,7 @@ import { createMcpGate, type McpGate } from "./adapter/mcp-gate.ts";
 import { createPolicySource } from "./adapter/policy-source.ts";
 import { createPolicyBundle } from "./adapter/policy-v2.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "./core/policy.ts";
-import type { Log, SessionID } from "./core/types.ts";
+import type { Log, Login, SessionID } from "./core/types.ts";
 import { createAuth, loginBinding, resolveBackend } from "./daemon/auth.ts";
 import { readConfig } from "./daemon/config.ts";
 import { writeAtomic } from "./daemon/state.ts";
@@ -150,7 +150,20 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
   });
   const sessions = createSessionStore();
-  const uploads = { client: auth.client, edge: edgeFor, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
+  // The login of the auth state, whatever its state: a refused or expired login is still that login,
+  // and only a different key or backend changes it.
+  const stateBinding = () => {
+    const state = auth.state();
+    return "login" in state ? loginBinding(state.login) : null;
+  };
+  const uploads = {
+    client: auth.client,
+    edge: edgeFor,
+    login: () => auth.uploadLogin(),
+    report: (status: number, body: unknown, sender: Login) => {
+      if (stateBinding() === loginBinding(sender)) auth.reportStatus(status, body, "upload");
+    },
+  };
   const auditPump = createAuditPump({ dataDir: paths.stateDir, uploads, log });
   const identity = () => {
     const login = auth.uploadLogin();
@@ -297,12 +310,6 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
   };
 
-  // The login of the auth state, whatever its state: a refused or expired login is still that login,
-  // and only a different key or backend changes it.
-  const stateBinding = () => {
-    const state = auth.state();
-    return "login" in state ? loginBinding(state.login) : null;
-  };
   const sdkBackend = createSdkBackend({ edge: edgeFor, mintPolicy: () => undefined });
   const intentBackend: IntentBackend = {
     ...sdkBackend,

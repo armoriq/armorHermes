@@ -71,6 +71,15 @@ describe("audit pump", () => {
     expect(() => readdirSync(path.join(tmp.dir, "outbox", "audit", "dead"))).toThrow();
   });
 
+  test("a held row goes on the wire as blocked, since the backend has no held status", async () => {
+    const { pump, sent } = setup(() => ({ body: { written: 1, failures: [] } }));
+    pump.enqueue(row(1, { status: "held", error_message: "approval_required: x" }));
+    pump.start();
+    await until(() => sent().length >= 1);
+    await pump.stop();
+    expect(sent()[0]?.[0]).toMatchObject({ status: "blocked", error_message: "approval_required: x" });
+  });
+
   test("an invalid row is dead-lettered, a deferred row is retried, accepted rows are not resent", async () => {
     let calls = 0;
     const { pump, sent, tmp } = setup(({ body }) => {

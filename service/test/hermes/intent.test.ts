@@ -133,7 +133,8 @@ describe("revisions", () => {
     expect(reply.ok).toBe(true);
     await Bun.sleep(5);
     expect(s.seen.reanchors).toEqual(["plan-1:need writes"]);
-    expect(s.audits[0]).toMatchObject({ action: "plan_revision", tool: "armoriq_register_intent_plan", status: "held", agent_id: "hermes", client_id: "armorhermes" });
+    expect(s.audits[0]).toMatchObject({ action: "plan_revision", tool: "armoriq_register_intent_plan", status: "success", agent_id: "hermes", client_id: "armorhermes" });
+    expect(s.audits[0]).not.toHaveProperty("error_message");
   });
 
   test("at most two revisions per user turn", async () => {

@@ -32,6 +32,8 @@ type RigOptions = {
   mintDelayMs?: number;
   // Answers a mint with this key as an expired sign-in.
   expiredKey?: string;
+  // Answers POST /v1/audit; null accepts the rows.
+  audit?: (key: string) => Promise<Reply | null>;
   // Signs in through the credentials file instead of ARMORIQ_API_KEY, so a later login can replace it.
   signIn?: (backend: string) => void;
 };
@@ -87,7 +89,10 @@ async function rig(mode: Mode, options: RigOptions = {}): Promise<Rig> {
           policy_validation: { validated: true, allowed_tools: ["terminal"] },
         });
       }
-      if (route === "POST /v1/audit") return Response.json({ written: (body as { rows: unknown[] }).rows.length, failures: [] });
+      if (route === "POST /v1/audit") {
+        const reply = await options.audit?.(key);
+        return Response.json(reply?.body ?? { written: (body as { rows: unknown[] }).rows.length, failures: [] }, { status: reply?.status ?? 200 });
+      }
       if (route === "POST /v1/trust/revoke") return Response.json({ success: true });
       if (route === "POST /v1/check") {
         const reply = options.check?.(body as Record<string, unknown>, key) ?? { body: { allowed: true, enforcementAction: "allow", reason: "allowed" } };
@@ -347,6 +352,18 @@ describe("a login change against a stub backend", () => {
       expect(r.seen.filter((s) => s.path === "/v1/tokens").map((s) => s.headers.get("x-api-key"))).toEqual(["ak_A", "ak_B"]);
       expect(revoked(r)).toBeUndefined();
     }), 20_000);
+
+  test("an upload answered relogin_required after the login changed does not expire the new login", () => {
+    const gate = Promise.withResolvers<Reply>();
+    return asKeyA({ audit: async (key) => (key === "ak_A" ? gate.promise : null) }, async (r, useB) => {
+      await decide(r, "terminal", { command: "ls" }, "u1");
+      await until(() => r.seen.some((s) => s.path === "/v1/audit"), 15_000);
+      await useB();
+      gate.resolve({ status: 403, body: { error: "relogin_required" } });
+      await Bun.sleep(300);
+      expect(await status(r)).toContain("Signed in: dev@acme.test");
+    });
+  }, 30_000);
 });
 
 describe("the proxy and CSRG of the installer's config", () => {

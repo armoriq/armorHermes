@@ -190,7 +190,7 @@ export function createTracePump(deps: EvidenceDeps, options: TracePumpOptions = 
         options: { serviceName: PRODUCT },
         spanSink: guardedSink(generation),
         leaseStore,
-        onReloginRequired: (event) => uploads.report(event.status, { error: "relogin_required" }),
+        onReloginRequired: (event) => uploads.report(event.status, { error: "relogin_required" }, login),
         ...options.runtimeOptions,
       });
     shipper = { key, rt: make(), turnRuntime: make };

@@ -104,6 +104,26 @@ test("a plan registered again between filing and retry does not lose the request
   expect(bodies()[1]).toMatchObject({ token: "h.p.s", delegation_id: "req-1" });
 });
 
+const block = (reason: string): EdgeReply => ({ body: { allowed: false, enforcementAction: "block", reason } });
+test.each<[string, EdgeReply, boolean]>([
+  ["a 401", { status: 401, body: {} }, true],
+  ["a 403", { status: 403, body: {} }, true],
+  ["token_revoked", block("token_revoked"), true],
+  ["token_expired", block("token_expired"), true],
+  ["a rejected key", { status: 401, body: { code: "key_rejected" } }, false],
+])("%s for the token of a replaced plan is checked again at most once", async (_label, reply, again) => {
+  let gone = false;
+  let plan = PLAN;
+  const desk = filing();
+  const { resolve, bodies } = setup((body, call) => (gone ? reply : desk.answer(body, call)), () => plan);
+  await resolve(held());
+  gone = true;
+  plan = { ...PLAN, jwt: "n.e.w" };
+  await resolve(held());
+  expect(bodies().slice(1).map((b) => b.token)).toEqual(again ? ["h.p.s", "n.e.w"] : ["h.p.s"]);
+  if (again) expect(bodies()[2]).not.toHaveProperty("delegation_id");
+});
+
 test("once the token it was filed under has expired, the retry sends the current token with the request id", async () => {
   const desk = filing();
   let clock = 1_000;
