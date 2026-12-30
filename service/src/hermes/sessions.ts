@@ -8,6 +8,9 @@ export interface SessionStore {
   setPlan(id: SessionID, plan: Plan, token: Token | null): void;
   setToken(id: SessionID, token: Token): void;
   clearPlan(id: SessionID): void;
+  // Drops every plan and token, the ones signed under a login that is gone and the ones recorded
+  // locally while signed out, which no sign-in may inherit.
+  clearSigned(): void;
   revisionsIn(id: SessionID, turn: string): number;
   noteRevision(id: SessionID, turn: string): void;
   advance(id: SessionID, stepIndex: number): void;
@@ -34,6 +37,9 @@ export function createSessionStore(): SessionStore {
     setPlan: (id, plan, token) => put({ ...get(id), plan, token, stepCursor: 0 }),
     setToken: (id, token) => put({ ...get(id), token }),
     clearPlan: (id) => put({ ...get(id), plan: null, token: null, stepCursor: 0 }),
+    clearSigned() {
+      for (const [id, session] of sessions) if (session.plan !== null || session.token !== null) sessions.set(id, { ...session, plan: null, token: null, stepCursor: 0 });
+    },
     revisionsIn: (id, turn) => (get(id).currentMessageId === turn ? get(id).revisionsThisMessage : 0),
     link(sessionId, conversationId) {
       if (!sessionId || sessionId === conversationId) return;

@@ -1,22 +1,25 @@
+import { ROUTES } from "@armoriq/sdk/plugin";
+import { backendRequest } from "../adapter/backend-http.ts";
+import type { EdgeFor } from "../adapter/edge.ts";
 import type { Login } from "./auth.ts";
 import type { Log } from "../core/types.ts";
 
-// A probe that fails with a timeout over 2 s, a network error or a 5xx marks the
-// backend unreachable for 30 s; any other answer marks it reachable for as long.
-export const PROBE_TIMEOUT_MS = 2_000;
+// A probe that gets no answer in 2.5 s (the proxy gives its upstream 2 s), fails on the network or gets a
+// 5xx marks the backend unreachable for 30 s; a 401 that does not reject the key counts the same. Any
+// other answer marks it reachable for as long.
+export const PROBE_TIMEOUT_MS = 2_500;
 export const CACHE_MS = 30_000;
-const PROBE_PATH = "/iap/validate-key";
 
 export type Reach = { readonly kind: "reachable" } | { readonly kind: "unreachable"; readonly reason: string } | { readonly kind: "signed_out" };
 
-export type ProbeResponse = { readonly status: number; readonly body: unknown } | { readonly status: null; readonly reason: string };
+export type ProbeResponse = { readonly status: number; readonly body: unknown; readonly keyRejected?: boolean } | { readonly status: null; readonly reason: string };
 
 export interface ReachabilityOptions {
   readonly log: Log;
-  readonly headers: Readonly<Record<string, string>>;
-  // Every probe answer goes here, so the auth state applies 401 and relogin_required.
+  readonly edge: EdgeFor;
+  // The answers that say something about the login go here, so the auth state applies a rejected key
+  // and relogin_required.
   onResponse(probed: Login, status: number, body: unknown): void;
-  readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly now?: () => number;
   readonly timeoutMs?: number;
   readonly cacheMs?: number;
@@ -31,36 +34,27 @@ export function createReachability(opts: ReachabilityOptions): Reachability {
   const now = opts.now ?? Date.now;
   const timeoutMs = opts.timeoutMs ?? PROBE_TIMEOUT_MS;
   const cacheMs = opts.cacheMs ?? CACHE_MS;
-  const doFetch = opts.fetch ?? ((input, init) => fetch(input, init));
   let cached: { key: string; reach: Reach; until: number } | null = null;
   let inflight: { key: string; done: Promise<Reach> } | null = null;
 
   async function probe(login: Login): Promise<ProbeResponse> {
-    try {
-      const res = await doFetch(`${login.backend}${PROBE_PATH}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.apiKey}`, "X-API-Key": login.apiKey, ...opts.headers },
-        body: "{}",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      const body: unknown = await res.json().catch(() => null);
-      return { status: res.status, body };
-    } catch (error) {
-      const timedOut = error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError");
-      return { status: null, reason: timedOut ? `no answer in ${timeoutMs} ms` : String(error) };
-    }
+    const res = await backendRequest({ edge: opts.edge(login) }, { route: ROUTES.accountKey, body: {}, budget: "hook", timeoutMs });
+    if (res.ok) return { status: res.status, body: res.data };
+    if (res.keyRejected) return { status: 401, body: res.body, keyRejected: true };
+    return res.status === null ? { status: null, reason: res.reason } : { status: res.status, body: res.body, keyRejected: false };
   }
 
   function toReach(res: ProbeResponse): Reach {
     if (res.status === null) return { kind: "unreachable", reason: res.reason };
     if (res.status >= 500) return { kind: "unreachable", reason: `HTTP ${res.status}` };
-    if (res.status === 401) return { kind: "signed_out" };
+    // Only the backend's own key check signs the developer out; any other 401 (a gateway, a proxy) is a failed probe.
+    if (res.status === 401) return res.keyRejected ? { kind: "signed_out" } : { kind: "unreachable", reason: "HTTP 401" };
     return { kind: "reachable" };
   }
 
   async function refresh(login: Login, key: string): Promise<Reach> {
     const res = await probe(login);
-    if (res.status !== null) opts.onResponse(login, res.status, res.body);
+    if (res.status !== null && (res.status !== 401 || res.keyRejected)) opts.onResponse(login, res.status, res.body);
     const reach = toReach(res);
     const previous = cached?.key === key ? cached.reach.kind : null;
     cached = { key, reach, until: now() + cacheMs };

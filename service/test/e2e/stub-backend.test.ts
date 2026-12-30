@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { saveLoginProfile } from "@armoriq/sdk";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
@@ -7,12 +8,19 @@ import path from "node:path";
 import { startService, type RunningService } from "../../src/service.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 import { bundleOf } from "../adapter/support/v2.ts";
+import { sandboxHome } from "../daemon/sandbox.ts";
 
 // The real service, signed in through ARMORIQ_API_KEY, against a stub ArmorIQ backend, driven over its
 // socket the way the plugin drives it. Each rig picks the workspace's Tools mode.
 
 type Mode = { enforcementMode: "shadow" | "enforce"; monitorNotices?: boolean };
 type Seen = { method: string; path: string; body: unknown; headers: Headers };
+type RigOptions = {
+  // Holds each mint this long before it answers.
+  mintDelayMs?: number;
+  // Signs in through the credentials file instead of ARMORIQ_API_KEY, so a later login can replace it.
+  signIn?: (backend: string) => void;
+};
 type Rig = { service: RunningService; home: string; seen: Seen[]; stop(): Promise<void> };
 
 const NO_RM = {
@@ -28,7 +36,7 @@ afterEach(async () => {
   for (const r of rigs.splice(0)) await r.stop();
 });
 
-async function rig(mode: Mode): Promise<Rig> {
+async function rig(mode: Mode, options: RigOptions = {}): Promise<Rig> {
   const seen: Seen[] = [];
   const server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
@@ -37,30 +45,34 @@ async function rig(mode: Mode): Promise<Rig> {
       const text = await req.text();
       const body = text ? JSON.parse(text) : undefined;
       seen.push({ method: req.method, path: url.pathname, body, headers: req.headers });
+      const key = req.headers.get("x-api-key") ?? "";
       const route = `${req.method} ${url.pathname}`;
       if (route === "GET /v1/policy/profiles/active") {
         return Response.json({ version: 1, policy: NO_RM, updatedBy: "dashboard", publishedAt: "2026-12-01T00:00:00.000Z", ...mode });
       }
       if (route === "GET /v1/policy/bundle") return Response.json(bundleOf([]));
       if (route === "GET /v1/mcp/servers") return Response.json({ success: true, data: [] });
-      if (route === "POST /iap/sdk/token") {
-        const now = Math.floor(Date.now() / 1000);
+      if (route === "POST /v1/account/key") return Response.json({ valid: true });
+      if (route === "POST /v1/tokens") {
+        if (options.mintDelayMs) await Bun.sleep(options.mintDelayMs);
         return Response.json({
           success: true,
-          plan_id: "plan-1",
+          jwt_token: `jwt-for-${key}`,
+          plan_id: `plan-for-${key}`,
           plan_hash: "hash-1",
-          intent_reference: "intent-1",
-          token: { signature: "sig", issued_at: now, expires_at: now + 3600 },
+          expires_at: new Date(Date.now() + 3600_000).toISOString(),
           policy_validation: { validated: true, allowed_tools: ["terminal"] },
         });
       }
+      if (route === "POST /v1/trust/revoke") return Response.json({ success: true });
       return Response.json({ message: `Cannot ${route}` }, { status: 404 });
     },
   });
   const url = `http://127.0.0.1:${server.port}`;
   const home = mkdtempSync(path.join(tmpdir(), "ah-e2e-"));
   mkdirSync(path.join(home, ".armoriq", "armorhermes"), { recursive: true, mode: 0o700 });
-  const env = { HOME: home, ARMORIQ_BACKEND_URL: url, ARMORIQ_PROXY_URL: url, ARMORIQ_CSRG_URL: url, ARMORIQ_API_KEY: "ak_test_e2e" };
+  const env = { HOME: home, ARMORIQ_BACKEND_URL: url, ARMORIQ_PROXY_URL: url, ARMORIQ_CSRG_URL: url, ...(options.signIn ? {} : { ARMORIQ_API_KEY: "ak_test_e2e" }) };
+  options.signIn?.(url);
   const service = await startService({ env, log: memoryLog() });
   const r: Rig = {
     service,
@@ -185,7 +197,7 @@ describe("enforce mode against a stub backend", () => {
     await until(() => readPosture(r).mode === "enforce");
     const registered = await plan(r);
     expect(registered.ok).toBe(true);
-    expect(r.seen.some((s) => s.method === "POST" && s.path === "/iap/sdk/token")).toBe(true);
+    expect(r.seen.some((s) => s.method === "POST" && s.path === "/v1/tokens")).toBe(true);
     expect((await decide(r, "terminal", { command: "ls" }, "c6")).verdict).toBe("allow");
     const drift = await decide(r, "write_file", { path: path.join(r.home, "out.txt"), content: "x" }, "c7");
     expect(drift.verdict).toBe("deny");
@@ -212,4 +224,57 @@ describe("enforce mode against a stub backend", () => {
     console.log(`signed-in Block-mode decision: p95 ${p95.toFixed(2)} ms`);
     expect(p95).toBeLessThan(5);
   }, 60_000);
+});
+
+describe("a login change against a stub backend", () => {
+  test("key A mints, key B takes over: the plan is gone, A's token is revoked with A's key, and no request pairs it with B's key", async () => {
+    const sandbox = sandboxHome();
+    const save = (backend: string, apiKey: string) => saveLoginProfile({ backend, product: "armorhermes", apiKey, email: "dev@acme.test", userId: "user-1", orgId: "org-1" });
+    let url = "";
+    try {
+      const r = await rig({ enforcementMode: "enforce" }, { signIn: (backend) => ((url = backend), save(backend, "ak_A")) });
+      await until(() => readPosture(r).mode === "enforce");
+      expect((await plan(r)).ok).toBe(true);
+      expect((await decide(r, "terminal", { command: "ls" }, "a1")).verdict).toBe("allow");
+
+      save(url, "ak_B");
+      await until(() => r.seen.some((s) => s.headers.get("x-api-key") === "ak_B"));
+      await until(() => r.seen.some((s) => s.path === "/v1/trust/revoke"));
+
+      const refused = await decide(r, "terminal", { command: "ls" }, "b1");
+      expect(refused.verdict).toBe("deny");
+      expect(String(refused.message)).toContain("intent_plan_missing");
+
+      const revoke = r.seen.find((s) => s.path === "/v1/trust/revoke")!;
+      expect(revoke.headers.get("x-api-key")).toBe("ak_A");
+      expect(revoke.body).toMatchObject({ token: "jwt-for-ak_A", planId: "plan-for-ak_A" });
+      const crossed = r.seen.filter((s) => s.headers.get("x-api-key") === "ak_B" && JSON.stringify(s.body ?? null).includes("jwt-for-ak_A"));
+      expect(crossed).toEqual([]);
+    } finally {
+      sandbox.cleanup();
+    }
+  }, 20_000);
+
+  test("a mint that finishes after the login changed installs no plan, and its token is revoked with the key that minted it", async () => {
+    const sandbox = sandboxHome();
+    const save = (backend: string, apiKey: string) => saveLoginProfile({ backend, product: "armorhermes", apiKey, email: "dev@acme.test", userId: "user-1", orgId: "org-1" });
+    let url = "";
+    try {
+      const r = await rig({ enforcementMode: "enforce" }, { mintDelayMs: 600, signIn: (backend) => ((url = backend), save(backend, "ak_A")) });
+      await until(() => readPosture(r).mode === "enforce");
+      const registering = plan(r);
+      await until(() => r.seen.some((s) => s.path === "/v1/tokens"));
+      save(url, "ak_B");
+      await until(() => r.seen.some((s) => s.headers.get("x-api-key") === "ak_B"));
+      const reply = await registering;
+      expect(reply.ok).toBe(false);
+      expect(String(reply.text)).toContain("login changed");
+      await until(() => r.seen.some((s) => s.path === "/v1/trust/revoke"));
+      expect(r.seen.find((s) => s.path === "/v1/trust/revoke")!.headers.get("x-api-key")).toBe("ak_A");
+      const refused = await decide(r, "terminal", { command: "ls" }, "b2");
+      expect(String(refused.message)).toContain("intent_plan_missing");
+    } finally {
+      sandbox.cleanup();
+    }
+  }, 20_000);
 });

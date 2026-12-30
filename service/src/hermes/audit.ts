@@ -4,6 +4,8 @@ import type { DecisionRecord, HermesDecision } from "./decide.ts";
 import type { SessionStore } from "./sessions.ts";
 import { capabilityOf, HERMES } from "./tools.ts";
 
+const DELEGATE_TOOL = "armoriq_trust_delegate";
+
 const REMEMBERED_CALLS = 2048;
 
 export interface AuditDeps {
@@ -86,7 +88,8 @@ export function createHermesAudit(deps: AuditDeps): HermesAudit {
         args: isRecord(data.args) ? data.args : {},
         status: ok ? "success" : "failed",
         decision: known?.decision ?? null,
-        output: ok ? str(data.result) : null,
+        // A delegation's reply is the sub-agent's token.
+        output: ok && tool !== DELEGATE_TOOL ? str(data.result) : null,
         error: ok ? null : str(data.error_message) || str(data.error_type) || status || "failed",
         durationMs: duration,
         capability: capabilityOf(tool, ""),

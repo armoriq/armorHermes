@@ -200,16 +200,25 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
       const plan = sessions.pair(ids.conversation).root.plan;
       const login = deps.login();
       if (!plan || !plan.id || !login) return fail(`Delegate rejected: register a plan with ${PLAN_TOOL} while signed in to ArmorIQ first.`);
-      const key = str(args.delegatePublicKey).trim();
+      if (args.delegatePublicKey !== undefined) return fail('Delegate rejected: "delegatePublicKey" is not supported. Name the sub-agent with "delegateAgentId" and, to use another key, "delegateApiKeyId".');
       const subtreePath = str(args.subtreePath).trim();
-      if (!key || !subtreePath) return fail('Delegate rejected: pass "delegatePublicKey" and "subtreePath".');
+      if (!subtreePath) return fail('Delegate rejected: pass "subtreePath".');
       const seconds = args.validitySeconds;
       if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds <= 0 || seconds > MAX_DELEGATION_SECONDS)) {
         return fail(`Delegate rejected: "validitySeconds" must be a whole number from 1 to ${MAX_DELEGATION_SECONDS}.`);
       }
-      const r = await backend.delegate(login, plan.id, { delegatePublicKey: key, subtreePath, ...(seconds === undefined ? {} : { validitySeconds: seconds }) });
+      const delegateAgentId = str(args.delegateAgentId).trim();
+      const delegateApiKeyId = str(args.delegateApiKeyId).trim();
+      const r = await backend.delegate(login, plan.id, {
+        subtreePath,
+        ...(seconds === undefined ? {} : { validitySeconds: seconds }),
+        ...(delegateAgentId ? { delegateAgentId } : {}),
+        ...(delegateApiKeyId ? { delegateApiKeyId } : {}),
+      });
       if (!r.ok) return fail(`Delegate failed: ${r.reason}`);
-      return { ok: true, text: `Delegated ${subtreePath} of plan ${plan.id}: subtree root ${r.value.subtreeRoot}, inclusion proof of ${r.value.inclusionProofLength} hashes${r.value.trustId ? `, trust id ${r.value.trustId}` : ""}.` };
+      // The reply carries the child token for the sub-agent to present, so it must not be audited or logged.
+      const issued = `Delegated ${subtreePath} of plan ${plan.id}${r.value.trustId ? `, trust id ${r.value.trustId}` : ""}.`;
+      return { ok: true, text: r.value.delegatedToken ? `${issued} Child token: ${r.value.delegatedToken}` : `${issued} The backend sent no child token.` };
     },
     policy_read: async (body) => {
       const args = isRecord(body.args) ? body.args : {};
