@@ -209,11 +209,11 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
   const builtinFor = (toolset: string): BuiltinContext =>
     toolset === OWN_TOOLSET ? { armoriqDir, ownTools: OWN_TOOLS, shadowedTools: NONE } : { armoriqDir, ownTools: NONE, shadowedTools: OWN_TOOLS };
 
-  const judgeLocal = (call: ToolCall, toolset: string, capability: Capability, mode: Mode, now: number, server: string | null, sentArgs?: ToolCall["args"]): Judged => {
+  const judgeLocal = (call: ToolCall, toolset: string, capability: Capability, mode: Mode, now: number, server: string | null, sent?: DecideRequest): Judged => {
     const active = options.policy.current();
     const policy = segmentedPolicy(active.policy, { isShell: (c) => capabilityOf(c.tool, "") === "shell" && c.tool !== "execute_code", home });
     const { session, root } = options.sessions(call.sessionId);
-    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin: builtinFor(toolset), tools: HERMES_VOCABULARY, ...(sentArgs ? { sentArgs } : {}) });
+    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin: builtinFor(toolset), tools: HERMES_VOCABULARY, ...(sent ? { sentArgs: sent.args, sentTool: sent.tool } : {}) });
     const fromPolicy = (d: HermesDecision): Judged => {
       const ruleId = d.kind === "deny" || d.kind === "hold" ? d.ruleId : null;
       const isBuiltin = d.kind === "deny" && d.code !== "policy_forbid";
@@ -251,7 +251,7 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     let worst: Judged | null = null;
     for (const call of mapped.calls) {
       // The plan holds the arguments as the model sent them, not the resolved ones the call may carry; derived calls have none.
-      const local = judgeLocal(call, req.toolset, capability, mode, now, server, call.tool === mapped.calls[0]!.tool ? req.args : undefined);
+      const local = judgeLocal(call, req.toolset, capability, mode, now, server, call.tool === mapped.calls[0]!.tool ? req : undefined);
       const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability: capabilityFor(call), toolset: call === mapped.calls[0] ? req.toolset : "", home, workspace: req.workspace, cwd: req.cwd, userEmail: options.userEmail(), at: now }));
       const judged = combine(local, v2, log);
       if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;

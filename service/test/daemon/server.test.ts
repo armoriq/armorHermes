@@ -164,5 +164,6 @@ describe("the banner's org MAC", () => {
     expect(requestMac(key, "req-1", "banner", { ids: { session_id: "s1" }, org: { locked: false, telemetry: true } })).toBe(
       "a7df72d338088396a2df940133667c01ecea3a294c9fe0f30c1f5b3048c9d057",
     );
+    expect(requestMac(key, "r", "event", { event: "e", data: { session_id: "s1", request_sha256: "ab" } })).toBe(createHmac("sha256", key).update('["request","r","event","","","","e","s1","","ab"]').digest("hex"));
   });
 });

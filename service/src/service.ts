@@ -415,10 +415,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
         return { text: `ArmorIQ could not run that command (${error instanceof Error ? error.message : String(error)}). Nothing was changed.` };
       }
     },
-    event: async (body) => {
+    event: async (body, meta) => {
       // The user turn the plan answers; nothing leaves the machine here, so it does not depend on consent.
       const data = isRecord(body.data) ? body.data : {};
-      if (body.event === "pre_llm_call" && typeof data.session_id === "string" && typeof data.turn_id === "string") {
+      if (meta.signed && body.event === "pre_llm_call" && typeof data.session_id === "string" && typeof data.turn_id === "string") {
         sessions.noteTurn(data.session_id, data.turn_id, typeof data.request_sha256 === "string" ? data.request_sha256 : null);
       }
       observer.onEvent(body);

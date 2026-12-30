@@ -253,8 +253,10 @@ describe("a registered plan reaches the decider", () => {
     });
     const call = (tool: string, args: Record<string, unknown>) => decide({ tool, toolset: "", args, ids: ids(), cwd: "/ahtest/dev/ws", workspace: "/ahtest/dev/ws" });
     expect((await call("terminal", { command: "ls" })).verdict).toBe("deny");
-    await s.handlers.register_plan({ args: plan(["Bash"]), ids: ids() });
+    await s.handlers.register_plan({ args: { goal: "g", steps: [...plan(["Bash"]).steps, { action: "mcp__srv__Create_Issue", arguments: {} }] }, ids: ids() });
     expect(await call("terminal", { command: "ls" })).toEqual({ verdict: "allow" });
+    expect(await call("mcp__srv__Create_Issue", {})).toEqual({ verdict: "allow" });
+    expect(await call("mcp__srv__create_issue", {})).toMatchObject({ message: expect.stringContaining("[intent_drift]") });
     const drift = await call("write_file", { path: "a.ts", content: "x" });
     expect(drift.verdict === "deny" && drift.message).toContain("[intent_drift]");
   });
@@ -428,6 +430,7 @@ describe("nothing secret is signed", () => {
     ["a nested secret key name", [{ db: { password: "hunter2hunter2" } }], open],
     ["a list under a secret key name", { password: ["hunter2hunter2"] }, open],
     ["a literal too long to scan", "-eyJ".repeat(2001), open],
+    ...[{ password: "abc" }, { api_key: 12345678 }, { credentials: { user: "x" } }].map((v): [string, unknown, unknown] => ["a value under a sensitive name", v, open]),
     ["a free hint", { free: `x ${ghp}` }, open],
     ["a deferred source", { deferred: `step 1 ${ghp}` }, { deferred: "step 1 <redacted>" }],
     ["a huge deferred source", { deferred: "s".repeat(9000) }, { deferred: "s".repeat(256) }],
@@ -435,6 +438,24 @@ describe("nothing secret is signed", () => {
     const s = setup();
     await s.handlers.register_plan({ args: { goal: "g", steps: [{ action: "Write", arguments: { path: "a.ts", content } }] }, ids: ids() });
     expect(s.seen.drafts[0]?.steps[0]?.params?.content).toEqual(expected);
+  });
+
+  const write = (args: Record<string, unknown>) => ({ action: "Write", arguments: args });
+  test.each<[string, unknown[]]>([
+    ['nothing was registered. Step 1 (write_file): "path" must be a plain file path that holds no secret.', [write({ path: `/tmp/${ghp}` })]],
+    ['"path" must be a plain', [write({ path: "a".repeat(4097) })]],
+    ['"path" must be a plain', [write({ path: ["a.ts"] })]],
+    ["at most 200 steps", Array(201).fill(write({ path: "a.ts" }))],
+    ["at most 256 characters", [write({ ["n".repeat(257)]: 1 })]],
+  ])("refused before the mint (%#): %s", async (why, steps) => {
+    const s = setup();
+    expect(await s.handlers.register_plan({ args: { goal: "g", steps }, ids: ids() })).toEqual({ ok: false, text: expect.stringContaining(why) });
+    expect(s.seen.mints).toHaveLength(0);
+  });
+  test("the plan has one scan budget of 64,000 characters", async () => {
+    const s = setup();
+    await s.handlers.register_plan({ args: { goal: "g", steps: Array(9).fill(write({ path: "a.ts", content: "g".repeat(7998) })) }, ids: ids() });
+    expect(JSON.stringify(s.seen.drafts[0]?.steps.map((st) => st.params?.content)).split('{"free":null}')).toHaveLength(2);
   });
 
   test.each([[`use ${ghp}`, "use <redacted>"], ["g".repeat(9000), "g".repeat(8000)]])("the goal and the revision reason are redacted (%#)", async (text, clean) => {

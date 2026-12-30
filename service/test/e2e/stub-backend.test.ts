@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startService, type RunningService } from "../../src/service.ts";
+import { requestMac } from "../../src/daemon/server.ts";
 import { memoryLog } from "../adapter/support/log.ts";
 import { APPROVAL, bundleOf, doc, entry, AGENT } from "../adapter/support/v2.ts";
 import { sandboxHome } from "../daemon/sandbox.ts";
@@ -126,7 +127,7 @@ async function rig(mode: Mode, options: RigOptions = {}): Promise<Rig> {
 }
 
 // Signs a command the way armorhermes/client.py does; other kinds go unsigned.
-function ask(r: Rig, kind: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+function ask(r: Rig, kind: string, body: Record<string, unknown>, signed = true): Promise<Record<string, unknown>> {
   const id = randomBytes(8).toString("hex");
   let frame = body;
   if (kind === "command") {
@@ -135,6 +136,7 @@ function ask(r: Rig, kind: string, body: Record<string, unknown>): Promise<Recor
     const fields = ["request", id, kind, String(body.text ?? ""), ids.session_id ?? "", ids.conversation_id ?? ""];
     frame = { ...body, auth: createHmac("sha256", key).update(JSON.stringify(fields)).digest("hex") };
   }
+  if (kind === "event" && signed) frame = { ...body, auth: requestMac(Buffer.from(readFileSync(r.service.paths.key, "utf8").trim(), "hex"), id, kind, body) };
   return new Promise((resolve, reject) => {
     const sock = connect(r.service.paths.socket);
     let data = "";
@@ -249,6 +251,7 @@ describe("enforce mode against a stub backend", () => {
     await until(() => readPosture(r).mode === "enforce");
     const hash = createHash("sha256").update("list the files please").digest("hex");
     await ask(r, "event", { event: "pre_llm_call", at: Date.now() / 1000, data: { session_id: ids.session_id, conversation_id: ids.conversation_id, turn_id: "turn-A", request_sha256: hash } });
+    await ask(r, "event", { event: "pre_llm_call", data: { session_id: ids.session_id, turn_id: "forged", request_sha256: "0".repeat(64) } }, false);
     expect((await plan(r, { ...ids, turn_id: "" })).ok).toBe(true);
     const mint = r.seen.find((s) => s.method === "POST" && s.path === "/v1/tokens")?.body as Record<string, unknown>;
     expect(mint).toMatchObject({

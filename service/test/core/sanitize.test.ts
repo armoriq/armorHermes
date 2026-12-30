@@ -18,6 +18,7 @@ describe("redactText", () => {
     expect(redactText(`t ghp_${"a".repeat(36)}`)).toBe("t <redacted>");
     expect(redactText(`-----BEGIN RSA ${KEY}-----\nabc\n-----END RSA ${KEY}-----`)).toBe("<redacted>");
     expect(redactText("jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4")).toBe("jwt <redacted>");
+    for (const p of [`AIza${"a".repeat(15)}`, "hf_", "glpat-", "npm_", "xai-", "github_pat_", "xoxb-"]) expect(redactText(p + "a1".repeat(10))).toBe("<redacted>");
   });
 
   test("stays fast on text dense with secret keywords", () => {

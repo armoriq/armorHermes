@@ -12,6 +12,9 @@ const PLAN_TOOL = "armoriq_register_intent_plan";
 const MAX_DELEGATION_SECONDS = 86_400;
 // redactText is quadratic on hostile input and a plan can be 1 MiB, so nothing longer than this is scanned.
 const MAX_SCANNED_CHARS = 8000;
+// Bounds for the whole plan. SENSITIVE_KEY is the name rule of armorhermes/observe.py.
+const [MAX_STEPS, MAX_NAME_CHARS, MAX_PATH_CHARS, SCAN_BUDGET_CHARS] = [200, 256, 4096, 64_000];
+const SENSITIVE_KEY = /^(?:.*[_-])?(?:password|passwd|secret|token|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)$/i;
 // Tools that cannot run without arguments: an empty `{}` for one of them is the model leaving them out.
 const NEEDS_ARGUMENTS = new Set(["terminal", "write_file", "patch", "read_file", "search_files", "web_search", "web_extract", "execute_code", "delegate_task"]);
 
@@ -73,6 +76,7 @@ const redactHead = (text: string): string => redactText(text.slice(0, MAX_SCANNE
 
 // Raw strings are scanned, since JSON escaping hides secrets; the keyed JSON form catches one by its key name.
 function holdsSecret(value: unknown, key = ""): boolean {
+  if (SENSITIVE_KEY.test(key) && value !== null && value !== "" && (typeof value !== "object" || Object.keys(value).length > 0)) return true;
   if (typeof value === "string") {
     const keyed = JSON.stringify({ [key]: value });
     return redactText(value) !== value || redactText(keyed) !== keyed;
@@ -83,7 +87,7 @@ function holdsSecret(value: unknown, key = ""): boolean {
 
 // A literal that holds a secret is stated as open, so the secret is never signed or sent. The SDK checks
 // neither a free hint nor a deferred source, so those are cleaned here too.
-function hideSecrets(params: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function hideSecrets(params: Readonly<Record<string, unknown>>, budget: { left: number }): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(params).map(([name, value]) => {
       const binding = bindingOf(value);
@@ -94,20 +98,28 @@ function hideSecrets(params: Readonly<Record<string, unknown>>): Record<string, 
         return [name, { deferred: redactText(source.length > MAX_SCANNED_CHARS ? source.slice(0, 256) : source) }];
       }
       if (FILE_PATH_ARGUMENTS.has(name)) return [name, value];
-      const open = (JSON.stringify(binding.lit)?.length ?? 0) > MAX_SCANNED_CHARS || holdsSecret(binding.lit, name);
-      return [name, open ? { free: null } : value];
+      const size = JSON.stringify(binding.lit)?.length ?? 0;
+      if (size > Math.min(MAX_SCANNED_CHARS, budget.left)) return [name, { free: null }];
+      budget.left -= size;
+      return [name, holdsSecret(binding.lit, name) ? { free: null } : value];
     }),
   );
 }
 
+// ArmorIQ needs a file path exact, so it cannot be opened: one that cannot be signed as stated refuses the plan.
+function isPlainPath(value: unknown): boolean {
+  const binding = bindingOf(value);
+  return !("lit" in binding) || (typeof binding.lit === "string" && binding.lit.length <= MAX_PATH_CHARS && redactText(binding.lit) === binding.lit);
+}
+
 // The step as it is signed: the MCP server and tool it names, and the arguments the model really stated.
-function prepareStep(step: PlanStep, servers: readonly string[]): PlanStep {
+function prepareStep(step: PlanStep, servers: readonly string[], budget: { left: number }): PlanStep {
   const { params, ...rest } = step;
   // The model's own spelling keeps the tool name's case, which parsePlan folded.
   const named = HERMES_VOCABULARY.canonical(step.action) === step.tool ? step.action.trim() : step.tool;
   const pair = mcpPair(named, servers);
   const stated = params !== undefined && Object.keys(params).length === 0 && NEEDS_ARGUMENTS.has(step.tool) ? undefined : params;
-  return { ...rest, ...(pair ? { pair } : {}), ...(stated === undefined ? {} : { params: hideSecrets(stated) }) };
+  return { ...rest, ...(pair ? { pair } : {}), ...(stated === undefined ? {} : { params: hideSecrets(stated, budget) }) };
 }
 
 function describeRegistered(plan: Plan, token: Token, revised: boolean): string {
@@ -204,10 +216,17 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
     const cleaned = isRecord(stepped) && typeof stepped.goal === "string" ? { ...stepped, goal: redactHead(stepped.goal) } : stepped;
     const result = parsePlan(cleaned, previous ? previous.revision + 1 : 1, turn, HERMES_VOCABULARY);
     if (!result.ok) return fail(`Plan rejected: ${result.error}`);
+    const oversized = result.plan.steps.length > MAX_STEPS || result.plan.steps.some((s) => Object.keys(s.params ?? {}).some((name) => name.length > MAX_NAME_CHARS));
+    if (oversized) return fail(`Plan rejected, nothing was registered. Use at most ${MAX_STEPS} steps and argument names of at most ${MAX_NAME_CHARS} characters.`);
+    for (const [i, { tool, params = {} }] of result.plan.steps.entries()) {
+      const name = Object.keys(params).find((n) => FILE_PATH_ARGUMENTS.has(n) && !isPlainPath(params[n]));
+      if (name) return fail(`Plan rejected, nothing was registered. Step ${i + 1} (${tool}): "${name}" must be a plain file path that holds no secret.`);
+    }
     const forbidden = forbiddenStep(result.plan, conversation);
     if (forbidden) return fail(forbidden);
     const trigger = sessions.turnOf(ids.session)?.trigger;
-    const draft: Draft = { ...result.plan, steps: result.plan.steps.map((step) => prepareStep(step, [...(deps.servers?.() ?? [])])), ...(trigger ? { trigger } : {}) };
+    const budget = { left: SCAN_BUDGET_CHARS };
+    const draft: Draft = { ...result.plan, steps: result.plan.steps.map((step) => prepareStep(step, [...(deps.servers?.() ?? [])], budget)), ...(trigger ? { trigger } : {}) };
     const stated = toSdkPlan(draft);
     if (!stated.ok) return fail(`Plan rejected, nothing was registered. ${stated.problems.join(" ")}`);
     const login = deps.login();

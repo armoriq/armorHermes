@@ -109,7 +109,7 @@ export type PlanCheck = { inPlan: boolean; stepIndex: number | null; paramMismat
 
 // Tool membership decides; arguments are advisory (paramMismatch). The step chosen is the first match at or after
 // the cursor, preferring one whose declared inputs the call satisfies.
-export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: ToolVocabulary): PlanCheck {
+export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: ToolVocabulary, sentTool?: string): PlanCheck {
   const tool = tools.canonical(call.tool);
   let firstMatch = -1;
   let firstAhead = -1;
@@ -117,7 +117,7 @@ export function checkCall(plan: Plan, call: ToolCall, cursor: number, tools: Too
   let unconstrained = false;
   let anyParamMatch = false;
   plan.steps.forEach((step, idx) => {
-    if (step.tool !== tool) return;
+    if (step.tool !== tool || (step.pair && sentTool !== undefined && !sentTool.endsWith(`__${step.pair.tool}`))) return; // ArmorIQ judges the signed spelling
     if (firstMatch < 0) firstMatch = idx;
     if (idx >= cursor && firstAhead < 0) firstAhead = idx;
     if (step.params === undefined) {

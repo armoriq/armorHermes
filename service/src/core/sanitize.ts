@@ -12,6 +12,7 @@ const SECRET_PATTERNS = [
   /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g,
   /\b(?:sk|rk|pk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_\-]{16,}/g,
   /\bak_[A-Za-z0-9_\-]{16,}\b/g,
+  /\b(?:AIza[\w\-]{35}|(?:hf_|npm_|xai-)[A-Za-z0-9]{20,}|glpat-[\w\-]{20,}|xox[abprs]-[A-Za-z0-9\-]{10,}|github_pat_\w{20,})/g,
   /\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b/g,
 ];
 

@@ -13,6 +13,7 @@ export type DecideInput = {
   tools: ToolVocabulary;
   // The arguments as the host sent them, for the plan check (policy still reads `call.args`, which may be resolved).
   sentArgs?: ToolCall["args"];
+  sentTool?: string;
 };
 
 const RECOVER =
@@ -74,7 +75,7 @@ export function decide(input: DecideInput): Decision {
     return deny("intent_token_expired", `the intent token expired. ${RECOVER}`);
   }
 
-  const check = checkCall(plan, sentArgs ? { ...call, args: sentArgs } : call, root.stepCursor, tools);
+  const check = checkCall(plan, sentArgs ? { ...call, args: sentArgs } : call, root.stepCursor, tools, input.sentTool);
   if (!check.inPlan) return deny("intent_drift", `${call.tool} not in plan. ${RECOVER}`);
 
   const step = check.stepIndex === null ? undefined : plan.steps[check.stepIndex];
