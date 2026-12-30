@@ -2,13 +2,15 @@
 // copy the payload into ~/.armoriq/armorhermes/bin, write config, start the service, pin the
 // plugin with Hermes, verify with doctor and one decision, then sign in. Every failure restores
 // what was there, and a fresh install leaves no directory behind.
-import { loadProfile } from "@armoriq/sdk/dist/credentials.js";
+import { loadLoginContext } from "@armoriq/sdk/plugin";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createEdges } from "../adapter/edge.ts";
 import { QUIET_LOG, readConfig } from "../daemon/config.ts";
 import { writeAtomic } from "../daemon/state.ts";
 import { resolvePaths, type Env, type Paths } from "../paths.ts";
 import { check as realCheck, type CheckResult } from "./check.ts";
+import { runSdkCli } from "./sdk-cli.ts";
 import { installService, serviceUnit, uninstallService, type Run, type ServiceUnit } from "./service.ts";
 
 export const PRODUCT = "armorhermes";
@@ -142,7 +144,7 @@ async function checkWithRetry(socket: string, probe: (socket: string) => Promise
 // reads it. No `armoriq` binary on PATH is needed.
 export function hasLogin(backend: string): boolean {
   try {
-    return Boolean(loadProfile({ backend, product: PRODUCT })?.apiKey);
+    return Boolean(loadLoginContext({ backend, product: PRODUCT })?.profile?.apiKey);
   } catch {
     return false;
   }
@@ -150,8 +152,7 @@ export function hasLogin(backend: string): boolean {
 
 export async function deviceLogin(backend: string, force: boolean): Promise<boolean> {
   process.env.ARMORIQ_BACKEND_URL = backend;
-  const { runCliMain } = (await import("@armoriq/sdk/dist/cli/index.js")) as { runCliMain: (argv: string[]) => Promise<number> };
-  const code = await runCliMain(["login", "--backend", backend, "--product", PRODUCT, ...(force ? ["--force"] : [])]);
+  const code = await runSdkCli(["login", "--backend", backend, "--product", PRODUCT, ...(force ? ["--force"] : [])]);
   return code === 0 && hasLogin(backend);
 }
 
@@ -160,9 +161,27 @@ function pluginInstalled(env: Env): boolean {
   return existsSync(path.join(hermesHome, "plugins", PRODUCT));
 }
 
+// The SDK pairs a login origin with its proxy and CSRG; any other origin needs both named.
+function hasEndpoints(backend: string, proxyUrl: string | null, csrgUrl: string | null): boolean {
+  const { endpoints } = createEdges({ product: PRODUCT, version: "0.0.0" }, { proxyUrl, csrgUrl })({ backend, apiKey: "ak_install_probe" });
+  return endpoints.proxy !== null && endpoints.csrg !== null;
+}
+
+function endpointFrom(env: Env, name: string): string | null {
+  const raw = env[name]?.trim();
+  if (!raw) return null;
+  try {
+    return normalizeBackend(raw);
+  } catch (error) {
+    throw new Error(`${name} is not usable: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 interface Prepared {
   readonly paths: Paths;
   readonly backend: string;
+  readonly proxyUrl: string | null;
+  readonly csrgUrl: string | null;
   readonly release: Release;
   readonly previous: Release | null;
 }
@@ -172,20 +191,25 @@ function prepare(opts: InstallOptions, platform: NodeJS.Platform): Prepared {
   try {
     const paths = resolvePaths(opts.env);
     const backend = normalizeBackend(opts.env.ARMORIQ_BACKEND_URL || DEFAULT_BACKENDS[opts.channel]);
+    const proxyUrl = endpointFrom(opts.env, "ARMORIQ_PROXY_URL");
+    const csrgUrl = endpointFrom(opts.env, "ARMORIQ_CSRG_URL");
+    if (!hasEndpoints(backend, proxyUrl, csrgUrl)) {
+      throw new Error(`${backend} has no built-in proxy and CSRG; set ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL to their origins`);
+    }
     const release = readRelease(opts.sourceDir);
     for (const name of PAYLOAD) {
       if (!existsSync(path.join(opts.sourceDir, name))) throw new Error(`${name} is missing from ${opts.sourceDir}`);
     }
     serviceUnit(platform, paths);
     const previous = existsSync(path.join(paths.binDir, "release.json")) ? readRelease(paths.binDir) : null;
-    return { paths, backend, release, previous };
+    return { paths, backend, proxyUrl, csrgUrl, release, previous };
   } catch (error) {
     throw new Error(`${error instanceof Error ? error.message : String(error)}. Nothing was changed.`);
   }
 }
 
 export async function installFromDir(opts: InstallOptions, deps: InstallDeps): Promise<InstallResult> {
-  const { paths, backend, release, previous } = prepare(opts, deps.platform);
+  const { paths, backend, proxyUrl, csrgUrl, release, previous } = prepare(opts, deps.platform);
   const log = deps.log ?? (() => {});
   const service = { platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) };
   const stateExisted = existsSync(paths.stateDir);
@@ -238,9 +262,9 @@ export async function installFromDir(opts: InstallOptions, deps: InstallDeps): P
     });
     try {
       for (const name of PAYLOAD) copyFile(path.join(opts.sourceDir, name), path.join(paths.binDir, name), EXECUTABLE.has(name) ? 0o755 : 0o644);
-      // A reinstall keeps the user's forceMonitor; the channel and backend follow this install.
+      // A reinstall keeps the user's forceMonitor; the channel, backend and their proxy and CSRG follow this install.
       const forceMonitor = readConfig(configFile, QUIET_LOG).forceMonitor;
-      writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor })}\n`);
+      writeAtomic(configFile, `${JSON.stringify({ backendUrl: backend, channel: opts.channel, forceMonitor, ...(proxyUrl ? { proxyUrl } : {}), ...(csrgUrl ? { csrgUrl } : {}) })}\n`);
     } catch (error) {
       rollback(`could not write the release (${error instanceof Error ? error.message : String(error)})`);
     }

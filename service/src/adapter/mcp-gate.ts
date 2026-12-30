@@ -1,4 +1,5 @@
-import { backendRequest, type BackendAccess, type Fetch } from "./backend-http.ts";
+import { ROUTES } from "@armoriq/sdk/plugin";
+import { backendRequest, type BackendAccess } from "./backend-http.ts";
 import type { Log } from "../core/types.ts";
 import { isRecord } from "./json.ts";
 
@@ -9,7 +10,7 @@ export type McpVerdict = { kind: "approved" } | { kind: "denied" } | { kind: "un
 export type SyncOutcome = { kind: "synced"; route: string; servers: number } | { kind: "skipped"; reason: string } | { kind: "failed"; reason: string };
 
 export interface McpGate {
-  // Memory only; safe on the hook path. The first sight of a server registers it in the background.
+  // Memory only; safe on the hook path. A server seen for the first time is pending until the org lists it.
   check(server: string): McpVerdict;
   // False when the org denied the server: a local approval cannot override that.
   approve(server: string): boolean;
@@ -24,7 +25,6 @@ export type McpGateOptions = {
   readonly log: Log;
   // ArmorIQ's own server is always approved.
   readonly ownServer: string;
-  readonly fetch?: Fetch;
   // The user's own approve and deny, persisted by the daemon. Org statuses are
   // never saved: they come back from the first sync after a restart.
   readonly initial?: ReadonlyMap<string, McpServerStatus>;
@@ -67,21 +67,6 @@ export function createMcpGate(options: McpGateOptions): McpGate {
     decisions.set(server, status);
     options.onChange?.(decisions);
   };
-  const request = { ...(options.fetch ? { fetch: options.fetch } : {}) };
-
-  const register = (server: string): void => {
-    const access = options.access();
-    if (!access) return;
-    void backendRequest(access, {
-      method: "POST",
-      path: "/mcp/auto-register",
-      body: { mcpName: server, source: "armorhermes-autodetect" },
-      ...request,
-    }).then((res) => {
-      if (!res.ok) log.info("MCP auto-register not accepted", { server, reason: res.reason });
-    });
-  };
-
   return {
     check(server) {
       if (server === options.ownServer) return { kind: "approved" };
@@ -90,7 +75,6 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       if (status === "denied") return { kind: "denied" };
       if (status === undefined) {
         set(server, "pending");
-        register(server);
         return { kind: "unapproved", firstSeen: true };
       }
       return { kind: "unapproved", firstSeen: false };
@@ -105,14 +89,7 @@ export function createMcpGate(options: McpGateOptions): McpGate {
     async sync() {
       const access = options.access();
       if (!access) return { kind: "skipped", reason: "not logged in" };
-      // /mcp/servers can need a dashboard session; /mcp/my-servers is the API-key route for the same
-      // org list.
-      let route = "/mcp/servers";
-      let res = await backendRequest(access, { method: "GET", path: route, ...request });
-      if (!res.ok && (res.status === 401 || res.status === 403 || res.status === 404)) {
-        route = "/mcp/my-servers";
-        res = await backendRequest(access, { method: "GET", path: route, ...request });
-      }
+      const res = await backendRequest(access, { route: ROUTES.mcpServers });
       if (options.access()?.login.apiKey !== access.login.apiKey) return { kind: "skipped", reason: "login changed" };
       if (!res.ok) {
         log.warn("MCP registry sync failed", { reason: res.reason });
@@ -128,7 +105,7 @@ export function createMcpGate(options: McpGateOptions): McpGate {
       const revoked = [...orgDenied].filter((name) => decisions.get(name) === "approved");
       for (const name of revoked) decisions.delete(name);
       if (revoked.length) options.onChange?.(decisions);
-      return { kind: "synced", route, servers: servers.length };
+      return { kind: "synced", route: ROUTES.mcpServers.path, servers: servers.length };
     },
   };
 }

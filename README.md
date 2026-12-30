@@ -113,6 +113,7 @@ Then start a Hermes session and run `/armor status`. Without a sign-in the servi
 | `ARMORHERMES_VERSION` | Install a specific version; the default is the newest release. |
 | `ARMORHERMES_CHANNEL` | `stable` (default) or `dev`. |
 | `ARMORIQ_BACKEND_URL` | Backend origin, when it is not the default. |
+| `ARMORIQ_PROXY_URL`, `ARMORIQ_CSRG_URL` | The proxy and token service origins. Both are required when `ARMORIQ_BACKEND_URL` is not an ArmorIQ production or staging backend. |
 | `HERMES_PYTHON` | The Hermes virtualenv Python, when it cannot be found from `hermes --version`. |
 
 ### Uninstall
@@ -223,7 +224,7 @@ Its outbound connections are:
 
 | Destination | When | What is sent |
 |---|---|---|
-| Your ArmorIQ backend (`api.armoriq.ai`, or the dev backend with `--dev`) | Signed in | Policy pulls, audit rows, and (with telemetry on) traces, usage, the daily ping and history backfill. Nothing is sent while signed out. |
+| ArmorIQ (`proxy.armoriq.ai`, `iap.armoriq.ai` and `api.armoriq.ai`, or the dev hosts with `--dev`) | Signed in | Intent plans and tokens, approval checks, policy pulls, audit rows, and (with telemetry on) traces, usage, the daily ping and history backfill. Nothing is sent while signed out. |
 | `api.github.com` and the release asset URLs | Every 6 hours, unless `ARMORHERMES_NO_AUTO_UPDATE=1` | The release check and archive download. It sends only a `User-Agent` (`armorhermes/<version>`); no install id, login or usage data. |
 
 The plugin itself never opens a network connection: it writes to the local socket. The org lock is read from the local root-owned managed config. The daily ping uses `~/.armoriq/install-id`; the update check does not.

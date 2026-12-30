@@ -10,7 +10,8 @@
     "skipLibCheck": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    "paths": { "@armoriq/sdk/plugin": ["./node_modules/@armoriq/sdk-1.1/dist/plugin/index"] }
   },
   "include": ["src", "test", "scripts"]
 }

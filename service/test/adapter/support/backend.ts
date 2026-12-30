@@ -5,7 +5,7 @@ export type Seen = { method: string; path: string; headers: Headers; body: unkno
 // A real HTTP server on an ephemeral port, answering with the backend's response shapes.
 export function stubBackend(routes: Record<string, (req: Request) => Response | Promise<Response>>) {
   const seen: Seen[] = [];
-  const server = Bun.serve({
+  const server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);

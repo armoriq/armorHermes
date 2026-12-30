@@ -367,3 +367,59 @@ describe("normalizeBackend", () => {
     expect(normalizeBackend("https://api.example.com")).toBe("https://api.example.com");
   });
 });
+
+describe("the proxy and CSRG of a backend", () => {
+  const CUSTOM = { ARMORIQ_BACKEND_URL: "https://custom.acme.test" };
+  type Rig = { h: ReturnType<typeof harness>; install(env: Record<string, string>): Promise<unknown>; config(): unknown };
+
+  async function rig(run: (r: Rig) => Promise<void>): Promise<void> {
+    // The SDK reads these two from the process too, so a developer's shell must not decide the result.
+    const saved = ["ARMORIQ_PROXY_URL", "ARMORIQ_CSRG_URL"].map((name) => [name, process.env[name]] as const);
+    for (const [name] of saved) delete process.env[name];
+    const src = source();
+    const h = harness();
+    try {
+      await run({
+        h,
+        install: (env) => installFromDir({ env: { HOME: h.home, ...env }, sourceDir: src, channel: "stable", skipLogin: true, forceLogin: false }, h.deps),
+        config: () => JSON.parse(readFileSync(path.join(h.paths.stateDir, "config.json"), "utf8")),
+      });
+    } finally {
+      for (const [name, value] of saved) if (value !== undefined) process.env[name] = value;
+      clean(h.home);
+      clean(src);
+    }
+  }
+
+  test("a backend the SDK pairs needs neither variable, and the config names neither", () =>
+    rig(async ({ install, config }) => {
+      await install({});
+      expect(config()).toEqual({ backendUrl: "https://api.armoriq.ai", channel: "stable", forceMonitor: false });
+    }));
+
+  test("ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL are written into the config, as origins", () =>
+    rig(async ({ install, config }) => {
+      await install({ ...CUSTOM, ARMORIQ_PROXY_URL: " https://proxy.acme.test/ ", ARMORIQ_CSRG_URL: "https://csrg.acme.test" });
+      expect(config()).toEqual({ backendUrl: "https://custom.acme.test", channel: "stable", forceMonitor: false, proxyUrl: "https://proxy.acme.test", csrgUrl: "https://csrg.acme.test" });
+    }));
+
+  test.each<[string, Record<string, string>, RegExp]>([
+    ["a backend with no built-in pair and neither variable", CUSTOM, /set ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL.*Nothing was changed/s],
+    ["only the proxy of such a backend", { ...CUSTOM, ARMORIQ_PROXY_URL: "https://proxy.acme.test" }, /set ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL/],
+    ["only the CSRG of such a backend", { ...CUSTOM, ARMORIQ_CSRG_URL: "https://csrg.acme.test" }, /set ARMORIQ_PROXY_URL and ARMORIQ_CSRG_URL/],
+    ["a proxy over plain http", { ARMORIQ_PROXY_URL: "http://proxy.acme.test" }, /ARMORIQ_PROXY_URL is not usable: .*https/],
+    ["a CSRG that is not a URL", { ARMORIQ_CSRG_URL: "not a url" }, /ARMORIQ_CSRG_URL is not usable/],
+    ["a CSRG with a path", { ARMORIQ_CSRG_URL: "https://csrg.acme.test/path" }, /ARMORIQ_CSRG_URL is not usable/],
+  ])("%s is refused before anything is written", (_label, env, message) =>
+    rig(async ({ h, install }) => {
+      await expect(install(env)).rejects.toThrow(message);
+      expect(existsSync(h.paths.binDir)).toBe(false);
+      expect(h.calls).toEqual([]);
+    }));
+
+  test("a local backend with both variables is accepted over http", () =>
+    rig(async ({ install, config }) => {
+      await install({ ARMORIQ_BACKEND_URL: "http://127.0.0.1:4000", ARMORIQ_PROXY_URL: "http://127.0.0.1:4001", ARMORIQ_CSRG_URL: "http://127.0.0.1:4002" });
+      expect(config()).toMatchObject({ backendUrl: "http://127.0.0.1:4000", proxyUrl: "http://127.0.0.1:4001", csrgUrl: "http://127.0.0.1:4002" });
+    }));
+});

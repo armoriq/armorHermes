@@ -1,5 +1,6 @@
 import { evaluate, VERDICT_RANK, type CallInput, type Evaluation, type PolicyDocument, type Verdict } from "@armoriq/policy-ir";
-import { backendRequest, type BackendAccess, type Fetch } from "./backend-http.ts";
+import { ROUTES } from "@armoriq/sdk/plugin";
+import { backendRequest, type BackendAccess } from "./backend-http.ts";
 import type { Log } from "../core/types.ts";
 import { isRecord } from "./json.ts";
 
@@ -46,7 +47,6 @@ export type PolicyBundleOptions = {
   readonly access: () => BackendAccess | null;
   readonly log: Log;
   readonly agent?: string;
-  readonly fetch?: Fetch;
   readonly revalidateMs?: number;
 };
 
@@ -116,10 +116,9 @@ export function createPolicyBundle(options: PolicyBundleOptions): PolicyBundle {
     }
     const prior = cached?.apiKey === access.login.apiKey ? cached : null;
     const res = await backendRequest(access, {
-      method: "GET",
-      path: `/policy/bundles/current?agent=${encodeURIComponent(agent)}`,
-      headers: prior?.etag ? { "If-None-Match": prior.etag } : {},
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+      route: ROUTES.policyBundle,
+      query: { agent },
+      ...(prior?.etag ? { headers: { "If-None-Match": prior.etag } } : {}),
     });
     if (stopped || options.access()?.login.apiKey !== access.login.apiKey) return { kind: "skipped", reason: "login changed" };
     if (!res.ok) {

@@ -32,6 +32,7 @@ set -euo pipefail
 #   ARMORHERMES_RELEASE_PUBKEY  with ARMORHERMES_RELEASE_URL, the PEM key that signed that release
 #   ARMORHERMES_NODE         the Node.js 22+ binary, when `node` on PATH is older or missing
 #   ARMORIQ_BACKEND_URL      backend origin (default https://api.armoriq.ai; --dev uses the dev backend)
+#   ARMORIQ_PROXY_URL, ARMORIQ_CSRG_URL  proxy and token service origins, both required with a custom backend
 #   HERMES_PYTHON            the Hermes venv Python, when it cannot be found from `hermes --version`
 
 REPO="armoriq/armorHermes"

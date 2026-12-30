@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, statSync } from "node:fs";
 import path from "node:path";
 import { createMcpGate } from "../../src/adapter/mcp-gate.ts";
-import type { Login } from "../../src/core/types.ts";
 import { fileLog } from "../../src/daemon/log.ts";
 import { answerWithin } from "../../src/daemon/server.ts";
 import { memoryLog } from "../adapter/support/log.ts";
+import { accessOver } from "../support/access.ts";
 
 describe("runtime edge cases", () => {
   test("a slow answer is replaced by the fallback inside the budget", async () => {
@@ -23,17 +23,21 @@ describe("runtime edge cases", () => {
   });
 
   test("a server the org removed from its list goes back to unapproved", async () => {
-    const login: Login = { backend: "http://b.test", apiKey: "ak", userId: "u", orgId: "o", email: "e", deviceId: "d", deviceName: "n" };
     let list: unknown[] = [{ name: "github" }, { name: "jira" }];
-    const gate = createMcpGate({ access: () => ({ login, client: "t" }), log: memoryLog(), ownServer: "armoriq", fetch: async () => new Response(JSON.stringify({ data: list }), { status: 200 }) });
-    await gate.sync();
-    expect(gate.check("github").kind).toBe("approved");
-    list = [{ name: "jira" }];
-    await gate.sync();
-    expect(gate.check("github").kind).toBe("unapproved");
-    expect(gate.check("jira").kind).toBe("approved");
-    gate.approve("local");
-    await gate.sync();
-    expect(gate.check("local").kind).toBe("approved");
+    const backend = accessOver(() => ({ body: { data: list } }));
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq" });
+    try {
+      await gate.sync();
+      expect(gate.check("github").kind).toBe("approved");
+      list = [{ name: "jira" }];
+      await gate.sync();
+      expect(gate.check("github").kind).toBe("unapproved");
+      expect(gate.check("jira").kind).toBe("approved");
+      gate.approve("local");
+      await gate.sync();
+      expect(gate.check("local").kind).toBe("approved");
+    } finally {
+      backend.stop();
+    }
   });
 });

@@ -1,21 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createMcpGate, parseServerList } from "../../src/adapter/mcp-gate.ts";
-import { stubBackend } from "./support/backend.ts";
+import { accessOver } from "../support/access.ts";
+import type { EdgeCall, EdgeReply } from "../support/edge.ts";
 import { memoryLog } from "./support/log.ts";
 
 const stops: (() => void)[] = [];
 afterEach(() => stops.splice(0).forEach((s) => s()));
 
-const until = async (check: () => boolean) => {
-  const end = Date.now() + 1000;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await Bun.sleep(5);
-  }
+const over = (answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>) => {
+  const o = accessOver(answer);
+  stops.push(o.stop);
+  return o;
 };
 
 describe("parseServerList", () => {
-  test("/mcp/my-servers rows are approved", () => {
+  test("the org list rows are approved", () => {
     expect(parseServerList({ success: true, data: [{ mcpId: "m1", name: "github", url: "https://mcp.github.com" }] })).toEqual([{ name: "github", status: "approved" }]);
   });
   test("rows with explicit statuses", () => {
@@ -32,15 +31,14 @@ describe("parseServerList", () => {
 });
 
 describe("createMcpGate", () => {
-  test("an unknown server is unapproved and registered once, in the background", async () => {
-    const backend = stubBackend({});
-    stops.push(backend.stop);
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "armorhermes/0.1.0" }), log: memoryLog(), ownServer: "armoriq" });
+  test("an unknown server is pending, first seen once, and nothing is sent to the backend", async () => {
+    const backend = over(() => ({}));
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq" });
     expect(gate.check("github")).toEqual({ kind: "unapproved", firstSeen: true });
     expect(gate.check("github")).toEqual({ kind: "unapproved", firstSeen: false });
-    await until(() => backend.seen.length === 1);
-    expect(backend.seen[0]).toMatchObject({ method: "POST", path: "/mcp/auto-register", body: { mcpName: "github", source: "armorhermes-autodetect" } });
-    expect(backend.seen[0]?.headers.get("x-armoriq-client")).toBe("armorhermes/0.1.0");
+    expect(gate.statuses().get("github")).toBe("pending");
+    await Bun.sleep(30);
+    expect(backend.calls).toEqual([]);
   });
 
   test("own server is always approved and never registered", () => {
@@ -61,10 +59,9 @@ describe("createMcpGate", () => {
   });
 
   test("a server the org denied cannot be approved locally", async () => {
-    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ servers: [{ mcpName: "linear", status: "denied" }, { mcpName: "odd", status: "rejected" }] }) });
-    stops.push(backend.stop);
+    const backend = over(() => ({ body: { servers: [{ mcpName: "linear", status: "denied" }, { mcpName: "odd", status: "rejected" }] } }));
     const saved: unknown[] = [];
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
     await gate.sync();
     expect(gate.approve("linear")).toBe(false);
     expect(gate.approve("odd")).toBe(false);
@@ -73,10 +70,9 @@ describe("createMcpGate", () => {
   });
 
   test("an org denial drops a saved local approval, so a restart cannot bring it back", async () => {
-    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ servers: [{ mcpName: "linear", status: "denied" }] }) });
-    stops.push(backend.stop);
+    const backend = over(() => ({ body: { servers: [{ mcpName: "linear", status: "denied" }] } }));
     const saved: string[] = [];
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["linear", "approved"], ["mine", "approved"]]), onChange: (d) => saved.push(JSON.stringify([...d])) });
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", initial: new Map([["linear", "approved"], ["mine", "approved"]]), onChange: (d) => saved.push(JSON.stringify([...d])) });
     await gate.sync();
     expect(gate.check("linear")).toEqual({ kind: "denied" });
     expect(saved).toEqual(['[["mine","approved"]]']);
@@ -84,46 +80,39 @@ describe("createMcpGate", () => {
 
   test("an org approval is not saved, so after a restart it comes only from the org list", async () => {
     let list: unknown[] = [{ name: "github" }];
-    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ data: list }) });
-    stops.push(backend.stop);
+    const backend = over(() => ({ body: { data: list } }));
     const saved: unknown[] = [];
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", onChange: (d) => saved.push(d) });
     await gate.sync();
     expect(gate.check("github")).toEqual({ kind: "approved" });
     expect(saved).toEqual([]);
     list = [];
-    const restarted = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["kept", "approved"], ["stale", "pending"]]) });
+    const restarted = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", initial: new Map([["kept", "approved"], ["stale", "pending"]]) });
     await restarted.sync();
     expect(restarted.check("github").kind).toBe("unapproved");
     expect(restarted.check("kept")).toEqual({ kind: "approved" });
     expect(restarted.statuses().get("stale")).toBe("pending");
   });
 
-  test("sync falls back to /mcp/my-servers when /mcp/servers refuses the API key, and keeps local denies", async () => {
-    const backend = stubBackend({
-      "GET /mcp/servers": () => Response.json({ message: "Invalid access token", error: "Unauthorized", statusCode: 401 }, { status: 401 }),
-      "GET /mcp/my-servers": () =>
-        Response.json({ success: true, data: [{ mcpId: "m1", name: "github", url: "u" }, { mcpId: "m2", name: "evil", url: "u" }] }),
-    });
-    stops.push(backend.stop);
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["evil", "denied"]]) });
-    expect(await gate.sync()).toEqual({ kind: "synced", route: "/mcp/my-servers", servers: 2 });
-    expect(backend.seen.map((s) => s.path)).toEqual(["/mcp/servers", "/mcp/my-servers"]);
+  test("sync reads the org list in one call, with no fallback route, and keeps local denies", async () => {
+    const backend = over(() => ({ body: { success: true, data: [{ mcpId: "m1", name: "github", url: "u" }, { mcpId: "m2", name: "evil", url: "u" }] } }));
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", initial: new Map([["evil", "denied"]]) });
+    expect(await gate.sync()).toEqual({ kind: "synced", route: "/v1/mcp/servers", servers: 2 });
+    expect(backend.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /v1/mcp/servers"]);
     expect(gate.check("github")).toEqual({ kind: "approved" });
     expect(gate.check("evil")).toEqual({ kind: "denied" });
   });
 
-  test("sync uses /mcp/servers when it answers", async () => {
-    const backend = stubBackend({ "GET /mcp/servers": () => Response.json({ servers: [{ mcpName: "linear", status: "approved" }] }) });
-    stops.push(backend.stop);
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq" });
-    expect(await gate.sync()).toEqual({ kind: "synced", route: "/mcp/servers", servers: 1 });
+  test("a refused list is one failed sync; the second route of the old backend is not tried", async () => {
+    const backend = over(() => ({ status: 401, body: { message: "Invalid access token" } }));
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq" });
+    expect((await gate.sync()).kind).toBe("failed");
+    expect(backend.calls).toHaveLength(1);
   });
 
   test("sync failures and logged-out state leave statuses alone", async () => {
-    const backend = stubBackend({ "GET /mcp/servers": () => new Response("down", { status: 503 }) });
-    stops.push(backend.stop);
-    const gate = createMcpGate({ access: () => ({ login: backend.login, client: "c" }), log: memoryLog(), ownServer: "armoriq", initial: new Map([["github", "approved"]]) });
+    const backend = over(() => ({ status: 503, body: { message: "down" } }));
+    const gate = createMcpGate({ access: backend.access, log: memoryLog(), ownServer: "armoriq", initial: new Map([["github", "approved"]]) });
     expect((await gate.sync()).kind).toBe("failed");
     expect(gate.check("github")).toEqual({ kind: "approved" });
     const out = createMcpGate({ access: () => null, log: memoryLog(), ownServer: "armoriq" });
