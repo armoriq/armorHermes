@@ -1,10 +1,9 @@
-import { clientHeaders, type ClientIdentity } from "@armoriq/sdk/dist/client_identity.js";
-import { getCredentialsPath, isReloginRequired, loadLoginContext } from "@armoriq/sdk/dist/credentials.js";
+import { loadLoginContext, postureFrom, type ClientIdentity } from "@armoriq/sdk/plugin";
 import { stripTrailingSlashes } from "../adapter/backend-http.ts";
 import type { Log, Mode } from "../core/types.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import path from "node:path";
 import pkg from "../../package.json" with { type: "json" };
 import type { Config } from "./config.ts";
@@ -39,9 +38,8 @@ export type AuthState =
   | { readonly kind: "refused"; readonly login: Login; readonly code: Refusal };
 
 export interface Auth {
+  // Passed to the SDK, which sends it as X-ArmorIQ-Client.
   readonly client: ClientIdentity;
-  // X-ArmorIQ-Client for the plugin's own requests; pass `client` to the SDK for its requests.
-  readonly headers: Readonly<Record<string, string>>;
   state(): AuthState;
   mode(): Mode;
   failClosed(): FailClosed | null;
@@ -72,6 +70,9 @@ export function deviceIdentity(env: Env, armoriqDir: string): { deviceId: string
   } catch {}
   return { deviceId: `dev_${createHash("sha256").update(deviceName).digest("hex").slice(0, 16)}`, deviceName };
 }
+
+// Where the SDK keeps its credentials; its own helper is not exported any more.
+export const getCredentialsPath = (): string => path.join(homedir(), ".armoriq", "credentials.json");
 
 function readProfile(backend: string): Identity | null {
   try {
@@ -109,7 +110,6 @@ export function createAuth(log: Log, opts: { env: Env; config: Config; dataDir: 
   const orgMonitor = () => "login" in state && state.kind !== "local_only" && orgMode.monitoring();
   const armoriqDir = path.dirname(getCredentialsPath());
   const client = clientIdentity(config.channel);
-  const headers = { ...clientHeaders(client), "X-ArmorIQ-Monitor-Aware": "1" };
   const listeners = new Set<(state: AuthState) => void>();
   const warned = new Set<string>();
   const markerPath = (login: Login) => path.join(dataDir, `relogin-required-${loginBinding(login)}`);
@@ -215,7 +215,6 @@ export function createAuth(log: Log, opts: { env: Env; config: Config; dataDir: 
 
   return {
     client,
-    headers,
     state: () => state,
     mode: () => (state.kind === "logged_out" || config.forceMonitor || orgMonitor() ? "monitor" : "enforce"),
     failClosed() {
@@ -233,7 +232,7 @@ export function createAuth(log: Log, opts: { env: Env; config: Config; dataDir: 
 
     reportStatus(status, body, source) {
       if (!("login" in state)) return;
-      if (isReloginRequired(status, body)) return markRelogin(state.login);
+      if (postureFrom({ status, data: body }, Date.now())?.kind === "relogin_required") return markRelogin(state.login);
       // Upload routes are not the key check, so a 401 from one never signs the developer out.
       if (source === "upload" || state.kind === "relogin_required") return;
       if (status === 401) set({ kind: "local_only", login: state.login });

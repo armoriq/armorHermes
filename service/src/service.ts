@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import pkg from "../package.json" with { type: "json" };
-import { stripTrailingSlashes, type BackendAccess, type Fetch, type LegacyAccess } from "./adapter/backend-http.ts";
+import { stripTrailingSlashes, type BackendAccess, type Fetch } from "./adapter/backend-http.ts";
 import { createEdges } from "./adapter/edge.ts";
 import { createMcpGate, type McpGate } from "./adapter/mcp-gate.ts";
 import { createPolicySource } from "./adapter/policy-source.ts";
@@ -112,11 +112,10 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     proxyUrl: env.ARMORIQ_PROXY_URL?.trim() || (configured ? config.proxyUrl : null),
     csrgUrl: env.ARMORIQ_CSRG_URL?.trim() || (configured ? config.csrgUrl : null),
   });
-  const access = (): (BackendAccess & LegacyAccess) | null => {
+  const access = (): BackendAccess | null => {
     const login = auth.uploadLogin();
-    return login ? { login, edge: edgeFor(login), client: `${auth.client.product}/${auth.client.version}` } : null;
+    return login ? { login, edge: edgeFor(login) } : null;
   };
-  const fetchOpt = options.fetch ? { fetch: options.fetch } : {};
   const policyFile = path.join(paths.stateDir, "policy.json");
   const backfillFile = path.join(paths.stateDir, "backfill.json");
   const policy = createPolicySource({
@@ -151,7 +150,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     },
   });
   const sessions = createSessionStore();
-  const uploads = { client: auth.client, headers: auth.headers, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
+  const uploads = { client: auth.client, edge: edgeFor, login: () => auth.uploadLogin(), report: (status: number, body: unknown) => auth.reportStatus(status, body, "upload") };
   const auditPump = createAuditPump({ dataDir: paths.stateDir, uploads, log });
   const identity = () => {
     const login = auth.uploadLogin();
@@ -231,8 +230,8 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const signedPlan = (conversationId: string) => {
     const { root } = sessions.pair(conversationId as SessionID);
     const token = root.token;
-    if (!root.plan?.id || token?.status !== "active" || !token.jwt) return null;
-    return { planId: root.plan.id, jwt: token.jwt };
+    if (!root.plan?.id || token?.status !== "active" || !token.jwt || token.expiresAt <= Date.now()) return null;
+    return { planId: root.plan.id, jwt: token.jwt, expiresAt: token.expiresAt };
   };
   const decide = createHermesDecider({
     policy,
@@ -268,7 +267,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
       });
     },
     onStep: (conversationId, stepIndex) => sessions.advance(conversationId, stepIndex),
-    resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log, ...fetchOpt }),
+    resolveHold: createHoldResolver({ access, plan: signedPlan, agentId: AGENT_ID, builtinServer: AGENT_ID, log }),
   });
 
   const view = (conversation: string): StatusView => {

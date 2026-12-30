@@ -1,9 +1,11 @@
-import type { ClientIdentity } from "@armoriq/sdk/dist/client_identity.js";
+import type { ClientIdentity } from "@armoriq/sdk/plugin";
+import type { EdgeFor } from "../adapter/edge.ts";
 import type { Log, Login } from "../core/types.ts";
 
 export interface Uploads {
   readonly client: ClientIdentity;
-  readonly headers: Readonly<Record<string, string>>;
+  // The SDK's edge for a login; every upload goes through it.
+  readonly edge: EdgeFor;
   // Null while logged out or after relogin_required; every pump stays idle then.
   login(): Login | null;
   // Every backend response goes here so one set of 401/403/402 rules applies.

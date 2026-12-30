@@ -1,29 +1,32 @@
-import { legacyRequest as backendRequest, type LegacyAccess as BackendAccess, type Fetch } from "../adapter/backend-http.ts";
+import { ROUTES } from "@armoriq/sdk/plugin";
+import { backendRequest, type BackendAccess } from "../adapter/backend-http.ts";
 import type { Log } from "../core/types.ts";
 import type { HeldCall, HermesDecision, HoldResolver } from "../hermes/decide.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 
 const MAX_FILED = 1024;
-const REQUEST_TIMEOUT_MS = 2_500;
 
 export interface SignedPlan {
   readonly planId: string;
   readonly jwt: string;
+  // When the token stops being valid, in ms.
+  readonly expiresAt: number;
 }
 
 export interface HoldResolverOptions {
   access(): BackendAccess | null;
-  // The signed plan of the conversation's root, or null while none is registered.
+  // The signed plan of the conversation's root, or null while none is registered or its token has expired.
   plan(conversationId: string): SignedPlan | null;
   // The agent the intent token was minted for; the backend refuses a token used by another agent.
   readonly agentId: string;
-  // The `mcp` plan steps name for built-in tools, so the approval scope matches the enforce call.
+  // The `mcp` plan steps name for built-in tools, so the approval scope matches the check call.
   readonly builtinServer: string;
   readonly log: Log;
-  readonly fetch?: Fetch;
+  readonly now?: () => number;
 }
 
 type Scope = { tool: string; mcp: string; args: Record<string, unknown> };
+type Filed = { readonly delegationId: string; readonly jwt: string; readonly expiresAt: number };
 
 function scopeOf(held: HeldCall, builtinServer: string): Scope {
   return held.mcp ? { tool: held.mcp.tool, mcp: held.mcp.server, args: { ...held.args } } : { tool: held.tool, mcp: builtinServer, args: { ...held.args } };
@@ -31,12 +34,16 @@ function scopeOf(held: HeldCall, builtinServer: string): Scope {
 
 const record = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+const ACTIONS: ReadonlySet<unknown> = new Set(["allow", "block", "hold"]);
 
-// /iap/sdk/enforce spends an approved request for this
-// exact call, and a call still held files one request (reused until the backend spends it).
+// One /v1/check per held call. The backend files the approval request itself and spends an approved
+// one for this exact call; a call still held keeps the request it was filed under, so a retry files no second.
 export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
   const { log } = opts;
-  const filed = new Map<string, string>();
+  const now = opts.now ?? Date.now;
+  // What each call was filed under, by login, conversation, server, tool and arguments, not by plan: a plan
+  // registered again in between must not lose the request.
+  const filed = new Map<string, Filed>();
 
   const hold = (held: HeldCall, reason: string, next: string): HermesDecision => ({
     kind: "hold",
@@ -44,50 +51,11 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
     reason: `ArmorIQ policy "${held.policyName}" holds ${held.tool} for approval (${reason}). ${next}.`,
   });
 
-  const request = (access: BackendAccess, method: "GET" | "POST", path: string, body?: unknown, headers?: Record<string, string>) =>
-    backendRequest(access, { method, path, ...(body === undefined ? {} : { body }), ...(headers ? { headers } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}), timeoutMs: REQUEST_TIMEOUT_MS });
-
-  const filing = new Map<string, Promise<{ id: string } | { error: string }>>();
-
-  function file(access: BackendAccess, plan: SignedPlan, scope: Scope, shape: string, reason: string): Promise<{ id: string } | { error: string }> {
-    const pending = filing.get(shape);
-    if (pending) return pending;
-    const work = fileOnce(access, plan, scope, shape, reason).finally(() => filing.delete(shape));
-    filing.set(shape, work);
-    return work;
-  }
-
-  async function fileOnce(access: BackendAccess, plan: SignedPlan, scope: Scope, shape: string, reason: string): Promise<{ id: string } | { error: string }> {
-    const known = filed.get(shape);
-    if (known) return { id: known };
-    const email = access.login.email;
-    if (!email) return { error: "the signed-in profile has no email" };
-    const headers = { "X-User-Email": email };
-    const role = await request(access, "GET", "/delegation/my-role", undefined, headers);
-    const roleData = role.ok ? record(role.data) : {};
-    const created = await request(
-      access,
-      "POST",
-      "/delegation/request",
-      {
-        tool: scope.tool,
-        action: "execute",
-        arguments: scope.args,
-        requesterEmail: email,
-        requesterRole: text(roleData.role) ?? "agent_user",
-        requesterLimit: typeof roleData.limit === "number" ? roleData.limit : 0,
-        domain: scope.mcp,
-        planId: plan.planId,
-        reason,
-      },
-      { ...headers, "Idempotency-Key": `armorhermes-${randomUUID()}` },
-    );
-    const id = created.ok ? text(record(created.data).delegationId) : undefined;
-    if (!id) return { error: created.ok ? "the backend returned no request id" : created.reason };
-    filed.set(shape, id);
-    if (filed.size > MAX_FILED) filed.delete(filed.keys().next().value ?? shape);
-    return { id };
-  }
+  const remember = (key: string, entry: Filed): void => {
+    filed.delete(key);
+    filed.set(key, entry);
+    if (filed.size > MAX_FILED) filed.delete(filed.keys().next().value ?? key);
+  };
 
   const resolving = new Map<string, Promise<HermesDecision>>();
 
@@ -112,33 +80,49 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
     const plan = opts.plan(held.conversationId);
     if (!plan) return hold(held, "no signed intent plan", "Call armoriq_register_intent_plan so the approval request can name the plan, then retry");
     const scope = scopeOf(held, opts.builtinServer);
-    const enforced = await request(access, "POST", "/iap/sdk/enforce", {
-      tool: scope.tool,
-      mcp: scope.mcp,
-      arguments: scope.args,
-      intent_token: { jwt_token: plan.jwt, plan_id: plan.planId },
-      agent_id: opts.agentId,
-      ...(access.login.email ? { user_email: access.login.email } : {}),
+    // The login is part of the key: a token filed under one key is never sent with another.
+    const shape = createHash("sha256").update(JSON.stringify([access.login.backend, access.login.apiKey, held.conversationId, scope.mcp, scope.tool, scope.args])).digest("hex");
+    const memo = filed.get(shape);
+    // The request is bound to the token it was filed under, so a retry sends that token while it lives.
+    const token = memo && memo.expiresAt > now() ? memo.jwt : plan.jwt;
+    const checked = await backendRequest(access, {
+      route: ROUTES.check,
+      budget: "hook",
+      body: {
+        token,
+        mcp: scope.mcp,
+        tool: scope.tool,
+        arguments: scope.args,
+        session_id: held.conversationId,
+        agent_id: opts.agentId,
+        ...(access.login.email ? { user_email: access.login.email } : {}),
+        ...(memo ? { delegation_id: memo.delegationId } : {}),
+      },
     });
-    if (!enforced.ok) return hold(held, "approval check failed", `The ArmorIQ backend did not answer the approval check (${enforced.reason}); retry later`);
-    const verdict = record(enforced.data);
-    const shape = createHash("sha256").update(JSON.stringify([plan.planId, scope.mcp, scope.tool, scope.args])).digest("hex");
+    if (!checked.ok) {
+      const next = checked.status === 429 ? "The ArmorIQ backend is rate limiting approval checks; retry later" : `The ArmorIQ backend did not answer the approval check (${checked.reason}); retry later`;
+      return hold(held, checked.status === 429 ? "approval check rate limited" : "approval check failed", next);
+    }
+    const verdict = record(checked.data);
+    const reason = text(verdict.reason) ?? "held";
     if (verdict.allowed === true) {
+      // The answer is final, so a later hold of the same call is a new request.
+      filed.delete(shape);
       if (verdict.reason !== "approved_delegation" && verdict.reason !== "approved_delegation_conversation") {
         return hold(held, "approval not confirmed", "The backend did not confirm workspace approval; retry later");
       }
-      // The backend spent the approval; the same call held again needs a new request.
-      filed.delete(shape);
       log.info("held call allowed by the backend", { tool: held.tool, reason: text(verdict.reason) ?? "allowed" });
       return { kind: "allow", stepIndex: null, paramMismatch: false };
     }
-    const reason = text(verdict.reason) ?? "held";
+    if (!ACTIONS.has(verdict.enforcementAction)) return hold(held, reason, "The backend answer was not recognised; retry later");
     if (verdict.enforcementAction !== "hold") {
+      filed.delete(shape);
       return { kind: "deny", code: "policy_forbid", ruleId: held.ruleId, reason: `ArmorIQ policy "${held.policyName}" blocks ${held.tool}: ${text(verdict.message) ?? reason}` };
     }
-    const outcome = await file(access, plan, scope, shape, reason);
-    if ("error" in outcome) return hold(held, reason, `The approval request could not be filed (${outcome.error}); retry later`);
-    log.info("approval requested for a held call", { tool: held.tool, delegationId: outcome.id });
-    return hold(held, reason, `Approval request ${outcome.id} is waiting for another member; retry after it is approved`);
+    const delegationId = text(record(verdict.approval).delegationId) ?? memo?.delegationId;
+    if (!delegationId) return hold(held, reason, "The approval request could not be filed (the backend returned no request id); retry later");
+    if (delegationId !== memo?.delegationId) remember(shape, { delegationId, jwt: token, expiresAt: memo && token === memo.jwt ? memo.expiresAt : plan.expiresAt });
+    log.info("approval requested for a held call", { tool: held.tool, delegationId });
+    return hold(held, reason, `Approval request ${delegationId} is waiting for another member; retry after it is approved`);
   }
 }

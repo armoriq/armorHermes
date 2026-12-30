@@ -6,8 +6,7 @@
       "name": "@armorhermes/service",
       "dependencies": {
         "@armoriq/policy-ir": "0.1.9",
-        "@armoriq/sdk": "0.8.24",
-        "@armoriq/sdk-1.1": "npm:@armoriq/sdk@1.1.1",
+        "@armoriq/sdk": "1.1.1",
       },
       "devDependencies": {
         "@types/bun": "1.4.3",
@@ -18,9 +17,7 @@
   "packages": {
     "@armoriq/policy-ir": ["@armoriq/policy-ir@0.1.9", "", { "dependencies": { "yaml": "^2.9.1" } }, "sha512-rCwZm096lzGieXoXi5Wr3hCGA0kWTEcZBtkcOBUptvbIZayUY8/Rr0VXcLPTcWNnHa5684PpGDVHFpybDI1neg=="],
 
-    "@armoriq/sdk": ["@armoriq/sdk@0.8.24", "", { "dependencies": { "@armoriq/policy-ir": "^0.1.2", "@opentelemetry/api": "^1.9.1", "@opentelemetry/core": "^2.10.0", "@opentelemetry/exporter-trace-otlp-http": "^0.221.0", "@opentelemetry/otlp-exporter-base": "^0.221.0", "@opentelemetry/otlp-transformer": "^0.221.0", "@opentelemetry/resources": "^2.10.0", "@opentelemetry/sdk-trace-base": "^2.10.0", "@opentelemetry/sdk-trace-node": "^2.10.0", "axios": "^1.7.0", "js-yaml": "^4.1.1" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.51.0", "openai": ">=4.0.0" }, "optionalPeers": ["@anthropic-ai/sdk", "openai"], "bin": { "armoriq": "dist/cli/index.js" } }, "sha512-vzKT/uU7lJZqGXzz671/Sje59ap0jKPAndmq58C6hGfFk2aRFST++L0w1h2wt+jEG8lzylWDVz1p4Uwejl4sWA=="],
-
-    "@armoriq/sdk-1.1": ["@armoriq/sdk@1.1.1", "", { "dependencies": { "@opentelemetry/api": "^1.9.1", "@opentelemetry/core": "^2.10.0", "@opentelemetry/exporter-trace-otlp-http": "^0.221.0", "@opentelemetry/otlp-exporter-base": "^0.221.0", "@opentelemetry/otlp-transformer": "^0.221.0", "@opentelemetry/resources": "^2.10.0", "@opentelemetry/sdk-trace-base": "^2.10.0", "@opentelemetry/sdk-trace-node": "^2.10.0", "axios": "^1.7.0", "js-yaml": "^4.1.1" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.51.0", "openai": ">=4.0.0" }, "optionalPeers": ["@anthropic-ai/sdk", "openai"], "bin": { "armoriq": "dist/cli/index.js" } }, "sha512-Vl7clsp+vnT5svKBvuq7+iD/OKwA9WthHCgp/xvpMndt7aGgXaQCGM6ngw5vTQ3ArSGShoBCH2KaJMAUmydpuA=="],
+    "@armoriq/sdk": ["@armoriq/sdk@1.1.1", "", { "dependencies": { "@opentelemetry/api": "^1.9.1", "@opentelemetry/core": "^2.10.0", "@opentelemetry/exporter-trace-otlp-http": "^0.221.0", "@opentelemetry/otlp-exporter-base": "^0.221.0", "@opentelemetry/otlp-transformer": "^0.221.0", "@opentelemetry/resources": "^2.10.0", "@opentelemetry/sdk-trace-base": "^2.10.0", "@opentelemetry/sdk-trace-node": "^2.10.0", "axios": "^1.7.0", "js-yaml": "^4.1.1" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.51.0", "openai": ">=4.0.0" }, "optionalPeers": ["@anthropic-ai/sdk", "openai"], "bin": { "armoriq": "dist/cli/index.js" } }, "sha512-Vl7clsp+vnT5svKBvuq7+iD/OKwA9WthHCgp/xvpMndt7aGgXaQCGM6ngw5vTQ3ArSGShoBCH2KaJMAUmydpuA=="],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
 

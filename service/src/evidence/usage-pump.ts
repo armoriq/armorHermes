@@ -1,3 +1,4 @@
+import { turnLatencyPayloads } from "@armoriq/sdk/plugin";
 import {
   bucketByHour,
   callKey,
@@ -281,7 +282,6 @@ export function createUsagePump(deps: EvidenceDeps, options: UsagePumpOptions = 
   async function sendLatency(dir: string, c: UsageClient, login: Login): Promise<void> {
     const state = states.get(dir);
     if (!state?.samples.size) return;
-    const { turnLatencyPayloads } = await import("@armoriq/sdk/dist/turn_latency.js");
     for (const [sessionId, samples] of [...state.samples]) {
       const identity = { product: PRODUCT, sessionId, deviceId: login.deviceId, deviceName: login.deviceName };
       // Each payload is the session's whole day; the backend replaces the row, so samples are kept
