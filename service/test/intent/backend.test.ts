@@ -144,8 +144,7 @@ describe("mint over the edge", () => {
     for (const [name, body] of bad) {
       const t = over(() => ({ body }));
       const r = await t.backend.mint(t.login(), DRAFT, "c");
-      expect([name, r.ok]).toEqual([name, false]);
-      expect([name, r.ok === false && r.retryable]).toEqual([name, false]);
+      expect([name, r]).toMatchObject([name, { ok: false, retryable: false }]);
       expect([name, (await t.backend.revoke(t.login(), "plan-A", "x")).ok]).toEqual([name, false]);
     }
   });
@@ -165,9 +164,7 @@ describe("trust calls over the edge", () => {
   test("a revoke the backend refuses fails with its reason and is not resent", async () => {
     const t = trustServer((c) => (c.path === "/v1/trust/revoke" ? { status: 503, body: {} } : undefined));
     await t.backend.mint(t.login(), DRAFT, "c");
-    const r = await t.backend.revoke(t.login(), "plan-A", "done");
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.retryable).toBe(false);
+    expect(await t.backend.revoke(t.login(), "plan-A", "done")).toMatchObject({ ok: false, retryable: false });
     expect(t.to("/v1/trust/revoke")).toHaveLength(1);
   });
 
@@ -206,8 +203,7 @@ describe("trust calls over the edge", () => {
   test("a plan whose token is not held fails and sends nothing", async () => {
     const t = trustServer();
     for (const r of [await t.backend.revoke(t.login(), "plan-X", "x"), await t.backend.reanchor(t.login(), "plan-X", DRAFT, "x"), await t.backend.delegate(t.login(), "plan-X", { subtreePath: "/0" })]) {
-      expect(r.ok).toBe(false);
-      expect(r.ok === false && r.reason).toContain("register the plan again");
+      expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("register the plan again") });
     }
     expect(t.calls).toHaveLength(0);
   });
@@ -237,8 +233,7 @@ describe("tokens stay with the login that minted them", () => {
       await t.backend.reanchor(t.login("ak_B"), "plan-A", DRAFT, "x"),
       await t.backend.delegate(t.login("ak_B"), "plan-A", { subtreePath: "/0" }),
     ]) {
-      expect(r.ok).toBe(false);
-      expect(r.ok === false && r.reason).toContain("register the plan again");
+      expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("register the plan again") });
     }
     expect(t.calls).toHaveLength(before);
   });

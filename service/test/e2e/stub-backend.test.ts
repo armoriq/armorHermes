@@ -18,10 +18,12 @@ type Seen = { method: string; path: string; body: unknown; headers: Headers };
 type RigOptions = {
   // Holds each mint this long before it answers.
   mintDelayMs?: number;
+  // Answers a mint with this key as an expired sign-in.
+  expiredKey?: string;
   // Signs in through the credentials file instead of ARMORIQ_API_KEY, so a later login can replace it.
   signIn?: (backend: string) => void;
 };
-type Rig = { service: RunningService; home: string; seen: Seen[]; stop(): Promise<void> };
+type Rig = { service: RunningService; home: string; url: string; seen: Seen[]; stop(): Promise<void> };
 
 const NO_RM = {
   schemaVersion: "armor.policy.v1",
@@ -55,6 +57,7 @@ async function rig(mode: Mode, options: RigOptions = {}): Promise<Rig> {
       if (route === "POST /v1/account/key") return Response.json({ valid: true });
       if (route === "POST /v1/tokens") {
         if (options.mintDelayMs) await Bun.sleep(options.mintDelayMs);
+        if (key === options.expiredKey) return Response.json({ error: "relogin_required" }, { status: 403 });
         return Response.json({
           success: true,
           jwt_token: `jwt-for-${key}`,
@@ -77,6 +80,7 @@ async function rig(mode: Mode, options: RigOptions = {}): Promise<Rig> {
   const r: Rig = {
     service,
     home,
+    url,
     seen,
     stop: async () => {
       await service.stop();
@@ -227,54 +231,54 @@ describe("enforce mode against a stub backend", () => {
 });
 
 describe("a login change against a stub backend", () => {
-  test("key A mints, key B takes over: the plan is gone, A's token is revoked with A's key, and no request pairs it with B's key", async () => {
+  // Signed in with key A in enforce mode; `useB` signs in with key B and waits until the service uses it.
+  async function asKeyA(options: RigOptions, run: (r: Rig, useB: () => Promise<void>) => Promise<void>): Promise<void> {
     const sandbox = sandboxHome();
     const save = (backend: string, apiKey: string) => saveLoginProfile({ backend, product: "armorhermes", apiKey, email: "dev@acme.test", userId: "user-1", orgId: "org-1" });
-    let url = "";
     try {
-      const r = await rig({ enforcementMode: "enforce" }, { signIn: (backend) => ((url = backend), save(backend, "ak_A")) });
+      const r = await rig({ enforcementMode: "enforce" }, { ...options, signIn: (backend) => save(backend, "ak_A") });
       await until(() => readPosture(r).mode === "enforce");
+      await run(r, async () => {
+        save(r.url, "ak_B");
+        await until(() => r.seen.some((s) => s.headers.get("x-api-key") === "ak_B"));
+      });
+    } finally {
+      sandbox.cleanup();
+    }
+  }
+  const revoked = (r: Rig) => r.seen.find((s) => s.path === "/v1/trust/revoke");
+
+  test("key A mints, key B takes over: the plan is gone, A's token is revoked with A's key, and no request pairs it with B's key", () =>
+    asKeyA({}, async (r, useB) => {
       expect((await plan(r)).ok).toBe(true);
       expect((await decide(r, "terminal", { command: "ls" }, "a1")).verdict).toBe("allow");
+      await useB();
+      await until(() => revoked(r) !== undefined);
+      expect(await decide(r, "terminal", { command: "ls" }, "b1")).toMatchObject({ verdict: "deny", message: expect.stringContaining("intent_plan_missing") });
+      expect(revoked(r)?.headers.get("x-api-key")).toBe("ak_A");
+      expect(revoked(r)?.body).toMatchObject({ token: "jwt-for-ak_A", planId: "plan-for-ak_A" });
+      expect(r.seen.filter((s) => s.headers.get("x-api-key") === "ak_B" && JSON.stringify(s.body ?? null).includes("jwt-for-ak_A"))).toEqual([]);
+    }), 20_000);
 
-      save(url, "ak_B");
-      await until(() => r.seen.some((s) => s.headers.get("x-api-key") === "ak_B"));
-      await until(() => r.seen.some((s) => s.path === "/v1/trust/revoke"));
-
-      const refused = await decide(r, "terminal", { command: "ls" }, "b1");
-      expect(refused.verdict).toBe("deny");
-      expect(String(refused.message)).toContain("intent_plan_missing");
-
-      const revoke = r.seen.find((s) => s.path === "/v1/trust/revoke")!;
-      expect(revoke.headers.get("x-api-key")).toBe("ak_A");
-      expect(revoke.body).toMatchObject({ token: "jwt-for-ak_A", planId: "plan-for-ak_A" });
-      const crossed = r.seen.filter((s) => s.headers.get("x-api-key") === "ak_B" && JSON.stringify(s.body ?? null).includes("jwt-for-ak_A"));
-      expect(crossed).toEqual([]);
-    } finally {
-      sandbox.cleanup();
-    }
-  }, 20_000);
-
-  test("a mint that finishes after the login changed installs no plan, and its token is revoked with the key that minted it", async () => {
-    const sandbox = sandboxHome();
-    const save = (backend: string, apiKey: string) => saveLoginProfile({ backend, product: "armorhermes", apiKey, email: "dev@acme.test", userId: "user-1", orgId: "org-1" });
-    let url = "";
-    try {
-      const r = await rig({ enforcementMode: "enforce" }, { mintDelayMs: 600, signIn: (backend) => ((url = backend), save(backend, "ak_A")) });
-      await until(() => readPosture(r).mode === "enforce");
+  test("a mint that finishes after the login changed installs no plan, and its token is revoked with the key that minted it", () =>
+    asKeyA({ mintDelayMs: 600 }, async (r, useB) => {
       const registering = plan(r);
       await until(() => r.seen.some((s) => s.path === "/v1/tokens"));
-      save(url, "ak_B");
-      await until(() => r.seen.some((s) => s.headers.get("x-api-key") === "ak_B"));
-      const reply = await registering;
-      expect(reply.ok).toBe(false);
-      expect(String(reply.text)).toContain("login changed");
-      await until(() => r.seen.some((s) => s.path === "/v1/trust/revoke"));
-      expect(r.seen.find((s) => s.path === "/v1/trust/revoke")!.headers.get("x-api-key")).toBe("ak_A");
-      const refused = await decide(r, "terminal", { command: "ls" }, "b2");
-      expect(String(refused.message)).toContain("intent_plan_missing");
-    } finally {
-      sandbox.cleanup();
-    }
-  }, 20_000);
+      await useB();
+      expect(await registering).toMatchObject({ ok: false, text: expect.stringContaining("login changed") });
+      await until(() => revoked(r) !== undefined);
+      expect(revoked(r)?.headers.get("x-api-key")).toBe("ak_A");
+      expect(String((await decide(r, "terminal", { command: "ls" }, "b2")).message)).toContain("intent_plan_missing");
+    }), 20_000);
+
+  test("a mint refused as expired after the login changed does not expire the new login", () =>
+    asKeyA({ mintDelayMs: 600, expiredKey: "ak_A" }, async (r, useB) => {
+      const registering = plan(r);
+      await until(() => r.seen.some((s) => s.path === "/v1/tokens"));
+      await useB();
+      expect(await registering).toMatchObject({ ok: false, text: expect.stringContaining("login changed") });
+      await plan(r);
+      expect(r.seen.filter((s) => s.path === "/v1/tokens").map((s) => s.headers.get("x-api-key"))).toEqual(["ak_A", "ak_B"]);
+      expect(revoked(r)).toBeUndefined();
+    }), 20_000);
 });

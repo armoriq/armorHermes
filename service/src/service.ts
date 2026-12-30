@@ -307,12 +307,12 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   const sdkBackend = createSdkBackend({ edge: edgeFor, mintPolicy: () => undefined });
   const intentBackend: IntentBackend = {
     ...sdkBackend,
-    // A mint that finishes after the login changed must not install its plan, and the token it got is
-    // revoked with the key that minted it.
+    // A mint that finishes after the login changed must not install its plan or expire the new login, and
+    // a token it got is revoked with the key that minted it.
     async mint(login, draft, contextId) {
       const minted = await sdkBackend.mint(login, draft, contextId);
-      if (!minted.ok || stateBinding() === loginBinding(login)) return minted;
-      void sdkBackend.revoke(login, minted.value.planId, "the login changed while the plan was issued");
+      if (stateBinding() === loginBinding(login)) return minted;
+      if (minted.ok && minted.value.planId) void sdkBackend.revoke(login, minted.value.planId, "the login changed while the plan was issued");
       return { ok: false, retryable: true, reason: "the ArmorIQ login changed while the plan was being issued" };
     },
   };
