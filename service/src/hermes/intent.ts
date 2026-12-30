@@ -10,7 +10,7 @@ import { HERMES_VOCABULARY, mcpPair } from "./tools.ts";
 export const MAX_REVISIONS_PER_TURN = 2;
 const PLAN_TOOL = "armoriq_register_intent_plan";
 const MAX_DELEGATION_SECONDS = 86_400;
-// redactText is quadratic on hostile input and a plan can be 1 MiB, so nothing longer than this is scanned.
+// A plan can be 1 MiB and is checked while other calls wait, so nothing longer than this is scanned.
 const MAX_SCANNED_CHARS = 8000;
 // Bounds for the whole plan. SENSITIVE_KEY is the name rule of armorhermes/observe.py.
 const [MAX_STEPS, MAX_NAME_CHARS, MAX_PATH_CHARS, SCAN_BUDGET_CHARS] = [200, 256, 4096, 64_000];
@@ -76,6 +76,7 @@ const redactHead = (text: string): string => redactText(text.slice(0, MAX_SCANNE
 
 // Raw strings are scanned, since JSON escaping hides secrets; the keyed JSON form catches one by its key name.
 function holdsSecret(value: unknown, key = ""): boolean {
+  if (key.length > MAX_NAME_CHARS) return true; // too long to scan again for every entry under it
   if (SENSITIVE_KEY.test(key) && value !== null && value !== "" && (typeof value !== "object" || Object.keys(value).length > 0)) return true;
   if (typeof value === "string") {
     const keyed = JSON.stringify({ [key]: value });

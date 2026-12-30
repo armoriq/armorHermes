@@ -13,7 +13,8 @@ const SECRET_PATTERNS = [
   /\b(?:sk|rk|pk)[-_](?:live|test|proj|ant)?[-_]?[A-Za-z0-9_\-]{16,}/g,
   /\bak_[A-Za-z0-9_\-]{16,}\b/g,
   /\b(?:AIza[\w\-]{35}|(?:hf_|npm_|xai-)[A-Za-z0-9]{20,}|glpat-[\w\-]{20,}|xox[abprs]-[A-Za-z0-9\-]{10,}|github_pat_\w{20,})/g,
-  /\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b/g,
+  // The lookahead asks once per run of characters whether two dotted parts follow; asking at every `eyJ` is quadratic.
+  /(?<![\w\-])(?=[\w\-]+\.[\w\-]{8,}\.[\w\-]{8,})([\w\-]*?)\beyJ[\w\-]{8,}\.[\w\-]{8,}\.[\w\-]{8,}\b/g,
 ];
 
 const PEM_BEGIN = "-----BEGIN ";
