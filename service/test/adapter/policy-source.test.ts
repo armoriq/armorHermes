@@ -5,7 +5,9 @@ import { join } from "node:path";
 import type { BackendAccess } from "../../src/adapter/backend-http.ts";
 import type { SessionID, ToolCall as CoreToolCall } from "../../src/core/types.ts";
 import { createPolicySource, type OrgMode, type PolicySource } from "../../src/adapter/policy-source.ts";
-import { stubBackend } from "./support/backend.ts";
+import { accessOver } from "../support/access.ts";
+import { createEdges } from "../../src/adapter/edge.ts";
+import { TEST_CLIENT, type EdgeCall, type EdgeReply } from "../support/edge.ts";
 import { compilePolicy, DEFAULT_POLICY_SOURCE } from "../../src/core/policy.ts";
 import { HERMES_VOCABULARY } from "../../src/hermes/tools.ts";
 
@@ -23,7 +25,13 @@ const forbid = (id: string, tool: string) => ({
 });
 
 // The backend route for the active org policy.
-const active = (version: number, policy: unknown) => Response.json({ version, policy, updatedBy: "dashboard", publishedAt: policy ? "2026-10-12T10:00:00.000Z" : null });
+const active = (version: number, policy: unknown): EdgeReply => ({ body: { version, policy, updatedBy: "dashboard", publishedAt: policy ? "2026-10-12T10:00:00.000Z" : null } });
+
+// The SDK's real edge answering the one route this source reads.
+function stubBackend(answer: (call: EdgeCall) => EdgeReply | Promise<EdgeReply>) {
+  const backend = accessOver(answer);
+  return { ...backend, seen: backend.calls };
+}
 
 let dir = "";
 const cleanups: (() => void)[] = [];
@@ -96,11 +104,11 @@ describe("local policy file", () => {
   });
 });
 
-describe("org policy from GET /policies/profiles/active", () => {
-  test("a confirmed org policy wins over the local file and is pulled with the API key and client header", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, forbid("org-no-shell", "terminal")) });
+describe("org policy from the profilesActive route", () => {
+  test("a confirmed org policy wins over the local file and is pulled with the API key and client header on the SDK's route", async () => {
+    const backend = stubBackend(() => active(3, forbid("org-no-shell", "terminal")));
     cleanups.push(backend.stop);
-    const { src } = source({ file: forbid("local-no-writes", "write_file"), access: () => ({ login: backend.login, client: "armorhermes/0.1.0" }) });
+    const { src } = source({ file: forbid("local-no-writes", "write_file"), access: backend.access });
 
     expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
     expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
@@ -109,17 +117,18 @@ describe("org policy from GET /policies/profiles/active", () => {
 
     const req = backend.seen[0];
     expect(req?.method).toBe("GET");
-    expect(req?.headers.get("x-api-key")).toBe("ak_test_0123456789");
-    expect(req?.headers.get("authorization")).toBe("Bearer ak_test_0123456789");
-    expect(req?.headers.get("x-armoriq-client")).toBe("armorhermes/0.1.0");
+    expect(req?.headers.get("x-api-key")).toBe("ak_test");
+    expect(req?.path).toBe("/v1/policy/profiles/active");
+    expect(req?.headers.get("x-armoriq-client")).toStartWith("armorhermes/");
+    expect(req?.headers.get("x-armoriq-transport")).toStartWith("sdk/");
   });
 
   test("an answer without a Tools mode confirms Block, and one with a mode confirms that mode", async () => {
     let mode: string | undefined;
-    const backend = stubBackend({ "GET /policies/profiles/active": () => (mode ? Response.json({ version: 0, policy: null, enforcementMode: mode }) : active(0, null)) });
+    const backend = stubBackend(() => (mode ? { body: { version: 0, policy: null, enforcementMode: mode } } : active(0, null)));
     cleanups.push(backend.stop);
     const seen: OrgMode[] = [];
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }), onOrgMode: (m) => seen.push(m) });
+    const { src } = source({ access: backend.access, onOrgMode: (m) => seen.push(m) });
     await src.refresh();
     mode = "shadow";
     await src.refresh();
@@ -127,9 +136,9 @@ describe("org policy from GET /policies/profiles/active", () => {
   });
 
   test("an org with no confirmed policy (policy:null) keeps the local policy", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(0, null) });
+    const backend = stubBackend(() => active(0, null));
     cleanups.push(backend.stop);
-    const { src } = source({ file: forbid("local", "write_file"), access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ file: forbid("local", "write_file"), access: backend.access });
     expect(await src.refresh()).toEqual({ kind: "no_backend_policy" });
     expect(src.current().origin).toBe("file");
   });
@@ -137,7 +146,7 @@ describe("org policy from GET /policies/profiles/active", () => {
   test("a confirmed org policy wins over a local change", async () => {
     const org = forbid("org-no-shell", "terminal");
     const local = { ...forbid("local-no-writes", "write_file"), defaults: { decision: "allow" } };
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    const backend = stubBackend(() => active(3, org));
     cleanups.push(backend.stop);
     const file = {
       version: 1,
@@ -146,7 +155,7 @@ describe("org policy from GET /policies/profiles/active", () => {
       policy: local,
       history: [{ version: 1, updatedAt: "x", updatedBy: "user", reason: "default allow", policy: local }],
     };
-    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ file, access: backend.access });
 
     expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
     expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
@@ -156,7 +165,7 @@ describe("org policy from GET /policies/profiles/active", () => {
   test("a state file last written by a sync takes the org policy", async () => {
     const synced = forbid("from-org", "terminal");
     const org = forbid("org-no-shell", "terminal");
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    const backend = stubBackend(() => active(3, org));
     cleanups.push(backend.stop);
     const file = {
       version: 1,
@@ -165,7 +174,7 @@ describe("org policy from GET /policies/profiles/active", () => {
       policy: synced,
       history: [{ version: 1, updatedAt: "x", updatedBy: "dashboard-sync", reason: "pulled", policy: synced }],
     };
-    const { src } = source({ file, access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ file, access: backend.access });
 
     expect(await src.refresh()).toMatchObject({ kind: "applied", version: 3 });
     expect(src.current()).toMatchObject({ origin: "backend", backendVersion: 3 });
@@ -174,9 +183,9 @@ describe("org policy from GET /policies/profiles/active", () => {
 
   test("an admin unpublishing the policy drops it on the next refresh", async () => {
     let policy: unknown = forbid("org", "terminal");
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });
+    const backend = stubBackend(() => active(policy ? 1 : 0, policy));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ access: backend.access });
     await src.refresh();
     expect(src.current().origin).toBe("backend");
     policy = null;
@@ -185,14 +194,14 @@ describe("org policy from GET /policies/profiles/active", () => {
   });
 
   test.each([
-    ["a 500", () => Response.json({ message: "boom" }, { status: 500 })],
-    ["a 401", () => Response.json({ message: "Invalid API key" }, { status: 401 })],
+    ["a 500", (): EdgeReply => ({ status: 500, body: { message: "boom" } })],
+    ["a 401", (): EdgeReply => ({ status: 401, body: { message: "Invalid API key" } })],
     ["an invalid org policy", () => active(4, { schemaVersion: "armor.policy.v9" })],
   ])("%s keeps the org policy already enforced", async (_label, failing) => {
     let fail = false;
-    const backend = stubBackend({ "GET /policies/profiles/active": () => (fail ? failing() : active(2, forbid("org", "terminal"))) });
+    const backend = stubBackend(() => (fail ? failing() : active(2, forbid("org", "terminal"))));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ access: backend.access });
     await src.refresh();
     fail = true;
     expect((await src.refresh()).kind).toBe("failed");
@@ -200,16 +209,18 @@ describe("org policy from GET /policies/profiles/active", () => {
   });
 
   test("an unreachable backend keeps the local policy", async () => {
-    const { src } = source({ file: forbid("local", "write_file"), access: () => ({ login: { backend: "http://127.0.0.1:1", apiKey: "k", userId: "", orgId: "", email: "", deviceId: "", deviceName: "" }, client: "c" }) });
+    const login = { backend: "http://127.0.0.1:1", apiKey: "k", userId: "", orgId: "", email: "", deviceId: "", deviceName: "" };
+    const edge = createEdges(TEST_CLIENT, { proxyUrl: login.backend, csrgUrl: login.backend })(login);
+    const { src } = source({ file: forbid("local", "write_file"), access: () => ({ login, edge }) });
     expect((await src.refresh()).kind).toBe("failed");
     expect(src.current().origin).toBe("file");
   });
 
   test("logging out drops the org policy", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(1, forbid("org", "terminal")) });
+    const backend = stubBackend(() => active(1, forbid("org", "terminal")));
     cleanups.push(backend.stop);
     let loggedIn = true;
-    const { src } = source({ access: () => (loggedIn ? { login: backend.login, client: "c" } : null) });
+    const { src } = source({ access: () => (loggedIn ? backend.access() : null) });
     await src.refresh();
     loggedIn = false;
     expect(await src.refresh()).toEqual({ kind: "skipped", reason: "not logged in" });
@@ -218,31 +229,29 @@ describe("org policy from GET /policies/profiles/active", () => {
 
   test("a pull that returns after the key changed is discarded", async () => {
     let apiKey = "ak_old";
-    const backend = stubBackend({
-      "GET /policies/profiles/active": async () => {
-        apiKey = "ak_new";
-        return active(1, forbid("old-org", "terminal"));
-      },
+    const backend = stubBackend(async () => {
+      apiKey = "ak_new";
+      return active(1, forbid("old-org", "terminal"));
     });
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: { ...backend.login, apiKey }, client: "c" }) });
+    const { src } = source({ access: () => ({ login: { ...backend.login, apiKey }, edge: backend.edge }) });
     expect(await src.refresh()).toEqual({ kind: "skipped", reason: "login changed" });
     expect(src.current().origin).toBe("default");
   });
 
   test("concurrent refreshes share one request", async () => {
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(1, forbid("org", "terminal")) });
+    const backend = stubBackend(() => active(1, forbid("org", "terminal")));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ access: backend.access });
     await Promise.all([src.refresh(), src.refresh(), src.refresh()]);
     expect(backend.seen.length).toBe(1);
   });
 
   test("the refresh timer picks up a newly confirmed policy without a restart", async () => {
     let policy: unknown = null;
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 5 : 0, policy) });
+    const backend = stubBackend(() => active(policy ? 5 : 0, policy));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }), refreshMs: 20 });
+    const { src } = source({ access: backend.access, refreshMs: 20 });
     policy = forbid("org", "terminal");
     await until(() => src.current().origin === "backend");
     expect(src.current().backendVersion).toBe(5);
@@ -252,9 +261,9 @@ describe("org policy from GET /policies/profiles/active", () => {
 describe("remoteSource", () => {
   test("keeps the raw org policy for an explicit sync", async () => {
     const org = forbid("org-no-shell", "terminal");
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(3, org) });
+    const backend = stubBackend(() => active(3, org));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ access: backend.access });
     expect(src.remoteSource()).toBeNull();
     await src.refresh();
     expect(src.remoteSource()).toEqual({ policy: org, version: 3 });
@@ -262,9 +271,9 @@ describe("remoteSource", () => {
 
   test("drops it when the org has no confirmed policy", async () => {
     let policy: unknown = forbid("org", "terminal");
-    const backend = stubBackend({ "GET /policies/profiles/active": () => active(policy ? 1 : 0, policy) });
+    const backend = stubBackend(() => active(policy ? 1 : 0, policy));
     cleanups.push(backend.stop);
-    const { src } = source({ access: () => ({ login: backend.login, client: "c" }) });
+    const { src } = source({ access: backend.access });
     await src.refresh();
     policy = null;
     await src.refresh();

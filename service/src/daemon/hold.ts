@@ -1,4 +1,4 @@
-import { backendRequest, type BackendAccess, type Fetch } from "../adapter/backend-http.ts";
+import { legacyRequest as backendRequest, type LegacyAccess as BackendAccess, type Fetch } from "../adapter/backend-http.ts";
 import type { Log } from "../core/types.ts";
 import type { HeldCall, HermesDecision, HoldResolver } from "../hermes/decide.ts";
 import { createHash, randomUUID } from "node:crypto";

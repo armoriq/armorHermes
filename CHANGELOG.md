@@ -4,6 +4,11 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- **Custom backends need two more settings.** With an `ARMORIQ_BACKEND_URL` that is not an ArmorIQ production or staging backend, the installer now requires `ARMORIQ_PROXY_URL` and `ARMORIQ_CSRG_URL`. An existing install on such a backend must be reinstalled with both; until then Block mode allows only read calls.
+- An MCP server seen for the first time is no longer sent to ArmorIQ for registration; the backend has no such route. It is still blocked until it is approved.
+
 ## [0.1.4] - 2026-12-08
 
 ### Fixed

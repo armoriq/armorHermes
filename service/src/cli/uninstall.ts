@@ -3,7 +3,6 @@
 // lock it changes nothing: only the admin can edit /etc/hermes.
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { profileName, removeProfile } from "@armoriq/sdk/dist/credentials.js";
 import { resolveBackend } from "../daemon/auth.ts";
 import { QUIET_LOG, readConfig } from "../daemon/config.ts";
 import { resolvePaths, type Env } from "../paths.ts";
@@ -20,7 +19,7 @@ export interface UninstallDeps {
   readonly platform: NodeJS.Platform;
   readonly run: Run;
   readonly uid?: number;
-  readonly logout?: (backend: string) => void;
+  readonly logout?: (backend: string) => void | Promise<void>;
 }
 
 
@@ -68,11 +67,13 @@ export function orgLocked(env: Env): boolean {
   }
 }
 
-export function logoutProduct(backend: string): void {
+// The root of the SDK is not on the plugin entry, and it is heavy, so it loads only here.
+export async function logoutProduct(backend: string): Promise<void> {
+  const { profileName, removeProfile } = await import("@armoriq/sdk");
   removeProfile(profileName(backend, PRODUCT));
 }
 
-export function uninstallFromHome(opts: UninstallOptions, deps: UninstallDeps): void {
+export async function uninstallFromHome(opts: UninstallOptions, deps: UninstallDeps): Promise<void> {
   if (orgLocked(opts.env)) {
     throw new Error("ArmorHermes is locked by your organisation. Ask your admin to run the installer with --org-remove first. Nothing was changed.");
   }
@@ -88,7 +89,7 @@ export function uninstallFromHome(opts: UninstallOptions, deps: UninstallDeps): 
     throw new Error(`hermes plugins remove ${PRODUCT} failed${removed.output ? `: ${removed.output}` : ""}. Run it yourself, then uninstall again. Nothing was changed.`);
   }
   uninstallService({ platform: deps.platform, paths, run: deps.run, ...(deps.uid === undefined ? {} : { uid: deps.uid }) });
-  if (opts.logout) (deps.logout ?? logoutProduct)(backend);
+  if (opts.logout) await (deps.logout ?? logoutProduct)(backend);
   for (const dir of [paths.binDir, `${paths.binDir}.prev`]) rmSync(dir, { recursive: true, force: true });
   if (opts.purge) {
     rmSync(paths.stateDir, { recursive: true, force: true });

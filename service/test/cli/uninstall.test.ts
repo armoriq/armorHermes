@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { saveLoginProfile } from "@armoriq/sdk";
+import { loadLoginContext } from "@armoriq/sdk/plugin";
 import { resolvePaths } from "../../src/paths.ts";
+import { sandboxHome } from "../daemon/sandbox.ts";
 import type { Run } from "../../src/cli/service.ts";
 import { orgLocked, uninstallFromHome, type UninstallDeps } from "../../src/cli/uninstall.ts";
 
@@ -47,11 +50,11 @@ function harness(home: string, managed: string, over: Partial<UninstallDeps> = {
 const clean = (home: string) => rmSync(home, { recursive: true, force: true });
 
 describe("uninstallFromHome", () => {
-  test("removes the service, plugin and binaries but keeps the login and data", () => {
+  test("removes the service, plugin and binaries but keeps the login and data", async () => {
     const h = makeHome();
     const t = harness(h.home, h.managed);
     try {
-      uninstallFromHome({ env: t.env, purge: false, logout: false }, t.deps);
+      await uninstallFromHome({ env: t.env, purge: false, logout: false }, t.deps);
       expect(existsSync(h.paths.binDir)).toBe(false);
       expect(existsSync(path.join(h.home, ".armoriq", "credentials.json"))).toBe(true);
       expect(existsSync(path.join(h.paths.stateDir, "policy.json"))).toBe(true);
@@ -63,11 +66,11 @@ describe("uninstallFromHome", () => {
     }
   });
 
-  test("--purge deletes the product data but still keeps the credential store", () => {
+  test("--purge deletes the product data but still keeps the credential store", async () => {
     const h = makeHome();
     const t = harness(h.home, h.managed);
     try {
-      uninstallFromHome({ env: t.env, purge: true, logout: false }, t.deps);
+      await uninstallFromHome({ env: t.env, purge: true, logout: false }, t.deps);
       expect(existsSync(h.paths.stateDir)).toBe(false);
       expect(existsSync(path.join(h.home, ".armoriq", "credentials.json"))).toBe(true);
     } finally {
@@ -75,11 +78,11 @@ describe("uninstallFromHome", () => {
     }
   });
 
-  test("--logout removes only the ArmorHermes profile for the configured backend", () => {
+  test("--logout removes only the ArmorHermes profile for the configured backend", async () => {
     const h = makeHome({ channel: "dev" });
     const t = harness(h.home, h.managed);
     try {
-      uninstallFromHome({ env: t.env, purge: false, logout: true }, t.deps);
+      await uninstallFromHome({ env: t.env, purge: false, logout: true }, t.deps);
       expect(t.logouts).toEqual(["https://staging-api.armoriq.ai"]);
       expect(existsSync(path.join(h.home, ".armoriq", "credentials.json"))).toBe(true);
     } finally {
@@ -87,11 +90,11 @@ describe("uninstallFromHome", () => {
     }
   });
 
-  test("under an org lock it stops with the admin message and changes nothing", () => {
+  test("under an org lock it stops with the admin message and changes nothing", async () => {
     const h = makeHome({ locked: true });
     const t = harness(h.home, h.managed);
     try {
-      expect(() => uninstallFromHome({ env: t.env, purge: true, logout: true }, t.deps)).toThrow(/Ask your admin to run the installer with --org-remove first/);
+      await expect(uninstallFromHome({ env: t.env, purge: true, logout: true }, t.deps)).rejects.toThrow(/Ask your admin to run the installer with --org-remove first/);
       expect(existsSync(h.paths.binDir)).toBe(true);
       expect(existsSync(path.join(h.paths.stateDir, "policy.json"))).toBe(true);
       expect(t.calls).toEqual([]);
@@ -138,23 +141,23 @@ describe("orgLocked reads plugins.enabled", () => {
 });
 
 describe("uninstall order", () => {
-  test("a failed plugin removal changes nothing and names the manual command", () => {
+  test("a failed plugin removal changes nothing and names the manual command", async () => {
     const { home, paths, managed } = makeHome();
     mkdirSync(path.join(home, ".hermes", "plugins", "armorhermes"), { recursive: true });
     const h = harness(home, managed, { run: (cmd) => (cmd[2] === "remove" ? { code: 1, output: "locked file" } : { code: 0, output: "" }) });
     try {
-      expect(() => uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps)).toThrow(/hermes plugins remove armorhermes.*Nothing was changed/s);
+      await expect(uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps)).rejects.toThrow(/hermes plugins remove armorhermes.*Nothing was changed/s);
       expect(existsSync(paths.binDir)).toBe(true);
     } finally {
       clean(home);
     }
   });
 
-  test("the plugin is removed before the service and the binaries", () => {
+  test("the plugin is removed before the service and the binaries", async () => {
     const { home, managed } = makeHome();
     const h = harness(home, managed);
     try {
-      uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps);
+      await uninstallFromHome({ env: h.env, purge: false, logout: false }, h.deps);
       const remove = h.calls.findIndex((cmd) => cmd[2] === "remove");
       const bootout = h.calls.findIndex((cmd) => cmd[1] === "bootout");
       expect(remove).toBeGreaterThanOrEqual(0);
@@ -164,14 +167,14 @@ describe("uninstall order", () => {
     }
   });
 
-  test("--purge also deletes the anonymous ping's claim files", () => {
+  test("--purge also deletes the anonymous ping's claim files", async () => {
     const { home, managed } = makeHome();
     const reach = path.join(home, ".armoriq", "reach", "v1", "armorhermes");
     mkdirSync(path.join(reach, "production"), { recursive: true });
     mkdirSync(path.join(home, ".armoriq", "reach", "v1", "otherproduct"), { recursive: true });
     const h = harness(home, managed);
     try {
-      uninstallFromHome({ env: h.env, purge: true, logout: false }, h.deps);
+      await uninstallFromHome({ env: h.env, purge: true, logout: false }, h.deps);
       expect(existsSync(reach)).toBe(false);
       expect(existsSync(path.join(home, ".armoriq", "reach", "v1", "otherproduct"))).toBe(true);
     } finally {
@@ -180,3 +183,23 @@ describe("uninstall order", () => {
   });
 });
 
+
+describe("uninstall --logout through the SDK", () => {
+  test("removes the ArmorHermes profile for the configured backend and no other", async () => {
+    const sandbox = sandboxHome();
+    const h = makeHome({ channel: "dev" });
+    try {
+      for (const [backend, product] of [["https://staging-api.armoriq.ai", "armorhermes"], ["https://staging-api.armoriq.ai", "armorclaude"]] as const) {
+        saveLoginProfile({ backend, product, apiKey: `ak_${product}`, email: "dev@acme.test", userId: "u", orgId: "o" });
+      }
+      const t = harness(h.home, h.managed);
+      delete (t.deps as { logout?: unknown }).logout;
+      await uninstallFromHome({ env: t.env, purge: false, logout: true }, t.deps);
+      expect(loadLoginContext({ backend: "https://staging-api.armoriq.ai", product: "armorhermes" })?.profile).toBeUndefined();
+      expect(loadLoginContext({ backend: "https://staging-api.armoriq.ai", product: "armorclaude" })?.profile?.apiKey).toBe("ak_armorclaude");
+    } finally {
+      clean(h.home);
+      sandbox.cleanup();
+    }
+  });
+});

@@ -30,7 +30,7 @@ afterEach(async () => {
 
 async function rig(mode: Mode): Promise<Rig> {
   const seen: Seen[] = [];
-  const server = Bun.serve({
+  const server = Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
@@ -38,11 +38,11 @@ async function rig(mode: Mode): Promise<Rig> {
       const body = text ? JSON.parse(text) : undefined;
       seen.push({ method: req.method, path: url.pathname, body, headers: req.headers });
       const route = `${req.method} ${url.pathname}`;
-      if (route === "GET /policies/profiles/active") {
+      if (route === "GET /v1/policy/profiles/active") {
         return Response.json({ version: 1, policy: NO_RM, updatedBy: "dashboard", publishedAt: "2026-12-01T00:00:00.000Z", ...mode });
       }
-      if (route === "GET /policy/bundles/current") return Response.json(bundleOf([]));
-      if (route === "GET /mcp/my-servers") return Response.json({ success: true, data: [] });
+      if (route === "GET /v1/policy/bundle") return Response.json(bundleOf([]));
+      if (route === "GET /v1/mcp/servers") return Response.json({ success: true, data: [] });
       if (route === "POST /iap/sdk/token") {
         const now = Math.floor(Date.now() / 1000);
         return Response.json({
@@ -57,9 +57,10 @@ async function rig(mode: Mode): Promise<Rig> {
       return Response.json({ message: `Cannot ${route}` }, { status: 404 });
     },
   });
+  const url = `http://127.0.0.1:${server.port}`;
   const home = mkdtempSync(path.join(tmpdir(), "ah-e2e-"));
   mkdirSync(path.join(home, ".armoriq", "armorhermes"), { recursive: true, mode: 0o700 });
-  const env = { HOME: home, ARMORIQ_BACKEND_URL: `http://127.0.0.1:${server.port}`, ARMORIQ_API_KEY: "ak_test_e2e" };
+  const env = { HOME: home, ARMORIQ_BACKEND_URL: url, ARMORIQ_PROXY_URL: url, ARMORIQ_CSRG_URL: url, ARMORIQ_API_KEY: "ak_test_e2e" };
   const service = await startService({ env, log: memoryLog() });
   const r: Rig = {
     service,
@@ -72,7 +73,7 @@ async function rig(mode: Mode): Promise<Rig> {
     },
   };
   rigs.push(r);
-  await until(() => readPosture(r).signed_in === true && seen.some((s) => s.path === "/policies/profiles/active"));
+  await until(() => readPosture(r).signed_in === true && seen.some((s) => s.path === "/v1/policy/profiles/active"));
   return r;
 }
 
@@ -124,9 +125,10 @@ describe("monitor mode against a stub backend (workspace in shadow)", () => {
     const r = await rig({ enforcementMode: "shadow" });
     await until(() => readPosture(r).mode === "monitor");
     expect(await status(r)).toContain("Mode: Quiet (monitor)");
-    const first = r.seen.find((s) => s.path === "/policies/profiles/active")!;
-    expect(first.headers.get("authorization")).toBe("Bearer ak_test_e2e");
+    const first = r.seen.find((s) => s.path === "/v1/policy/profiles/active")!;
     expect(first.headers.get("x-api-key")).toBe("ak_test_e2e");
+    expect(first.headers.get("x-armoriq-client")).toStartWith("armorhermes/");
+    expect(first.headers.get("x-armoriq-monitor-aware")).toBe("1");
   });
 
   test("a call the policy forbids, and one with no plan, still run", async () => {
