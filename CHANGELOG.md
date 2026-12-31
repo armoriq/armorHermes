@@ -14,6 +14,10 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ### Fixed
 
+- **Audit rows of held calls and plan changes reach ArmorIQ.** The backend has no `held` status and refused every such row. A held call is now sent as `blocked` with its `approval_required` reason, rows still queued included; a plan change is sent as `success`.
+- A late answer to an upload of the previous login no longer signs out the new one.
+- Token usage is kept, not set aside, while no proxy address is known.
+- A held call that is retried after its plan was revoked is checked again with the current plan.
 - Signing in with another key drops the plans signed under the old one, and revokes their tokens with the key that minted them.
 - A 401 that does not reject the key itself no longer signs the user out; it counts as an unreachable backend.
 

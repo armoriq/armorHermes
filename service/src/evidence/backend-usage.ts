@@ -47,13 +47,14 @@ export async function createUsageClient(login: Login, uploads: Uploads): Promise
   const client = usageClient(uploads.edge(login), login.apiKey);
   const result = <T>(r: UsageCallResult<T>): UsageResult<T> => {
     if (r.ok) return { ok: true, value: r.value };
-    if (r.status !== undefined) uploads.report(r.status, r.reloginRequired ? { error: "relogin_required" } : { message: r.reason });
+    if (r.status !== undefined) uploads.report(r.status, r.reloginRequired ? { error: "relogin_required" } : { message: r.reason }, login);
     return {
       ok: false,
       ...(r.status === undefined ? {} : { status: r.status }),
       // The SDK treats 401, 402 and 403 as final, but they describe the key or the account, not the
       // usage: refusing would set those hours aside for good. Hold them until the key works again.
-      retryable: r.retryable || (r.status !== undefined && AUTH_STATUSES.has(r.status)),
+      // With no proxy address nothing was sent, so that batch waits for one too.
+      retryable: r.retryable || (r.status === undefined ? uploads.edge(login).endpoints.proxy === null : AUTH_STATUSES.has(r.status)),
       ...(r.retryAfterMs === undefined ? {} : { retryAfterMs: r.retryAfterMs }),
       reason: r.reason,
       ...(r.reloginRequired ? { relogin: true } : {}),

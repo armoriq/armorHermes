@@ -96,8 +96,7 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
         action: "plan_revision",
         tool: PLAN_TOOL,
         input: { reason: reason.slice(0, 2000), old_plan_id: previous.id, old_plan_hash: previous.hash, new_plan_hash: plan.hash, revision: plan.revision, ...(trustId ? { trust_id: trustId } : {}) },
-        status: "held",
-        error_message: `plan_revision: ${reason.slice(0, 500)}`,
+        status: "success",
         executed_at: new Date(deps.now()).toISOString(),
       });
     } catch (error) {

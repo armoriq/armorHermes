@@ -27,7 +27,7 @@ import {
 } from "../../src/evidence/backend-usage.ts";
 import type { UsageSnapshot } from "../../src/core/usage.ts";
 import type { SessionID, StepUsage } from "../../src/core/types.ts";
-import { stubBackend, uploads } from "./support.ts";
+import { edgeFor, stubBackend, uploads } from "./support.ts";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "ah-usage-"));
 
@@ -222,6 +222,16 @@ describe("usage client", () => {
     expect(result.ok === false && result.retryable).toBe(true);
     expect(up.reports).toEqual([{ status: 403, body: { error: "relogin_required" } }]);
     backend.stop();
+  });
+
+  test.each<[string, boolean, (l: { backend: string }) => string | null]>([
+    ["with no proxy address is kept for later", true, () => null],
+    ["that is malformed is refused for good", false, (l) => l.backend],
+  ])("a batch %s", async (_label, retryable, proxyOf) => {
+    const login = { backend: "http://127.0.0.1:9", apiKey: "ak_usage_key", userId: "u1", deviceId: "d1", orgId: "o1", email: "e", deviceName: "n" };
+    const client = await createUsageClient(login, uploads(() => login, edgeFor(proxyOf)));
+    const sent = retryable ? client.initialize() : client.send(batch("not-a-generation"));
+    expect(await sent).toMatchObject({ ok: false, retryable });
   });
 
   test("a 409 that asks for a new generation is fenced", async () => {

@@ -35,11 +35,13 @@ export async function postAuditBatch(
   rows: readonly QueuedAuditRow[],
   timeoutMs = BATCH_TIMEOUT_MS,
 ): Promise<CallResult<BatchAck>> {
-  const res = await backendRequest({ edge: uploads.edge(login) }, { route: ROUTES.audit, body: { rows }, budget: "background", timeoutMs });
-  if (res.ok) uploads.report(res.status, res.data);
+  // The backend has no "held" status. Mapped on the wire, so rows already queued on disk go out too.
+  const sent = rows.map((r) => (r.status === "held" ? { ...r, status: "blocked" as const } : r));
+  const res = await backendRequest({ edge: uploads.edge(login) }, { route: ROUTES.audit, body: { rows: sent }, budget: "background", timeoutMs });
+  if (res.ok) uploads.report(res.status, res.data, login);
   // Upload routes are not the key check: a 401 counts only when the backend says the key itself is bad.
-  else if (res.keyRejected) uploads.report(401, { code: "key_rejected" });
-  else if (res.status !== null && res.status !== 401) uploads.report(res.status, res.body);
+  else if (res.keyRejected) uploads.report(401, { code: "key_rejected" }, login);
+  else if (res.status !== null && res.status !== 401) uploads.report(res.status, res.body, login);
   if (!res.ok) {
     if (res.status === null) return { ok: false, retryable: true, reason: `audit batch request failed: ${res.reason}` };
     const after = retryAfterMs(res.headers.get("retry-after"));

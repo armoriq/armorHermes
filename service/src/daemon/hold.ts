@@ -25,6 +25,9 @@ export interface HoldResolverOptions {
   readonly now?: () => number;
 }
 
+// A block for one of these is about the token sent, not the call.
+const TOKEN_GONE: ReadonlySet<unknown> = new Set(["token_revoked", "token_expired"]);
+
 type Scope = { tool: string; mcp: string; args: Record<string, unknown> };
 type Filed = { readonly delegationId: string; readonly jwt: string; readonly expiresAt: number };
 
@@ -99,11 +102,20 @@ export function createHoldResolver(opts: HoldResolverOptions): HoldResolver {
         ...(memo ? { delegation_id: memo.delegationId } : {}),
       },
     });
+    const verdict = record(checked.ok ? checked.data : null);
+    const tokenRefused = checked.ok
+      ? verdict.enforcementAction === "block" && TOKEN_GONE.has(verdict.reason)
+      : !checked.keyRejected && (checked.status === 401 || checked.status === 403);
+    // A replaced plan's token can be revoked while its request is remembered. Forgetting the request
+    // makes the second check send the current token, so it cannot repeat.
+    if (tokenRefused && token !== plan.jwt) {
+      filed.delete(shape);
+      return resolveOnce(held);
+    }
     if (!checked.ok) {
       const next = checked.status === 429 ? "The ArmorIQ backend is rate limiting approval checks; retry later" : `The ArmorIQ backend did not answer the approval check (${checked.reason}); retry later`;
       return hold(held, checked.status === 429 ? "approval check rate limited" : "approval check failed", next);
     }
-    const verdict = record(checked.data);
     const reason = text(verdict.reason) ?? "held";
     if (verdict.allowed === true) {
       // The answer is final, so a later hold of the same call is a new request.
