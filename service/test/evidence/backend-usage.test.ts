@@ -27,6 +27,7 @@ import {
 } from "../../src/evidence/backend-usage.ts";
 import type { UsageSnapshot } from "../../src/core/usage.ts";
 import type { SessionID, StepUsage } from "../../src/core/types.ts";
+import { stubBackend, uploads } from "./support.ts";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "ah-usage-"));
 
@@ -188,48 +189,70 @@ describe("scopeDir", () => {
 });
 
 describe("usage client", () => {
-  const login = { backend: "https://api.test", apiKey: "k", userId: "u1", deviceId: "d1", orgId: "o1", email: "e", deviceName: "n" };
-  const uploads = () => {
-    const reported: number[] = [];
-    return { reported, up: { client: { name: "c", version: "1" }, headers: {}, login: () => null, report: (status: number) => reported.push(status) } };
-  };
-  const sdk = (result: unknown) => ({
-    ArmorIQClient: class {
-      initializeUsageStream() {
-        return Promise.resolve(result);
-      }
-      recordTokenUsageBatch() {
-        return Promise.resolve(result);
-      }
-      recordTokenLatency() {
-        return Promise.resolve(result);
-      }
-    },
-  });
+  // The real usage client over the SDK's edge, against a local server standing for the proxy.
+  function over(reply: (path: string) => { status?: number; body?: unknown }) {
+    const backend = stubBackend({ "POST /v1/usage/*": ({ path }) => reply(path) });
+    const login = { backend: backend.url, apiKey: "ak_usage_key", userId: "u1", deviceId: "d1", orgId: "o1", email: "e", deviceName: "n" };
+    const up = uploads(() => login);
+    return { backend, up, login, client: createUsageClient(login, up) };
+  }
 
   test("401, 402 and 403 are retryable, so the hours are held", async () => {
-    for (const status of [401, 402, 403]) {
-      const { reported, up } = uploads();
-      const client = await createUsageClient(login as never, up as never, (async () => sdk({ ok: false, status, retryable: false, reason: "auth" })) as never);
-      const result = await client.initialize();
+    const cases: Array<[number, unknown]> = [
+      [401, { code: "key_rejected" }],
+      [402, {}],
+      [403, { code: "client_outdated" }],
+    ];
+    for (const [status, body] of cases) {
+      const { backend, up, client } = over(() => ({ status, body }));
+      const result = await (await client).initialize();
       expect(result.ok).toBe(false);
       expect(result.ok === false && result.retryable).toBe(true);
-      expect(reported).toEqual([status]);
+      expect(result.ok === false && result.status).toBe(status);
+      expect(up.reports.map((r) => r.status)).toEqual([status]);
+      backend.stop();
     }
   });
 
+  test("a 403 relogin_required is reported as such and keeps the hours", async () => {
+    const { backend, up, client } = over(() => ({ status: 403, body: { error: "relogin_required", reason: "signed out elsewhere" } }));
+    const result = await (await client).initialize();
+    expect(result.ok === false && result.relogin).toBe(true);
+    // 403 is held like the other account statuses, so the hours wait for the next sign-in.
+    expect(result.ok === false && result.retryable).toBe(true);
+    expect(up.reports).toEqual([{ status: 403, body: { error: "relogin_required" } }]);
+    backend.stop();
+  });
+
   test("a 409 that asks for a new generation is fenced", async () => {
-    const { up } = uploads();
-    const client = await createUsageClient(login as never, up as never, (async () => sdk({ ok: false, status: 409, retryable: false, reason: "initialize the usage stream" })) as never);
-    const result = await client.initialize();
+    const { backend, client } = over(() => ({ status: 409, body: { message: "initialize the usage stream" } }));
+    const result = await (await client).initialize();
     expect(isFenced(result)).toBe(true);
+    backend.stop();
   });
 
   test("a success carries the generation and does not report a status", async () => {
-    const { reported, up } = uploads();
-    const client = await createUsageClient(login as never, up as never, (async () => sdk({ ok: true, status: 200, value: { generation: "g1" } })) as never);
-    expect(await client.initialize()).toEqual({ ok: true, value: { generation: "g1" } });
-    expect(reported).toEqual([]);
+    const generation = randomUUID();
+    const { backend, up, client } = over(() => ({ body: { generation } }));
+    expect(await (await client).initialize()).toEqual({ ok: true, value: { generation } });
+    expect(up.reports).toEqual([]);
+    expect(backend.requests[0]?.path).toBe("/v1/usage/stream");
+    expect(backend.requests[0]?.headers.get("x-api-key")).toBe("ak_usage_key");
+    backend.stop();
+  });
+
+  test("a 503 is retryable", async () => {
+    const { backend, client } = over(() => ({ status: 503, body: { message: "down" } }));
+    const result = await (await client).initialize();
+    expect(result.ok === false && result.retryable).toBe(true);
+    backend.stop();
+  });
+
+  test("a latency upload failure is retryable", async () => {
+    const { backend, client } = over(() => ({ status: 503, body: {} }));
+    const result = await (await client).recordLatency({ product: "armorhermes", sessionId: "s", usageDate: "2026-10-12", deviceId: "d1" } as never);
+    expect(result.ok === false && result.retryable).toBe(true);
+    backend.stop();
   });
 });
 

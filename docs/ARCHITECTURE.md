@@ -19,6 +19,8 @@ armorhermes plugin ── self-protection guard (every mode)
 ArmorIQ local service ── policy, intent plans, holds, audit
   │  HTTPS
   ▼
+ArmorIQ proxy and token service (CSRG), through @armoriq/sdk
+  ▼
 ArmorIQ backend ── workspace policy, intent tokens, approvals, traces
 ```
 

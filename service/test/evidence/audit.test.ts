@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseFailures } from "../../src/evidence/backend-audit.ts";
 import { retryAfterMs } from "../../src/evidence/http.ts";
 import { createAuditPump } from "../../src/evidence/audit-pump.ts";
-import { login, quietLog, stubBackend, tempDir, until, uploads, type Handler } from "./support.ts";
+import { edgeFor, login, quietLog, stubBackend, tempDir, until, uploads, type Handler } from "./support.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FAST = { intervalMs: 60_000, minBackoffMs: 10, maxBackoffMs: 50, stopBudgetMs: 2_000 };
@@ -34,12 +34,12 @@ afterEach(() => {
 });
 
 function setup(handler: Handler, timing: Partial<typeof FAST> = {}) {
-  const backend = stubBackend({ "POST /iap/audit/batch": handler });
+  const backend = stubBackend({ "POST /v1/audit": handler });
   const tmp = tempDir();
   cleanups.push(backend.stop, tmp.cleanup);
   const up = uploads(() => login(backend.url));
   const pump = createAuditPump({ dataDir: tmp.dir, uploads: up, log: quietLog, timing: { ...FAST, ...timing } });
-  return { backend, tmp, up, pump, sent: () => backend.hits("POST", "/iap/audit/batch").map((r) => rowsOf(r.body)) };
+  return { backend, tmp, up, pump, sent: () => backend.hits("POST", "/v1/audit").map((r) => rowsOf(r.body)) };
 }
 
 describe("audit pump", () => {
@@ -140,24 +140,24 @@ describe("audit pump", () => {
 
   test("rows queued while the backend is down are adopted and sent by the next daemon", async () => {
     const tmp = tempDir();
-    const down = stubBackend({ "POST /iap/audit/batch": () => ({ status: 503, body: {} }) });
-    const up = stubBackend({ "POST /iap/audit/batch": ({ body }) => ({ body: { written: rowsOf(body).length, failures: [] } }) });
+    const down = stubBackend({ "POST /v1/audit": () => ({ status: 503, body: {} }) });
+    const up = stubBackend({ "POST /v1/audit": ({ body }) => ({ body: { written: rowsOf(body).length, failures: [] } }) });
     cleanups.push(tmp.cleanup, down.stop, up.stop);
     const first = createAuditPump({ dataDir: tmp.dir, uploads: uploads(() => login(down.url)), log: quietLog, timing: { ...FAST, stopBudgetMs: 300 } });
     first.enqueue(row(9));
     await first.stop();
-    const firstIds = down.hits("POST", "/iap/audit/batch").map((r) => rowsOf(r.body)[0]?.client_row_id);
+    const firstIds = down.hits("POST", "/v1/audit").map((r) => rowsOf(r.body)[0]?.client_row_id);
     const second = createAuditPump({ dataDir: tmp.dir, uploads: uploads(() => login(up.url)), log: quietLog, timing: FAST });
     second.start();
-    await until(() => up.hits("POST", "/iap/audit/batch").length >= 1);
+    await until(() => up.hits("POST", "/v1/audit").length >= 1);
     await second.stop();
-    const resent = rowsOf(up.hits("POST", "/iap/audit/batch")[0]?.body);
+    const resent = rowsOf(up.hits("POST", "/v1/audit")[0]?.body);
     expect(resent.map((r) => r.input)).toEqual([{ command: "echo 9" }]);
     expect(firstIds).toContain(resent[0]?.client_row_id);
   });
 
   test("nothing is sent while logged out", async () => {
-    const backend = stubBackend({ "POST /iap/audit/batch": () => ({ body: { written: 1, failures: [] } }) });
+    const backend = stubBackend({ "POST /v1/audit": () => ({ body: { written: 1, failures: [] } }) });
     const tmp = tempDir();
     cleanups.push(backend.stop, tmp.cleanup);
     const pump = createAuditPump({ dataDir: tmp.dir, uploads: uploads(() => null), log: quietLog, timing: { ...FAST, stopBudgetMs: 200 } });
@@ -166,6 +166,46 @@ describe("audit pump", () => {
     await Bun.sleep(100);
     await pump.stop();
     expect(backend.requests).toHaveLength(0);
+  });
+});
+
+describe("audit over the SDK edge", () => {
+  test("a batch goes to the proxy with the key, never to the login origin, and holds at most 100 rows", async () => {
+    const proxy = stubBackend({ "POST /v1/audit": ({ body }) => ({ body: { written: rowsOf(body).length, failures: [] } }) });
+    const origin = stubBackend({});
+    const tmp = tempDir();
+    cleanups.push(proxy.stop, origin.stop, tmp.cleanup);
+    const up = uploads(() => login(origin.url), edgeFor(() => proxy.url));
+    const pump = createAuditPump({ dataDir: tmp.dir, uploads: up, log: quietLog, timing: FAST });
+    for (let n = 0; n < 150; n++) pump.enqueue(row(n));
+    pump.start();
+    await until(() => (pump.kick(), proxy.hits("POST", "/v1/audit").length >= 2));
+    await pump.stop();
+    expect(proxy.hits("POST", "/v1/audit").map((r) => rowsOf(r.body).length)).toEqual([100, 50]);
+    expect(proxy.hits("POST", "/v1/audit")[0]?.headers.get("x-api-key")).toBe("ak_test_key_for_stub_backend");
+    expect(origin.requests).toHaveLength(0);
+  });
+
+  async function statusReports(status: number, body: unknown): Promise<Array<{ status: number; body: unknown }>> {
+    const { pump, up, sent } = setup(() => ({ status, body }));
+    pump.enqueue(row(1));
+    pump.start();
+    await until(() => sent().length >= 1);
+    await pump.stop();
+    // The pump resends after its backoff, so the same report can repeat.
+    return [...new Map(up.reports.map((r) => [JSON.stringify(r), r])).values()];
+  }
+
+  test("a 401 is reported only when the backend says the key itself is bad", async () => {
+    expect(await statusReports(401, { code: "key_rejected" })).toEqual([{ status: 401, body: { code: "key_rejected" } }]);
+    expect(await statusReports(401, { reason: "no such route" })).toEqual([]);
+    expect(await statusReports(401, {})).toEqual([]);
+  });
+
+  test("other statuses are reported with their body, so relogin_required reaches the auth rules", async () => {
+    const relogin = { error: "relogin_required", reason: "signed in elsewhere" };
+    expect(await statusReports(403, relogin)).toEqual([{ status: 403, body: relogin }]);
+    expect(await statusReports(402, {})).toEqual([{ status: 402, body: null }]);
   });
 });
 

@@ -1,3 +1,4 @@
+import * as sdk from "@armoriq/sdk/plugin";
 import { describe, expect, test } from "bun:test";
 import {
   bucketByHour,
@@ -35,8 +36,8 @@ function step(
 }
 
 describe("usage constants", () => {
-  test("match the SDK 0.8.24 usage_sync limits", () => {
-    expect([MAX_BATCH_SNAPSHOTS, MAX_BATCH_ENTRIES, MAX_BATCH_BYTES]).toEqual([100, 500, 256 * 1024]);
+  test("match the SDK usage limits", () => {
+    expect([MAX_BATCH_SNAPSHOTS, MAX_BATCH_ENTRIES, MAX_BATCH_BYTES]).toEqual([sdk.MAX_BATCH_SNAPSHOTS, sdk.MAX_BATCH_ENTRIES, sdk.MAX_BATCH_BYTES]);
   });
 });
 

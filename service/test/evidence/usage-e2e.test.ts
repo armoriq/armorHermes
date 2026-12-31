@@ -18,14 +18,14 @@ const latency: Array<Record<string, unknown>> = [];
 const generation = crypto.randomUUID();
 
 function stub() {
-  return Bun.serve({
+  return Bun.serve({ hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const url = new URL(request.url);
       const text = await request.text();
       const body = text ? JSON.parse(text) : null;
-      if (request.method === "POST" && url.pathname === "/dashboard/token-usage/stream") return Response.json({ generation });
-      if (request.method === "POST" && url.pathname === "/dashboard/token-usage/batch") {
+      if (request.method === "POST" && url.pathname === "/v1/usage/stream") return Response.json({ generation });
+      if (request.method === "POST" && url.pathname === "/v1/usage/batch") {
         batches.push(body as Record<string, unknown>);
         const b = body as { snapshots: Array<{ sessionId: string; usageDate: string; usageHour: number }>; calls?: Array<{ records: unknown[] }> };
         const sent = (b.calls ?? []).reduce((n, c) => n + c.records.length, 0);
@@ -34,7 +34,7 @@ function stub() {
           ...(sent ? { calls: { stored: sent, duplicates: 0 } } : {}),
         });
       }
-      if (request.method === "POST" && url.pathname === "/dashboard/token-usage/latency") {
+      if (request.method === "POST" && url.pathname === "/v1/usage/latency") {
         latency.push(body as Record<string, unknown>);
         return Response.json({ recorded: true });
       }
@@ -66,6 +66,8 @@ beforeAll(async () => {
   const env = {
     HOME: dir,
     ARMORIQ_BACKEND_URL: `http://127.0.0.1:${server.port}`,
+    ARMORIQ_PROXY_URL: `http://127.0.0.1:${server.port}`,
+    ARMORIQ_CSRG_URL: `http://127.0.0.1:${server.port}`,
     ARMORIQ_API_KEY: KEY,
   };
   const login = readLogin(env, null);

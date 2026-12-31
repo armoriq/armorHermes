@@ -1,8 +1,8 @@
-import { removeProfile, saveLoginProfile } from "@armoriq/sdk/dist/credentials.js";
+import { removeProfile, saveLoginProfile } from "@armoriq/sdk";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createAuth, loginBinding, readLogin, resolveBackend, type Auth, type AuthState } from "../../src/daemon/auth.ts";
+import { createAuth, getCredentialsPath, loginBinding, readLogin, resolveBackend, type Auth, type AuthState } from "../../src/daemon/auth.ts";
 import { DEFAULT_CONFIG, type Config } from "../../src/daemon/config.ts";
 import type { Log } from "../../src/core/types.ts";
 import { sandboxHome } from "./sandbox.ts";
@@ -61,11 +61,11 @@ test("ARMORIQ_API_KEY overrides the stored key and keeps the profile only when i
   expect(readLogin({ ARMORIQ_API_KEY: "ak_env_only" }, STAGING)).toMatchObject({ apiKey: "ak_env_only" });
 });
 
-test("the client header carries the channel and the package version", () => {
+test("the client identity carries the channel and the package version", () => {
   const stable = start();
-  expect(stable.headers).toEqual({ "X-ArmorIQ-Client": `armorhermes/${stable.client.version}`, "X-ArmorIQ-Monitor-Aware": "1" });
+  expect(stable.client).toEqual({ product: "armorhermes", version: expect.stringMatching(/^\d+\.\d+\.\d+/) });
   stable.stop();
-  expect(start({ channel: "dev" }).headers["X-ArmorIQ-Client"]).toMatch(/^armorhermes-dev\/\d+\.\d+\.\d+$/);
+  expect(start({ channel: "dev" }).client).toMatchObject({ product: "armorhermes-dev" });
 });
 
 test("login and logout through the SDK flip the mode within the debounce", async () => {
@@ -204,4 +204,17 @@ test("a mode confirmed under another login is not taken as confirmed for this on
 
 test("signed out has nothing to fail closed on", () => {
   expect(start({}, { ARMORIQ_ORG_MODE: "" }).failClosed()).toBeNull();
+});
+
+test("the credentials file is where the SDK keeps it, under the home directory", () => {
+  expect(getCredentialsPath()).toBe(path.join(sandbox.home, ".armoriq", "credentials.json"));
+});
+
+test("only a 403 with relogin_required marks the login expired, as the SDK reads it", () => {
+  save(STAGING, "armorhermes", "ak_staging");
+  const a = start();
+  a.reportStatus(401, { error: "relogin_required" }, "mint");
+  expect(a.state().kind).not.toBe("relogin_required");
+  a.reportStatus(403, { error: "relogin_required" }, "mint");
+  expect(a.state().kind).toBe("relogin_required");
 });

@@ -10,12 +10,6 @@ export type BackendAccess = {
   readonly edge: Pick<ReadyEdge, "request">;
 };
 
-// The direct call to the backend, until the approval holds move to the SDK's edge.
-export type LegacyAccess = { readonly login: Login; readonly client: string };
-type LegacyResult = { ok: true; status: number; data: unknown; headers: Headers } | { ok: false; status: number | null; reason: string };
-
-const TIMEOUT_MS = 8000;
-
 export type BackendRequest = {
   readonly route: Route;
   readonly params?: Record<string, string>;
@@ -46,41 +40,6 @@ export function stripTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url[end - 1] === "/") end--;
   return end === url.length ? url : url.slice(0, end);
-}
-
-// API-key call, with the client header the backend requires on every call.
-export async function legacyRequest(
-  access: LegacyAccess,
-  request: { method: "GET" | "POST" | "PUT"; path: string; body?: unknown; headers?: Readonly<Record<string, string>>; fetch?: Fetch; timeoutMs?: number },
-): Promise<LegacyResult> {
-  const doFetch: Fetch = request.fetch ?? ((input, init) => fetch(input, init));
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), request.timeoutMs ?? TIMEOUT_MS);
-  try {
-    const res = await doFetch(`${stripTrailingSlashes(access.login.backend)}${request.path}`, {
-      method: request.method,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${access.login.apiKey}`,
-        "X-API-Key": access.login.apiKey,
-        "X-ArmorIQ-Client": access.client,
-        // This build runs Monitor itself, so the backend sends the real policy and the workspace mode.
-        "X-ArmorIQ-Monitor-Aware": "1",
-        ...request.headers,
-      },
-      ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
-      signal: controller.signal,
-    });
-    const data: unknown = await res.json().catch(() => null);
-    // 304 answers a conditional GET; the caller kept the body it validated.
-    if (!res.ok && res.status !== 304) return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
-    return { ok: true, status: res.status, data, headers: res.headers };
-  } catch (error) {
-    const reason = controller.signal.aborted ? `timed out after ${request.timeoutMs ?? TIMEOUT_MS} ms` : String(error);
-    return { ok: false, status: null, reason };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function toHeaders(raw: unknown): Headers {
