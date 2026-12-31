@@ -78,7 +78,7 @@ class StubDaemon:
 
 def script(home: Path) -> list:
     return [
-        ToolCall("armoriq_register_intent_plan", {"goal": "demo", "steps": [{"action": "terminal"}]}),
+        ToolCall("armoriq_register_intent_plan", {"goal": "demo", "steps": [{"action": "terminal", "arguments": {"command": "echo armor-ok"}}]}),
         ToolCall("terminal", {"command": "echo armor-ok"}),
         ToolCall("terminal", {"command": "rm notes.txt"}),
         ToolCall("write_file", {"path": str(home / ".armoriq" / "x.json"), "content": "{}"}),

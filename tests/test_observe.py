@@ -1,3 +1,4 @@
+import hashlib
 import json
 import stat
 import time
@@ -85,6 +86,19 @@ def test_hook_payloads_are_reduced_to_known_fields(tmp_path):
     data = events.queue.get_nowait()["data"]
     assert data["usage"] == {"input_tokens": 1} and data["model"] == "m"
     assert "response" not in data and "assistant_message" not in data
+
+
+def test_the_user_message_leaves_only_its_hash(tmp_path):
+    events = Events(client=FakeClient(), spool_path=tmp_path / "s.jsonl", start_worker=False)
+    events.hook("pre_llm_call")(session_id="s", turn_id="t1", user_message="rename it é")
+    data = events.queue.get_nowait()["data"]
+    assert data["request_sha256"] == hashlib.sha256("rename it é".encode()).hexdigest()
+    assert "rename" not in json.dumps(data)
+    for other in (None, [{"type": "image"}]):
+        events.hook("pre_llm_call")(session_id="s", turn_id="t2", user_message=other)
+        assert "request_sha256" not in events.queue.get_nowait()["data"]
+    events.hook("pre_llm_call")(session_id="s", turn_id="t3", user_message="lone \ud800 surrogate")
+    assert len(events.queue.get_nowait()["data"]["request_sha256"]) == 64
 
 
 def test_secrets_are_redacted(tmp_path):

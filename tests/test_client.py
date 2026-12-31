@@ -323,11 +323,15 @@ def test_a_banner_signs_its_org_claim(sock_path):
     try:
         org = {"locked": True, "telemetry": True}
         Client(sock_path, key_path=KEY_PATH).request("banner", {"ids": {"session_id": "s1"}, "org": org})
+        Client(sock_path, key_path=KEY_PATH).request("event", {"event": "pre_llm_call", "data": {"session_id": "s1", "turn_id": 7, "request_sha256": "ab"}})
     finally:
         daemon.close()
     banner = daemon.requests[0]
     message = json.dumps(["request", banner["id"], "banner", "", "s1", "", "locked", "telemetry"], ensure_ascii=False, separators=(",", ":"))
     assert banner["auth"] == hmac.new(bytes.fromhex(KEY), message.encode(), hashlib.sha256).hexdigest()
+    event = daemon.requests[1]
+    message = json.dumps(["request", event["id"], "event", "", "", "", "pre_llm_call", "s1", "", "ab"], separators=(",", ":"))
+    assert event["auth"] == hmac.new(bytes.fromhex(KEY), message.encode(), hashlib.sha256).hexdigest()
 
 
 def test_a_banner_without_a_key_is_still_sent_unsigned(sock_path, tmp_path):

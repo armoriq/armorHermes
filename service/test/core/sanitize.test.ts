@@ -18,6 +18,15 @@ describe("redactText", () => {
     expect(redactText(`t ghp_${"a".repeat(36)}`)).toBe("t <redacted>");
     expect(redactText(`-----BEGIN RSA ${KEY}-----\nabc\n-----END RSA ${KEY}-----`)).toBe("<redacted>");
     expect(redactText("jwt eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4")).toBe("jwt <redacted>");
+    for (const p of [`AIza${"a".repeat(15)}`, "hf_", "glpat-", "npm_", "xai-", "github_pat_", "xoxb-"]) expect(redactText(p + "a1".repeat(10))).toBe("<redacted>");
+  });
+
+  test("a JWT is found inside dotted and dashed text, and text dense with its prefix stays fast", () => {
+    const jwt = "eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4";
+    for (const before of ["", "x-", "www.example12.", "a.b."]) expect(redactText(`${before}${jwt} z`)).toBe(`${before}<redacted> z`);
+    const started = performance.now();
+    for (const dense of ["-eyJ".repeat(250_000), `${"-eyJ".repeat(100_000)}.${"a".repeat(9)}`]) redactText(dense);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   test("stays fast on text dense with secret keywords", () => {

@@ -6,7 +6,10 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ### Changed
 
-- **ArmorIQ SDK 1.1.** The service now depends on `@armoriq/sdk` 1.1.1 (from 0.8.24), and its calls to ArmorIQ go through the SDK to the ArmorIQ proxy and token service instead of the backend directly. Only the anonymous ping still goes straight to the backend.
+- **Version 2 intent plans.** Every step of a plan now states its arguments: an exact value, `{"free": null}` or `{"deferred": "step 1"}`. A step without them is refused with how to fix it. A value that holds a secret is left open in the plan ArmorIQ signs. An MCP tool is planned under its own server.
+- A plan carries the turn and the SHA-256 of the user message that prompted it. The message itself stays on the machine.
+- A plan ArmorIQ refuses is reported to the model with the place and the reason. A held call that does not match its plan says so, instead of naming the policy.
+- **ArmorIQ SDK 1.3.** The service now depends on `@armoriq/sdk-dev` 1.3.0 (from `@armoriq/sdk` 0.8.24), and its calls to ArmorIQ go through the SDK to the ArmorIQ proxy and token service instead of the backend directly. Only the anonymous ping still goes straight to the backend.
 - **Custom backends need two more settings.** With an `ARMORIQ_BACKEND_URL` that is not an ArmorIQ production or staging backend, the installer now requires `ARMORIQ_PROXY_URL` and `ARMORIQ_CSRG_URL`. An existing install on such a backend must be reinstalled with both; until then Block mode allows only read calls.
 - **A held call is one check.** ArmorIQ files the approval request itself, and a retry names that request, even after the plan is registered again.
 - **`armoriq_trust_delegate`** takes `delegateAgentId` and `delegateApiKeyId`; `delegatePublicKey` is gone. It returns the sub-agent's token, which is kept out of audit rows and traces.
@@ -14,6 +17,7 @@ All notable changes to ArmorHermes are listed here. The format follows [Keep a C
 
 ### Fixed
 
+- The limit of two plan revisions counts per user message again. Hermes gives the plan tool no turn, so it counted per conversation.
 - **Audit rows of held calls and plan changes reach ArmorIQ.** The backend has no `held` status and refused every such row. A held call is now sent as `blocked` with its `approval_required` reason, rows still queued included; a plan change is sent as `success`.
 - A late answer to an upload of the previous login no longer signs out the new one.
 - Token usage is kept, not set aside, while no proxy address is known.

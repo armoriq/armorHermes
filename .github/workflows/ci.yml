@@ -43,6 +43,11 @@ jobs:
         with:
           python-version: "3.14"
 
+      # sdk-dev defaults to the staging backend and its plans are refused by production servers.
+      - name: main runs on the stable SDK, not @armoriq/sdk-dev
+        if: github.base_ref == 'main'
+        run: |
+          ! grep -q '@armoriq/sdk-dev' service/package.json
       - name: Version check
         run: bun scripts/check-version.ts
       - name: Service typecheck and tests

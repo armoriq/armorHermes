@@ -70,6 +70,8 @@ export function requestMac(key: Buffer, id: string, kind: string, body: Readonly
     const org = typeof body.org === "object" && body.org !== null ? (body.org as Record<string, unknown>) : {};
     fields.push(org.locked === true ? "locked" : "", org.telemetry === true ? "telemetry" : "");
   }
+  const data = (typeof body.data === "object" && body.data !== null ? body.data : {}) as Record<string, unknown>;
+  if (kind === "event") fields.push(field(body.event), field(data.session_id), field(data.turn_id), field(data.request_sha256));
   const message = JSON.stringify(fields);
   return createHmac("sha256", key).update(message).digest("hex");
 }

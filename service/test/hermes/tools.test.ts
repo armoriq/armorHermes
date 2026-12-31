@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SessionID } from "../../src/core/types.ts";
-import { capabilityOf, HERMES, HERMES_VOCABULARY as V, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
+import { capabilityOf, HERMES, HERMES_VOCABULARY as V, mcpPair, toCoreCalls, type HermesCall } from "../../src/hermes/tools.ts";
 
 const HOME = "/ahtest/dev";
 const call = (tool: string, args: Record<string, unknown>, extra: Partial<HermesCall> = {}): HermesCall => ({
@@ -255,4 +255,21 @@ describe("symlinks and .. resolve in order, as realpath does", () => {
     symlinkSync("b/hop/../..", path.join(root, "a", "up"));
     expect(core(call("read_file", { path: "up/x" }, { cwd: path.join(root, "a") }))[0]!.args.path).toBe(path.join(path.dirname(root), "x"));
   });
+});
+
+describe("mcpPair", () => {
+  test.each<[string, string, string[], { mcp: string; tool: string } | null]>([
+    ["a plain name", "mcp__github__create_issue", [], { mcp: "github", tool: "create_issue" }],
+    ["the case of an unknown server and of the tool is kept", "mcp__GitHub__Create_Issue", [], { mcp: "GitHub", tool: "Create_Issue" }],
+    ["the prefix in any case", "MCP__github__x", [], { mcp: "github", tool: "x" }],
+    ["a known server is returned under its real name", "mcp__my_svc__do_it", ["my.svc"], { mcp: "my.svc", tool: "do_it" }],
+    ["a known server is matched by its folded, lowercase name", "mcp__my_svc__do_it", ["My.Svc"], { mcp: "My.Svc", tool: "do_it" }],
+    ["a server with __ in its name: the longest known candidate wins", "mcp__a__b__tool", ["a", "a__b"], { mcp: "a__b", tool: "tool" }],
+    ["unknown, the first candidate wins", "mcp__a__b__tool", [], { mcp: "a", tool: "b__tool" }],
+    ["known servers that do not match change nothing", "mcp__a__b__tool", ["zzz"], { mcp: "a", tool: "b__tool" }],
+    ["no __ after the server", "mcp__only", [], null],
+    ["an empty server", "mcp____x", [], null],
+    ["an empty tool", "mcp__srv__", [], null],
+    ["not an MCP name", "terminal", ["srv"], null],
+  ])("%s", (_label, tool, servers, expected) => expect(mcpPair(tool, servers)).toEqual(expected));
 });

@@ -1,12 +1,22 @@
-import type { AuditRow, CompiledPolicy, Log, Plan, SessionID, Token } from "../core/types.ts";
-import { parsePlan } from "../core/intent.ts";
+import { FILE_PATH_ARGUMENTS } from "@armoriq/sdk/plugin";
+import { bindingOf, literalArguments, parsePlan } from "../core/intent.ts";
+import { redactText } from "../core/sanitize.ts";
+import type { AuditRow, CompiledPolicy, Log, Plan, PlanStep, SessionID, Token } from "../core/types.ts";
+import { toSdkPlan } from "../intent/backend.ts";
 import { AGENT_ID, CLIENT_ID, type Draft, type IntentBackend, type Login } from "../intent/types.ts";
 import type { SessionStore } from "./sessions.ts";
-import { HERMES_VOCABULARY } from "./tools.ts";
+import { HERMES_VOCABULARY, mcpPair } from "./tools.ts";
 
 export const MAX_REVISIONS_PER_TURN = 2;
 const PLAN_TOOL = "armoriq_register_intent_plan";
 const MAX_DELEGATION_SECONDS = 86_400;
+// A plan can be 1 MiB and is checked while other calls wait, so nothing longer than this is scanned.
+const MAX_SCANNED_CHARS = 8000;
+// Bounds for the whole plan. SENSITIVE_KEY is the name rule of armorhermes/observe.py.
+const [MAX_STEPS, MAX_NAME_CHARS, MAX_PATH_CHARS, SCAN_BUDGET_CHARS] = [200, 256, 4096, 64_000];
+const SENSITIVE_KEY = /^(?:.*[_-])?(?:password|passwd|secret|token|api[_-]?key|authorization|credentials?|private[_-]?key|cookie)$/i;
+// Tools that cannot run without arguments: an empty `{}` for one of them is the model leaving them out.
+const NEEDS_ARGUMENTS = new Set(["terminal", "write_file", "patch", "read_file", "search_files", "web_search", "web_extract", "execute_code", "delegate_task"]);
 
 export interface IntentDeps {
   readonly sessions: SessionStore;
@@ -17,6 +27,8 @@ export interface IntentDeps {
   readonly audit: (row: AuditRow) => void;
   readonly log: Log;
   readonly now: () => number;
+  // The MCP servers this device knows, so a plan step names a server by its real name.
+  readonly servers?: () => Iterable<string>;
   readonly onRelogin?: (reason: string) => void;
 }
 
@@ -54,10 +66,61 @@ export function withStepArguments(raw: unknown): unknown {
   };
 }
 
-function idsOf(body: Readonly<Record<string, unknown>>): { conversation: SessionID; turn: string } | null {
+function idsOf(body: Readonly<Record<string, unknown>>): { conversation: SessionID; session: string; turnId: string } | null {
   const ids = isRecord(body.ids) ? body.ids : null;
   const conversation = str(ids?.conversation_id) || str(ids?.session_id) || str(ids?.task_id);
-  return conversation ? { conversation: conversation as SessionID, turn: str(ids?.turn_id) || "turn" } : null;
+  return conversation ? { conversation: conversation as SessionID, session: str(ids?.session_id) || conversation, turnId: str(ids?.turn_id) } : null;
+}
+
+const redactHead = (text: string): string => redactText(text.slice(0, MAX_SCANNED_CHARS));
+
+// Raw strings are scanned, since JSON escaping hides secrets; the keyed JSON form catches one by its key name.
+function holdsSecret(value: unknown, key = ""): boolean {
+  if (key.length > MAX_NAME_CHARS) return true; // too long to scan again for every entry under it
+  if (SENSITIVE_KEY.test(key) && value !== null && value !== "" && (typeof value !== "object" || Object.keys(value).length > 0)) return true;
+  if (typeof value === "string") {
+    const keyed = JSON.stringify({ [key]: value });
+    return redactText(value) !== value || redactText(keyed) !== keyed;
+  }
+  if (Array.isArray(value)) return value.some((entry) => holdsSecret(entry, key));
+  return isRecord(value) && Object.entries(value).some(([name, entry]) => redactText(name) !== name || holdsSecret(entry, name));
+}
+
+// A literal that holds a secret is stated as open, so the secret is never signed or sent. The SDK checks
+// neither a free hint nor a deferred source, so those are cleaned here too.
+function hideSecrets(params: Readonly<Record<string, unknown>>, budget: { left: number }): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(params).map(([name, value]) => {
+      const binding = bindingOf(value);
+      if ("free" in binding) return [name, { free: null }];
+      if ("deferred" in binding) {
+        const source = binding.deferred;
+        if (typeof source !== "string") return [name, value];
+        return [name, { deferred: redactText(source.length > MAX_SCANNED_CHARS ? source.slice(0, 256) : source) }];
+      }
+      if (FILE_PATH_ARGUMENTS.has(name)) return [name, value];
+      const size = JSON.stringify(binding.lit)?.length ?? 0;
+      if (size > Math.min(MAX_SCANNED_CHARS, budget.left)) return [name, { free: null }];
+      budget.left -= size;
+      return [name, holdsSecret(binding.lit, name) ? { free: null } : value];
+    }),
+  );
+}
+
+// ArmorIQ needs a file path exact, so it cannot be opened: one that cannot be signed as stated refuses the plan.
+function isPlainPath(value: unknown): boolean {
+  const binding = bindingOf(value);
+  return !("lit" in binding) || (typeof binding.lit === "string" && binding.lit.length <= MAX_PATH_CHARS && redactText(binding.lit) === binding.lit);
+}
+
+// The step as it is signed: the MCP server and tool it names, and the arguments the model really stated.
+function prepareStep(step: PlanStep, servers: readonly string[], budget: { left: number }): PlanStep {
+  const { params, ...rest } = step;
+  // The model's own spelling keeps the tool name's case, which parsePlan folded.
+  const named = HERMES_VOCABULARY.canonical(step.action) === step.tool ? step.action.trim() : step.tool;
+  const pair = mcpPair(named, servers);
+  const stated = params !== undefined && Object.keys(params).length === 0 && NEEDS_ARGUMENTS.has(step.tool) ? undefined : params;
+  return { ...rest, ...(pair ? { pair } : {}), ...(stated === undefined ? {} : { params: hideSecrets(stated, budget) }) };
 }
 
 function describeRegistered(plan: Plan, token: Token, revised: boolean): string {
@@ -78,7 +141,7 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
   function forbiddenStep(draft: Draft, conversation: SessionID): string | null {
     const policy = deps.policy();
     for (const [i, step] of draft.steps.entries()) {
-      const verdict = policy.evaluate({ sessionId: conversation, callId: `plan-step-${i}`, tool: step.tool, args: step.params ?? {} });
+      const verdict = policy.evaluate({ sessionId: conversation, callId: `plan-step-${i}`, tool: step.tool, args: step.params ? literalArguments(step.params) : {} });
       if (verdict.effect === "forbid") return `Plan rejected: step ${i + 1} uses ${step.tool}, which the current policy forbids${verdict.ruleId ? ` (rule ${verdict.ruleId})` : ""}: ${verdict.reason}`;
     }
     return null;
@@ -116,7 +179,8 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
     if (!minted.ok) {
       if (minted.relogin) deps.onRelogin?.(minted.reason);
       const kept = previous ? " The previous plan is still in effect." : " No plan is active, so changes stay blocked.";
-      return fail(`Plan not registered: ArmorIQ could not issue an intent token (${minted.reason}).${kept} Try again shortly.`);
+      const next = minted.retryable ? " Try again shortly." : minted.reason.startsWith("ArmorIQ refused the plan") ? " Correct the plan and register it again." : "";
+      return fail(`Plan not registered: ArmorIQ could not issue an intent token (${minted.reason}).${kept}${next}`);
     }
     const { token, planId } = minted.value;
     if (token.status === "refused") {
@@ -139,7 +203,9 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
   async function register(body: Readonly<Record<string, unknown>>, raw: unknown, reason: string): Promise<Reply> {
     const ids = idsOf(body);
     if (!ids) return fail("Plan rejected: the call carried no session id.");
-    const { conversation, turn } = ids;
+    const { conversation } = ids;
+    // Hermes sends no turn id to a tool handler, so the turn comes from the user message it reported.
+    const turn = ids.turnId || sessions.turnOf(ids.session)?.id || "turn";
     if (registering.has(conversation)) return fail("A plan registration is already in progress for this conversation. Wait for it to finish.");
     const previous = sessions.pair(conversation).root.plan;
     const revising = previous !== null && previous.id !== "" ? previous : null;
@@ -147,11 +213,23 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
     if (revising && sessions.revisionsIn(conversation, turn) >= MAX_REVISIONS_PER_TURN) {
       return fail(`Plan revision rejected: at most ${MAX_REVISIONS_PER_TURN} revisions are allowed per user message. Continue with the current plan or ask the user how to proceed.`);
     }
-    const result = parsePlan(withStepArguments(raw), previous ? previous.revision + 1 : 1, turn, HERMES_VOCABULARY);
+    const stepped = withStepArguments(raw);
+    const cleaned = isRecord(stepped) && typeof stepped.goal === "string" ? { ...stepped, goal: redactHead(stepped.goal) } : stepped;
+    const result = parsePlan(cleaned, previous ? previous.revision + 1 : 1, turn, HERMES_VOCABULARY);
     if (!result.ok) return fail(`Plan rejected: ${result.error}`);
-    const draft = result.plan;
-    const forbidden = forbiddenStep(draft, conversation);
+    const oversized = result.plan.steps.length > MAX_STEPS || result.plan.steps.some((s) => Object.keys(s.params ?? {}).some((name) => name.length > MAX_NAME_CHARS));
+    if (oversized) return fail(`Plan rejected, nothing was registered. Use at most ${MAX_STEPS} steps and argument names of at most ${MAX_NAME_CHARS} characters.`);
+    for (const [i, { tool, params = {} }] of result.plan.steps.entries()) {
+      const name = Object.keys(params).find((n) => FILE_PATH_ARGUMENTS.has(n) && !isPlainPath(params[n]));
+      if (name) return fail(`Plan rejected, nothing was registered. Step ${i + 1} (${tool}): "${name}" must be a plain file path that holds no secret.`);
+    }
+    const forbidden = forbiddenStep(result.plan, conversation);
     if (forbidden) return fail(forbidden);
+    const trigger = sessions.turnOf(ids.session)?.trigger;
+    const budget = { left: SCAN_BUDGET_CHARS };
+    const draft: Draft = { ...result.plan, steps: result.plan.steps.map((step) => prepareStep(step, [...(deps.servers?.() ?? [])], budget)), ...(trigger ? { trigger } : {}) };
+    const stated = toSdkPlan(draft);
+    if (!stated.ok) return fail(`Plan rejected, nothing was registered. ${stated.problems.join(" ")}`);
     const login = deps.login();
     if (!login) {
       sessions.setPlan(conversation, { ...draft, id: "" }, null);
@@ -159,7 +237,7 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
     }
     registering.add(conversation);
     try {
-      return await mint(login, conversation, turn, draft, previous, revising, reason);
+      return await mint(login, conversation, turn, draft, previous, revising, redactHead(reason));
     } finally {
       registering.delete(conversation);
     }
@@ -186,7 +264,7 @@ export function createIntentHandlers(deps: IntentDeps): Record<"register_plan" |
       const login = deps.login();
       if (plan.id && !login) return fail("Revoke failed: ArmorIQ is not signed in, so the plan cannot be revoked at the backend. It is still in effect; sign in with `armoriq login --product armorhermes` and try again.");
       if (login && plan.id) {
-        const r = await backend.revoke(login, plan.id, str(args.reason));
+        const r = await backend.revoke(login, plan.id, redactHead(str(args.reason)));
         if (!r.ok) return fail(`Revoke failed: ArmorIQ did not confirm it (${r.reason}). The plan is still in effect.`);
       }
       sessions.clearPlan(ids.conversation);

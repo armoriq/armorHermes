@@ -29,7 +29,10 @@ export type Decision =
 export type PlanStep = {
   action: string;
   tool: string;
+  // What the agent stated per argument: a raw value, or {lit}, {free} or {deferred}.
   params?: Readonly<Record<string, unknown>>;
+  // The server and tool ArmorIQ signs and checks; set for MCP tools only.
+  pair?: { readonly mcp: string; readonly tool: string };
 };
 
 export type Plan = {
@@ -39,6 +42,8 @@ export type Plan = {
   steps: readonly PlanStep[];
   revision: number;
   registeredInMessage: string;
+  // The user message this plan answers: turn number and hash of the request.
+  trigger?: { readonly turn: number; readonly request_sha256: string };
 };
 
 export type Token =

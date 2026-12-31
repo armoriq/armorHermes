@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkCall as checkCallFor, parsePlan as parsePlanFor } from "../../src/core/intent.ts";
+import { bindingOf, checkCall as checkCallFor, literalArguments, parsePlan as parsePlanFor } from "../../src/core/intent.ts";
 import { OPENCODE } from "../support/opencode-host.ts";
 import type { Plan, SessionID, ToolCall } from "../../src/core/types.ts";
 
@@ -73,7 +73,7 @@ describe("parsePlan", () => {
     expect(parsePlan({ steps: ARGS.steps }, 1, "m")).toEqual({ ok: false, error: "goal: a one-line summary is required" });
     expect(parsePlan({ goal: "x", steps: [] }, 1, "m")).toEqual({
       ok: false,
-      error: "steps: a non-empty array of {action, description?, metadata?: {inputs?}} is required",
+      error: "steps: a non-empty array of {action, arguments} is required",
     });
     expect(parsePlan({ goal: "x", steps: "[not json" }, 1, "m").ok).toBe(false);
     expect(parsePlan({ goal: "x", steps: [{ description: "no action" }] }, 1, "m")).toEqual({
@@ -107,11 +107,7 @@ describe("checkCall", () => {
 
   test("prefers the step whose inputs the call satisfies", () => {
     expect(checkCall(plan(), call("bash", { command: "bun run lint" }), 0)).toEqual({ inPlan: true, stepIndex: 3, paramMismatch: false });
-    expect(checkCall(plan(), call("bash", { command: "bun test", workdir: "/w" }), 0)).toEqual({
-      inPlan: true,
-      stepIndex: 2,
-      paramMismatch: false,
-    });
+    expect(checkCall(plan(), call("bash", { command: "bun test" }), 0)).toEqual({ inPlan: true, stepIndex: 2, paramMismatch: false });
   });
 
   test("params are advisory: a mismatch is reported, not refused", () => {
@@ -132,5 +128,51 @@ describe("checkCall", () => {
     const p = plan({ goal: "g", steps: [{ action: "MultiEdit" }, { action: "mcp__github__create_issue" }] });
     expect(checkCall(p, call("edit"), 0).stepIndex).toBe(0);
     expect(checkCall(p, call("github_create_issue"), 0).stepIndex).toBe(1);
+  });
+});
+
+describe("stated arguments", () => {
+  test.each<[unknown, unknown]>([
+    [{ lit: 1 }, { lit: 1 }],
+    [{ free: null }, { free: null }],
+    [{ deferred: "step 1" }, { deferred: "step 1" }],
+    ["ls", { lit: "ls" }],
+    [{ lit: 1, free: 2 }, { lit: { lit: 1, free: 2 } }],
+    [{ other: 1 }, { lit: { other: 1 } }],
+    [["a"], { lit: ["a"] }],
+    [null, { lit: null }],
+  ])("bindingOf(%j)", (value, expected) => expect(bindingOf(value)).toEqual(expected as never));
+
+  test("literalArguments keeps only what was stated as an exact value, unwrapped", () => {
+    expect(literalArguments({ a: "x", b: { lit: 2 }, c: { free: null }, d: { deferred: "step 1" } })).toEqual({ a: "x", b: 2 });
+  });
+
+  const stated = (params: Record<string, unknown>, pair?: { mcp: string; tool: string }): Plan => {
+    const p = plan({ goal: "g", steps: [{ action: "bash", metadata: { inputs: params } }] });
+    return { ...p, steps: p.steps.map((s) => ({ ...s, ...(pair ? { pair } : {}) })) };
+  };
+
+  test("the SDK's rule decides: extra, missing and different arguments are a mismatch, open ones are not compared", () => {
+    const p = stated({ command: { lit: "ls" }, note: { free: null } });
+    expect(checkCall(p, call("bash", { command: "ls", note: "anything" }), 0).paramMismatch).toBe(false);
+    expect(checkCall(p, call("bash", { command: "ls" }), 0).paramMismatch).toBe(false);
+    expect(checkCall(p, call("bash", { command: "rm x", note: "n" }), 0).paramMismatch).toBe(true);
+    expect(checkCall(p, call("bash", { note: "n" }), 0).paramMismatch).toBe(true);
+    expect(checkCall(p, call("bash", { command: "ls", extra: 1 }), 0)).toEqual({ inPlan: true, stepIndex: 0, paramMismatch: true });
+  });
+
+  test("a raw value and {lit} state the same argument", () => {
+    expect(checkCall(stated({ command: "ls" }), call("bash", { command: "ls" }), 0).paramMismatch).toBe(false);
+    expect(checkCall(stated({ command: "ls" }), call("bash", { command: "ls -a" }), 0).paramMismatch).toBe(true);
+  });
+
+  test("a step with an MCP pair is checked under that pair", () => {
+    const p = stated({ title: "t" }, { mcp: "github", tool: "create_issue" });
+    expect(checkCall(p, call("bash", { title: "t" }), 0).paramMismatch).toBe(false);
+    expect(checkCall(p, call("bash", { title: "u" }), 0).paramMismatch).toBe(true);
+  });
+
+  test("a step stating nothing accepts anything", () => {
+    expect(checkCall(plan({ goal: "g", steps: [{ action: "bash" }] }), call("bash", { command: "x" }), 0).paramMismatch).toBe(false);
   });
 });

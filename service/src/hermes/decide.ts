@@ -8,7 +8,7 @@ import type { BuiltinContext } from "../core/builtin-rules.ts";
 import { decide } from "../core/decide.ts";
 import type { Capability, Decision, Log, Mode, Session, SessionID, ToolCall } from "../core/types.ts";
 import { shellNamesDir } from "./shell-guard.ts";
-import { capabilityOf, HERMES_VOCABULARY, realResolve, toCoreCalls } from "./tools.ts";
+import { capabilityOf, HERMES_VOCABULARY, mcpPair, realResolve, toCoreCalls } from "./tools.ts";
 import { v2CallOf } from "./v2-call.ts";
 
 export type HermesDecision =
@@ -209,11 +209,11 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
   const builtinFor = (toolset: string): BuiltinContext =>
     toolset === OWN_TOOLSET ? { armoriqDir, ownTools: OWN_TOOLS, shadowedTools: NONE } : { armoriqDir, ownTools: NONE, shadowedTools: OWN_TOOLS };
 
-  const judgeLocal = (call: ToolCall, toolset: string, capability: Capability, mode: Mode, now: number, server: string | null): Judged => {
+  const judgeLocal = (call: ToolCall, toolset: string, capability: Capability, mode: Mode, now: number, server: string | null, sent?: DecideRequest): Judged => {
     const active = options.policy.current();
     const policy = segmentedPolicy(active.policy, { isShell: (c) => capabilityOf(c.tool, "") === "shell" && c.tool !== "execute_code", home });
     const { session, root } = options.sessions(call.sessionId);
-    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin: builtinFor(toolset), tools: HERMES_VOCABULARY });
+    const decision = decide({ policy, session: { ...session, mode }, root: { ...root, mode }, call, now, builtin: builtinFor(toolset), tools: HERMES_VOCABULARY, ...(sent ? { sentArgs: sent.args, sentTool: sent.tool } : {}) });
     const fromPolicy = (d: HermesDecision): Judged => {
       const ruleId = d.kind === "deny" || d.kind === "hold" ? d.ruleId : null;
       const isBuiltin = d.kind === "deny" && d.code !== "policy_forbid";
@@ -250,7 +250,8 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     const server = capability === "mcp" ? (req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "") : null;
     let worst: Judged | null = null;
     for (const call of mapped.calls) {
-      const local = judgeLocal(call, req.toolset, capability, mode, now, server);
+      // The plan holds the arguments as the model sent them, not the resolved ones the call may carry; derived calls have none.
+      const local = judgeLocal(call, req.toolset, capability, mode, now, server, call.tool === mapped.calls[0]!.tool ? req : undefined);
       const v2 = decideV2(options.bundle?.current() ?? null, v2CallOf(call, { capability: capabilityFor(call), toolset: call === mapped.calls[0] ? req.toolset : "", home, workspace: req.workspace, cwd: req.cwd, userEmail: options.userEmail(), at: now }));
       const judged = combine(local, v2, log);
       if (!worst || RANK[judged.decision.kind] > RANK[worst.decision.kind]) worst = judged;
@@ -268,11 +269,12 @@ export function createHermesDecider(options: HermesDeciderOptions): (raw: unknow
     }
     if (!attribution.v2 && decision.ruleId !== "v2:mcp_server.review_required") return judged;
     const server = req.toolset.startsWith("mcp-") ? req.toolset.slice(4) : null;
-    const folded = HERMES_VOCABULARY.mcpServerCandidates(req.tool.toLowerCase())[0] ?? "";
+    // The same pair the plan step names, so the plan and the held call agree on the server.
+    const pair = capability === "mcp" && server !== null ? mcpPair(req.tool, [server]) : null;
     const held: HeldCall = {
       conversationId: req.ids.conversation_id,
       tool: req.tool,
-      mcp: capability === "mcp" && server !== null ? { server, tool: req.tool.slice(`mcp__${folded}__`.length) } : null,
+      mcp: pair ? { server: pair.mcp, tool: pair.tool } : null,
       args: req.args,
       policyName: attribution.v2?.policyName ?? "MCP server review",
       ruleId: decision.ruleId,

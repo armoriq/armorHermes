@@ -11,6 +11,9 @@ export type DecideInput = {
   now: number;
   builtin: BuiltinContext;
   tools: ToolVocabulary;
+  // The arguments as the host sent them, for the plan check (policy still reads `call.args`, which may be resolved).
+  sentArgs?: ToolCall["args"];
+  sentTool?: string;
 };
 
 const RECOVER =
@@ -24,7 +27,7 @@ function deny(code: Extract<Decision, { kind: "deny" }>["code"], reason: string,
 // A child session is checked against its root's plan and token. `token.expiresAt`
 // and `now` are epoch milliseconds.
 export function decide(input: DecideInput): Decision {
-  const { policy, session, root, call, now, builtin, tools } = input;
+  const { policy, session, root, call, now, builtin, tools, sentArgs } = input;
 
   const builtinDecision = checkBuiltin(call, builtin, tools);
   if (builtinDecision) return builtinDecision;
@@ -72,11 +75,13 @@ export function decide(input: DecideInput): Decision {
     return deny("intent_token_expired", `the intent token expired. ${RECOVER}`);
   }
 
-  const check = checkCall(plan, call, root.stepCursor, tools);
+  const check = checkCall(plan, sentArgs ? { ...call, args: sentArgs } : call, root.stepCursor, tools, input.sentTool);
   if (!check.inPlan) return deny("intent_drift", `${call.tool} not in plan. ${RECOVER}`);
 
   const step = check.stepIndex === null ? undefined : plan.steps[check.stepIndex];
-  const named = (set: ReadonlySet<string>) => set.has(call.tool) || (step !== undefined && set.has(step.action));
+  // ArmorIQ names an MCP tool without its server (`create_issue`), so the step's own tool name counts too.
+  const named = (set: ReadonlySet<string>) =>
+    set.has(call.tool) || (step !== undefined && (set.has(step.action) || (step.pair !== undefined && set.has(step.pair.tool))));
   if (named(token.deniedTools)) {
     return deny("backend_denied_tool", `ArmorIQ denied ${call.tool} for this plan`);
   }

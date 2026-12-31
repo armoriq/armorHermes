@@ -39,7 +39,9 @@ def test_plan_schema_accepts_goal_steps_or_plan():
     schema = SPECS[0].schema["parameters"]
     assert set(schema["properties"]) == {"goal", "steps", "plan", "reason"}
     step = schema["properties"]["steps"]["anyOf"][0]["items"]
-    assert step["required"] == ["action"]
+    assert step["required"] == ["action", "arguments"]
+    for form in ('{"free": null}', '{"deferred": "step 1"}'):
+        assert form in SPECS[0].schema["description"] and form in step["properties"]["arguments"]["description"]
 
 
 def test_delegate_schema_takes_a_subtree_and_names_the_child_not_its_public_key():

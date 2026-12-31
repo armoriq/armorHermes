@@ -12,8 +12,8 @@ LOG = logging.getLogger("armorhermes")
 
 DIRECTIVE = (
     "ArmorIQ checks tool calls against a declared plan. Before other tool calls, call "
-    "armoriq_register_intent_plan with the goal and the ordered tool calls you intend to make (if it is not "
-    "listed, find it with tool_search). If the plan changes, call armoriq_trust_reanchor. When ArmorIQ blocks a "
+    "armoriq_register_intent_plan with the goal and the ordered tool calls you intend to make, each with its "
+    "arguments (if it is not listed, find it with tool_search). If the plan changes, call armoriq_trust_reanchor. When ArmorIQ blocks a "
     "call, read the reason and do not try to work around it."
 )
 MAX_SEEN_SESSIONS = 1024

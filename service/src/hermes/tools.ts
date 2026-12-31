@@ -131,6 +131,22 @@ function mcpServerCandidates(tool: string): string[] {
   return out.length ? out : [""];
 }
 
+const foldServer = (server: string): string => server.replace(/[^A-Za-z0-9_]/g, "_").toLowerCase();
+
+// The server and tool ArmorIQ signs for an `mcp__server__tool` name, or null for any other name. The server is
+// the longest candidate that matches a known server (returned under its real name), else the first candidate.
+export function mcpPair(tool: string, servers: Iterable<string>): { mcp: string; tool: string } | null {
+  if (!tool.toLowerCase().startsWith(MCP_PREFIX)) return null;
+  const candidates = mcpServerCandidates(tool.toLowerCase());
+  const known = new Map([...servers].map((server) => [foldServer(server), server]));
+  const match = candidates.filter((c) => c !== "" && known.has(c)).sort((a, b) => b.length - a.length)[0];
+  const folded = match ?? candidates[0] ?? "";
+  if (folded === "") return null;
+  const name = tool.slice(MCP_PREFIX.length + folded.length + 2);
+  if (name === "") return null;
+  return { mcp: match === undefined ? tool.slice(MCP_PREFIX.length, MCP_PREFIX.length + folded.length) : known.get(match)!, tool: name };
+}
+
 function stringList(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((v) => typeof v === "string") ? value : null;
 }

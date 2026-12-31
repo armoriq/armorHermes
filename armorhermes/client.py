@@ -16,7 +16,7 @@ from pathlib import Path
 PROTOCOL_VERSION = 1
 SIGNED_KINDS = frozenset({"command"})
 # Signed when the key is readable: the service trusts a banner's org claim only with a valid MAC.
-OPTIONALLY_SIGNED_KINDS = frozenset({"banner"})
+OPTIONALLY_SIGNED_KINDS = frozenset({"banner", "event"})
 MAX_REPLY_BYTES = 1 << 20
 MAX_REQUEST_BYTES = 1 << 20
 DARWIN_SOL_LOCAL = 0
@@ -107,6 +107,9 @@ def _request_mac(key: bytes, request_id: str, kind: str, body: dict) -> str:
     if kind == "banner":
         org = body.get("org") if isinstance(body.get("org"), dict) else {}
         fields += ["locked" if org.get("locked") is True else "", "telemetry" if org.get("telemetry") is True else ""]
+    if kind == "event":
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        fields += [field(body.get("event")), *(field(data.get(name)) for name in ("session_id", "turn_id", "request_sha256"))]
     message = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     return hmac.new(key, message.encode("utf-8", "surrogatepass"), hashlib.sha256).hexdigest()
 
