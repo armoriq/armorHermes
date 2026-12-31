@@ -100,7 +100,7 @@ export function readLogin(env: Env, configuredBackend: string | null): Login | n
   return { backend, ...identity, ...deviceIdentity(env, path.dirname(getCredentialsPath())) };
 }
 
-export const loginBinding = (login: Login) => createHash("sha256").update(`${login.backend}\n${login.apiKey}`).digest("hex").slice(0, 16);
+export const loginBinding = (login: Pick<Login, "backend" | "apiKey">) => createHash("sha256").update(`${login.backend}\n${login.apiKey}`).digest("hex").slice(0, 16);
 
 // Reads credentials at startup and on directory change; state() never touches disk.
 export function createAuth(log: Log, opts: { env: Env; config: Config; dataDir: string; pollMs?: number; orgMode?: OrgModeStore }): Auth {

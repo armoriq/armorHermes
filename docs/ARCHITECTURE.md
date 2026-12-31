@@ -50,12 +50,12 @@ The service is also in monitor mode while signed out, or when `forceMonitor` is 
 
 ## Intent plans and tokens
 
-Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised twice per user message. A token expires; after that, changes are blocked until the model registers the plan again, and the model can drop its plan with `armoriq_trust_revoke`. Sub-agents share their parent's conversation and plan.
+Before changing anything, the model calls `armoriq_register_intent_plan` with its goal and the tools it will use. The service checks the plan against the policy, asks the backend for an intent token, and then checks each call against the plan. A plan can be revised twice per user message. A token expires; after that, changes are blocked until the model registers the plan again, and the model can drop its plan with `armoriq_trust_revoke`. Signing in with another key drops every plan, and the tokens it leaves behind are revoked with the key that minted them. Sub-agents share their parent's conversation and plan.
 
 ## Failure behaviour
 
 - If the service is not running, Block mode blocks every call that is not a read. If it times out or sends a malformed or unsigned reply, Block mode blocks reads too. Monitor mode lets calls run in both cases.
-- If the backend cannot be reached (no answer in 2 seconds, a network error or a 5xx), Block mode lets only read calls run until it answers; the service checks again after at most 30 seconds. Only read calls also run while the subscription is inactive, while the workspace's Tools mode is not yet confirmed, and while no workspace policy has loaded. A failed policy pull keeps the last policy and never loosens it.
+- If the backend cannot be reached (no answer in 2.5 seconds, a network error or a 5xx), Block mode lets only read calls run until it answers; the service checks again after at most 30 seconds. Only read calls also run while the subscription is inactive, while the workspace's Tools mode is not yet confirmed, and while no workspace policy has loaded. A failed policy pull keeps the last policy and never loosens it.
 - If the backend rejects the device's key, only read calls run until the user signs in again.
 
 ## The local service

@@ -43,7 +43,7 @@ import { pullProfileFromBackend, pushProfileToBackend } from "./hermes/profile-s
 import { syncPolicyFromWorkspace } from "./hermes/policy-sync.ts";
 import { HERMES_VOCABULARY } from "./hermes/tools.ts";
 import { createSdkBackend } from "./intent/backend.ts";
-import { AGENT_ID } from "./intent/types.ts";
+import { AGENT_ID, type IntentBackend } from "./intent/types.ts";
 import { resolvePaths, type Env, type Paths } from "./paths.ts";
 import { runPing } from "./reach/ping.ts";
 
@@ -144,8 +144,7 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
   });
   const reachability = createReachability({
     log,
-    headers: auth.headers,
-    ...(options.fetch ? { fetch: options.fetch } : {}),
+    edge: edgeFor,
     onResponse: (probed, status, body) => {
       const state = auth.state();
       if ("login" in state && loginBinding(state.login) === loginBinding(probed)) auth.reportStatus(status, body, "probe");
@@ -299,9 +298,27 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     return String(ids.conversation_id || sessions.conversationOf(String(ids.session_id || "")));
   };
 
+  // The login of the auth state, whatever its state: a refused or expired login is still that login,
+  // and only a different key or backend changes it.
+  const stateBinding = () => {
+    const state = auth.state();
+    return "login" in state ? loginBinding(state.login) : null;
+  };
+  const sdkBackend = createSdkBackend({ edge: edgeFor, mintPolicy: () => undefined });
+  const intentBackend: IntentBackend = {
+    ...sdkBackend,
+    // A mint that finishes after the login changed must not install its plan or expire the new login, and
+    // a token it got is revoked with the key that minted it.
+    async mint(login, draft, contextId) {
+      const minted = await sdkBackend.mint(login, draft, contextId);
+      if (stateBinding() === loginBinding(login)) return minted;
+      if (minted.ok && minted.value.planId) void sdkBackend.revoke(login, minted.value.planId, "the login changed while the plan was issued");
+      return { ok: false, retryable: true, reason: "the ArmorIQ login changed while the plan was being issued" };
+    },
+  };
   const intent = createIntentHandlers({
     sessions,
-    backend: createSdkBackend({ client: auth.client, mintPolicy: () => undefined }),
+    backend: intentBackend,
     login: () => auth.uploadLogin(),
     policy: () => policy.current().policy,
     describePolicy: () => statusText(view("")).split("\n").filter((l) => /^(Mode|Policy|Workspace v2|MCP servers):/.test(l)).join("\n"),
@@ -427,7 +444,15 @@ export async function startService(options: ServiceOptions): Promise<RunningServ
     throw error;
   }
   publish();
+  // Plans and tokens belong to the login that signed them; another key never inherits them.
+  let lastBinding = stateBinding();
   const unsubscribe = auth.onChange(() => {
+    const now = stateBinding();
+    if (now !== lastBinding) {
+      lastBinding = now;
+      sessions.clearSigned();
+      void intentBackend.revokeOtherLogins(auth.uploadLogin());
+    }
     publish();
     syncOrg();
     auditPump.kick();

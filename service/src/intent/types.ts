@@ -18,16 +18,18 @@ export interface Minted {
 }
 
 export interface DelegateRequest {
-  readonly delegatePublicKey: string;
   readonly subtreePath: string;
   readonly validitySeconds?: number;
-  readonly targetAgent?: string;
+  // Names the child token's agent.
+  readonly delegateAgentId?: string;
+  // The child's key, an active key of the same org; the backend uses the caller's own when absent.
+  readonly delegateApiKeyId?: string;
 }
 
 export interface Delegation {
   readonly trustId: string | null;
-  readonly subtreeRoot: string;
-  readonly inclusionProofLength: number;
+  // The child's signed token, for the sub-agent to present. Null when the backend sent none.
+  readonly delegatedToken: string | null;
 }
 
 export interface IntentBackend {
@@ -35,6 +37,8 @@ export interface IntentBackend {
   reanchor(login: Login, planId: string, plan: Draft, reason: string): Promise<CallResult<{ readonly trustId: string | null }>>;
   revoke(login: Login, planId: string, reason: string): Promise<CallResult<void>>;
   delegate(login: Login, planId: string, request: DelegateRequest): Promise<CallResult<Delegation>>;
+  // Revokes every kept token that another login minted, with the key that minted it. Never throws.
+  revokeOtherLogins(current: Login | null): Promise<void>;
 }
 
 export type PolicyEffect = "permit" | "forbid" | "require_approval";

@@ -103,13 +103,14 @@ SPECS = (
         "trust_delegate",
         _schema(
             "armoriq_trust_delegate",
-            "Give a sub-agent authority limited to one part of the registered plan.",
+            "Give a sub-agent authority limited to one part of the registered plan. Returns the trust id and the sub-agent's token.",
             {
-                "delegatePublicKey": {"type": "string", "description": "Public key of the sub-agent"},
-                "subtreePath": {"type": "string", "description": "Plan subtree, e.g. /steps/[1]"},
+                "subtreePath": {"type": "string", "description": "Plan subtree this delegation covers, e.g. /steps/[1]"},
                 "validitySeconds": {"type": "number", "description": "How long the delegation is valid"},
+                "delegateAgentId": {"type": "string", "description": "Names the sub-agent's token"},
+                "delegateApiKeyId": {"type": "string", "description": "The sub-agent's key, an active key of your org; defaults to yours"},
             },
-            ["delegatePublicKey", "subtreePath"],
+            ["subtreePath"],
         ),
     ),
 )
